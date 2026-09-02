@@ -17,6 +17,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from scripts import package_v470 as package_core
 from scripts import package_v511 as inherited
 
 RELEASE = "5.2.0"
@@ -67,19 +68,19 @@ def verify_tree(tree: Path) -> dict[str, Any]:
     with tempfile.TemporaryDirectory(prefix="world-engine-v520-audits-") as temporary:
         audit_dir = Path(temporary)
         compilation = compileall.compile_dir(str(tree), quiet=1, force=True)
-        pytest_result = inherited.inherited.run(
+        pytest_result = package_core.run(
             [sys.executable, "-m", "pytest", "-q"],
             cwd=tree,
             check=False,
             timeout=FULL_SUITE_TIMEOUT_SECONDS,
         )
-        static_result = inherited.inherited.run(
+        static_result = package_core.run(
             [sys.executable, "scripts/static_openapi_surface_audit.py"],
             cwd=tree,
             check=False,
             timeout=120,
         )
-        release_result = inherited.inherited.run(
+        release_result = package_core.run(
             [
                 sys.executable,
                 "scripts/release_verify_v520.py",
@@ -90,7 +91,7 @@ def verify_tree(tree: Path) -> dict[str, Any]:
             check=False,
             timeout=600,
         )
-        narrative_result = inherited.inherited.run(
+        narrative_result = package_core.run(
             [
                 sys.executable,
                 "scripts/narrative_release_audit.py",
@@ -142,16 +143,16 @@ def main() -> int:
     parser.add_argument("--output-dir", type=Path, required=True)
     args = parser.parse_args()
 
-    dirty = inherited.inherited.git_text("status", "--porcelain")
+    dirty = package_core.git_text("status", "--porcelain")
     if dirty:
         raise SystemExit("Refusing to package a dirty worktree. Commit and verify first.")
-    source_commit = inherited.inherited.git_text("rev-parse", "HEAD")
-    files = inherited.inherited.tracked_files()
+    source_commit = package_core.git_text("rev-parse", "HEAD")
+    files = package_core.tracked_files()
     tracked_names = {path.as_posix() for path in files}
     missing = sorted(set(CRITICAL_FILES) - tracked_names)
     if missing:
         raise SystemExit(f"Critical package inputs are not tracked: {missing}")
-    hashes = {name: inherited.inherited.sha256_file(ROOT / name) for name in CRITICAL_FILES}
+    hashes = {name: package_core.sha256_file(ROOT / name) for name in CRITICAL_FILES}
 
     base_provenance = inherited.accepted_base_provenance()
     if base_provenance["available"] and not base_provenance["sha256_matches_expected"]:
@@ -172,9 +173,9 @@ def main() -> int:
     if existing:
         raise SystemExit(f"Refusing to overwrite existing outputs: {existing}")
 
-    inherited.inherited.PACKAGE_ROOT = PACKAGE_ROOT
-    inherited.inherited.build_archive(zip_path, files)
-    archive_verification = inherited.inherited.verify_archive(zip_path, files)
+    package_core.PACKAGE_ROOT = PACKAGE_ROOT
+    package_core.build_archive(zip_path, files)
+    archive_verification = package_core.verify_archive(zip_path, files)
     member_manifest = archive_member_manifest(zip_path)
     extracted_verification = (
         verify_extracted(zip_path)
@@ -182,9 +183,9 @@ def main() -> int:
         else {"passed": False, "skipped": "archive verification failed"}
     )
 
-    final_commit = inherited.inherited.git_text("rev-parse", "HEAD")
-    final_dirty = inherited.inherited.git_text("status", "--porcelain")
-    final_hashes = {name: inherited.inherited.sha256_file(ROOT / name) for name in CRITICAL_FILES}
+    final_commit = package_core.git_text("rev-parse", "HEAD")
+    final_dirty = package_core.git_text("status", "--porcelain")
+    final_hashes = {name: package_core.sha256_file(ROOT / name) for name in CRITICAL_FILES}
     stable = source_commit == final_commit and not final_dirty and hashes == final_hashes
     if not stable:
         zip_path.unlink(missing_ok=True)
@@ -199,7 +200,7 @@ def main() -> int:
         "source_worktree_clean": True,
         "source_stable_through_handoff": True,
         "zip_size_bytes": zip_path.stat().st_size,
-        "zip_sha256": inherited.inherited.sha256_file(zip_path),
+        "zip_sha256": package_core.sha256_file(zip_path),
         "tracked_source_files": len(files),
         "critical_file_sha256": hashes,
         "source_verification": source_verification,

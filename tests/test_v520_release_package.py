@@ -7,7 +7,9 @@ import tempfile
 import zipfile
 from pathlib import Path
 
-from scripts import package_v520, release_verify_v520
+import pytest
+
+from scripts import package_v470, package_v520, release_verify_v520
 
 
 def test_v520_package_identity_is_exact() -> None:
@@ -17,6 +19,26 @@ def test_v520_package_identity_is_exact() -> None:
     assert package_v520.HANDOFF_NAME == "WORLD_ENGINE_V520_HANDOFF.json"
     assert package_v520.FULL_SUITE_TIMEOUT_SECONDS >= 2_400
 
+
+def test_v520_packager_binds_directly_to_the_core_helper_module() -> None:
+    assert package_v520.package_core is package_v470
+    for name in ("git_text", "run", "tracked_files", "sha256_file", "build_archive", "verify_archive"):
+        assert callable(getattr(package_v520.package_core, name))
+    assert hasattr(package_v520.package_core, "PACKAGE_ROOT")
+    source = (package_v520.ROOT / "scripts/package_v520.py").read_text(encoding="utf-8")
+    assert "inherited.inherited" not in source
+
+def test_v520_packager_reaches_prewrite_dirty_guard(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    output_dir = tmp_path / "must-not-be-created"
+    monkeypatch.setattr(
+        package_v520.sys,
+        "argv",
+        ["package_v520.py", "--output-dir", str(output_dir)],
+    )
+    monkeypatch.setattr(package_v520.package_core, "git_text", lambda *_: "dirty")
+    with pytest.raises(SystemExit, match="Refusing to package a dirty worktree"):
+        package_v520.main()
+    assert not output_dir.exists()
 
 def test_v520_delta_manifest_is_exact_and_covered_by_full_critical_manifest() -> None:
     expected = (
