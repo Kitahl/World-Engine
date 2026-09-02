@@ -727,7 +727,7 @@ class DesktopAssetTests(unittest.TestCase):
         js = (ASSET_ROOT / "app.js").read_text(encoding="utf-8")
         audio = (ASSET_ROOT / "ambient_audio.js").read_text(encoding="utf-8")
         combined = html + css + js + audio
-        self.assertIn("World Engine 5.2.0 Companion", html)
+        self.assertIn("World Engine 5.3.0 Companion", html)
         for marker in (
             'id="session-feed"',
             'id="combat-context"',
@@ -736,8 +736,9 @@ class DesktopAssetTests(unittest.TestCase):
             'id="journal-dialog"',
             'id="settings-dialog"',
             'id="forge-dialog"',
-            'id="connect-button"',
-            'id="acknowledge-reimport"',
+            'id="play-chatgpt-button"',
+            'id="open-reimport-setup"',
+            'id="gpt-setup-dialog"',
             'id="ambience-toggle"',
         ):
             self.assertIn(marker, html)
@@ -746,7 +747,7 @@ class DesktopAssetTests(unittest.TestCase):
         self.assertNotIn(">Combat</button>", html)
         self.assertNotIn('id="stage-content"', html)
         self.assertIn("World forge", html)
-        self.assertIn("Advanced: use an existing ngrok account", html)
+        self.assertNotIn("Advanced: use an existing ngrok account", html)
         self.assertIn("connection_setup", js)
         self.assertIn("map-art", js)
         self.assertIn("AudioContext", audio)

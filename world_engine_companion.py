@@ -1,4 +1,4 @@
-"""Standalone Windows desktop companion for World Engine 5.2.0.
+"""Standalone Windows desktop companion for World Engine 5.3.0.
 
 The UI is a bundled local application hosted on an ephemeral 127.0.0.1 port
 inside a pywebview/EdgeChromium window. The JavaScript bridge is closed: it
@@ -710,7 +710,7 @@ class CompanionApi:
 
 
 class AssetHandler(BaseHTTPRequestHandler):
-    server_version = "WorldEngineCompanion/5.2.0"
+    server_version = "WorldEngineCompanion/5.3.0"
 
     def do_GET(self) -> None:
         route = self.path.split("?", 1)[0]
@@ -745,7 +745,7 @@ class AssetHandler(BaseHTTPRequestHandler):
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="World Engine 5.2.0 standalone desktop companion")
+    parser = argparse.ArgumentParser(description="World Engine 5.3.0 standalone desktop companion")
     parser.add_argument("--campaign", default=os.environ.get("WORLD_ENGINE_CAMPAIGN", "default"))
     parser.add_argument("--character", default=os.environ.get("WORLD_ENGINE_CHARACTER"))
     args = parser.parse_args()

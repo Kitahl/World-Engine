@@ -3,7 +3,7 @@
   "info": {
     "title": "World Engine GPT Actions API",
     "description": "Persistent authoritative world/game-state API for the World Engine GPT, including the World Engine Turn Protocol (WETP-1.0), capability routing, a universal entity/relationship graph, knowledge provenance, a bounded context compiler, deterministic tabletop-RPG rules, WORLD/SCENE spatial layers, off-screen simulation, automatic image cues, persistent visual continuity, and a shadow-safe narrative director/dialogue/prose-quality compiler. ChatGPT normalizes intent and renders prose; this service owns facts, routing, context selection, mutations, narrative contracts, and audit records.",
-    "version": "5.2.0"
+    "version": "5.3.0"
   },
   "paths": {
     "/api/turn": {
@@ -249,6 +249,150 @@
   },
   "components": {
     "schemas": {
+      "CampaignBootstrapConfig": {
+        "properties": {
+          "location_count": {
+            "type": "integer",
+            "maximum": 8.0,
+            "minimum": 3.0,
+            "title": "Location Count",
+            "default": 6
+          },
+          "faction_count": {
+            "type": "integer",
+            "maximum": 4.0,
+            "minimum": 2.0,
+            "title": "Faction Count",
+            "default": 3
+          },
+          "npcs_per_faction": {
+            "type": "integer",
+            "maximum": 3.0,
+            "minimum": 1.0,
+            "title": "Npcs Per Faction",
+            "default": 2
+          },
+          "resource_count": {
+            "type": "integer",
+            "maximum": 10.0,
+            "minimum": 1.0,
+            "title": "Resource Count",
+            "default": 6
+          },
+          "quest_count": {
+            "type": "integer",
+            "maximum": 4.0,
+            "minimum": 1.0,
+            "title": "Quest Count",
+            "default": 2
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "CampaignBootstrapConfig"
+      },
+      "CampaignBootstrapRequest": {
+        "properties": {
+          "seed": {
+            "type": "string",
+            "maxLength": 256,
+            "minLength": 1,
+            "title": "Seed",
+            "default": "my-world"
+          },
+          "namespace": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,39}$",
+            "title": "Namespace",
+            "default": "bootstrap"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 120,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "premise": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 2000,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Premise"
+          },
+          "tone": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 120,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tone"
+          },
+          "magic": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 120,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Magic"
+          },
+          "player_name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 120,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Player Name"
+          },
+          "player_concept": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 500,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Player Concept"
+          },
+          "config": {
+            "$ref": "#/components/schemas/CampaignBootstrapConfig"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "CampaignBootstrapRequest",
+        "description": "Closed creative brief for first-time, validated world generation."
+      },
       "HTTPValidationError": {
         "properties": {
           "detail": {
@@ -575,6 +719,7 @@
         "properties": {
           "campaign_id": {
             "type": "string",
+            "pattern": "^[A-Za-z0-9_.:-]{1,100}$",
             "title": "Campaign Id",
             "default": "default"
           },
@@ -644,7 +789,8 @@
               "execute",
               "plan",
               "context_only",
-              "capabilities"
+              "capabilities",
+              "bootstrap"
             ],
             "title": "Mode",
             "default": "execute"
@@ -756,6 +902,17 @@
             "title": "Narrative Hint",
             "description": "Optional presentation-only inputs such as scene_function, speaker_id, speech_act, facts_to_reveal, information_to_withhold, subtext, and mechanically_supported_player_effects. These cannot overwrite authoritative state.",
             "properties": {}
+          },
+          "campaign_setup": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CampaignBootstrapRequest"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For mode=bootstrap only: a bounded creative brief used to generate, validate, dry-run, and atomically promote the first playable world and character."
           }
         },
         "type": "object",

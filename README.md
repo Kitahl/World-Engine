@@ -1,14 +1,14 @@
-# World Engine 5.1.1 — Automatic Tunnel + Offline Music
+# World Engine 5.3.0 — ChatGPT First Play
 
 World Engine is a persistent, deterministic tabletop-RPG backend with a standalone Windows Companion and an optional five-operation ChatGPT GPT Actions bridge. The engine owns canon, rules, random outcomes, player knowledge, progression, environment, economy, population, politics, actor agency, incidents, executable quests, and consequences. ChatGPT interprets intent and renders only authorized results.
 
-Version 5.1.1 preserves SQLite schema 24, the five-Action boundary, `WEGEN-2.0`, and the `WE-DESKTOP-5.1.0` projection. It removes the first-run ngrok copy-token dependency: a no-account Cloudflare Quick tunnel is created automatically when an external GPT URL is needed. It also ships locally generated, offline background music rather than depending on YouTube or another streaming service.
+Version 5.3.0 preserves SQLite schema 24, the five-Action boundary, `WEGEN-2.0`, and the `WE-DESKTOP-5.1.0` projection. It adds a guided `Play in ChatGPT` setup screen and first-turn campaign creation through `resolveTurn`, while retaining the account-free Cloudflare Quick tunnel and bundled offline background music.
 
 ## Release contract
 
 | Component | Contract |
 | --- | --- |
-| Release | **5.1.1** |
+| Release | **5.3.0** |
 | SQLite schema | **24** |
 | Procedural generator | **WEGEN-2.0**; staged WEGEN-1.0/1.1/1.2 remain validatable |
 | PBEM boundary | **PBEM-2.2**, enforced on public turns |
@@ -34,7 +34,7 @@ START_WORLD_ENGINE.vbs
 
 Startup creates or reuses the private `.venv`, starts the loopback API, opens **one** standalone Companion window, and then prepares the optional HTTPS connection. The backend, tunnel, and supervisor run as hidden helpers; normal play does not open a separate launcher, music, or console window. `launcher.py` remains a diagnostic/manual compatibility tool if it is needed. A local game and Companion do **not** need a tunnel and remain usable if external connectivity is unavailable.
 
-Use `CUSTOM_GPT_INSTRUCTIONS_V510.txt` and the generated GPT Actions schema in the GPT Builder. The active instruction contract is intentionally still V510 because the five public operations and their protocol did not change.
+Use `CUSTOM_GPT_INSTRUCTIONS_V530.txt` and the generated GPT Actions schema in GPT Builder. First play stays inside `resolveTurn`: `mode="bootstrap"` accepts a bounded creative brief, runs validated WEGEN-2.0 generation, and returns the real starting actor.
 
 ## Automatic external connection
 
@@ -48,7 +48,7 @@ Ngrok, a named Cloudflare Tunnel, and Tailscale remain optional stable routes. T
 
 ## Standalone Companion UI and music
 
-The Companion is a Python/`pywebview` desktop application over loopback, not a hosted web companion. It provides Story, Dialogue, Explore, Combat, Character, World Map, Investigation, Forge, and connection diagnostics while the engine remains authoritative.
+The Companion is a Python/`pywebview` desktop application over loopback, not a hosted web companion. Its normal player path is one `Play in ChatGPT` setup screen plus local Session, Character, Map, Journal, settings, and diagnostics; operator Forge remains unreachable from normal UI.
 
 Background music is generated locally with Web Audio: no YouTube embed, media URL, account, advertisement, or network request is required. It begins only when you press **Play**, because Windows/WebView browsers prohibit audible autoplay without an explicit user gesture. Play, pause, and volume controls are provided; saved older music catalogs fall back to the built-in procedural soundtrack if they point to unavailable streaming media.
 
@@ -81,7 +81,8 @@ Expansion batches are additive, revision-bound, namespace-isolated, and connecte
 
 ## Important files
 
-- `CUSTOM_GPT_INSTRUCTIONS_V510.txt` — active five-Action GPT behavior contract
+- `CUSTOM_GPT_INSTRUCTIONS_V530.txt` — active five-Action GPT behavior and first-play contract
+- `CUSTOM_GPT_INSTRUCTIONS_V510.txt` — retained historical behavior contract
 - `openapi_actions.json` — five-operation portable schema
 - `world_engine_companion.py` and `companion_ui/` — standalone desktop
 - `world_engine/procedural.py` — deterministic scaffold generator

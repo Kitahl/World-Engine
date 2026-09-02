@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+import hashlib
+import json
 import os
 import secrets
+import threading
 import time
 from pathlib import Path
 from world_engine_connection_guard import persistent_data_dir, load_json
@@ -27,7 +30,7 @@ engine.ensure_campaign("default")
 
 app = FastAPI(
     title="World Engine GPT Actions API",
-    version="5.2.0",
+    version="5.3.0",
     description=(
         "Persistent authoritative world/game-state API for the World Engine GPT, including the World Engine Turn Protocol (WETP-1.0), capability routing, a universal entity/relationship graph, knowledge provenance, a bounded context compiler, deterministic tabletop-RPG rules, WORLD/SCENE spatial layers, off-screen simulation, automatic image cues, persistent visual continuity, and a shadow-safe narrative director/dialogue/prose-quality compiler. "
         "ChatGPT normalizes intent and renders prose; this service owns facts, routing, context selection, mutations, narrative contracts, and audit records."
@@ -46,7 +49,8 @@ app.openapi = _openai_compatible_openapi
 
 bearer = HTTPBearer(auto_error=False)
 
-ENGINE_VERSION = "5.2.0"
+ENGINE_VERSION = "5.3.0"
+_BOOTSTRAP_LOCK = threading.Lock()
 
 _ENFORCE_PUBLIC_TURN_FIELDS = (
     "protocol_version",
@@ -551,15 +555,41 @@ class TurnIntentRequest(BaseModel):
     optional: bool = False
 
 
+class CampaignBootstrapConfig(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    location_count: int = Field(default=6, ge=3, le=8)
+    faction_count: int = Field(default=3, ge=2, le=4)
+    npcs_per_faction: int = Field(default=2, ge=1, le=3)
+    resource_count: int = Field(default=6, ge=1, le=10)
+    quest_count: int = Field(default=2, ge=1, le=4)
+
+
+class CampaignBootstrapRequest(BaseModel):
+    """Closed creative brief for first-time, validated world generation."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    seed: str = Field(default="my-world", min_length=1, max_length=256)
+    namespace: str = Field(default="bootstrap", pattern=r"^[a-z][a-z0-9_]{0,39}$")
+    title: str | None = Field(default=None, min_length=1, max_length=120)
+    premise: str | None = Field(default=None, min_length=1, max_length=2000)
+    tone: str | None = Field(default=None, min_length=1, max_length=120)
+    magic: str | None = Field(default=None, min_length=1, max_length=120)
+    player_name: str | None = Field(default=None, min_length=1, max_length=120)
+    player_concept: str | None = Field(default=None, min_length=1, max_length=500)
+    config: CampaignBootstrapConfig = Field(default_factory=CampaignBootstrapConfig)
+
+
 class ResolveTurnRequest(BaseModel):
-    campaign_id: str = "default"
+    campaign_id: str = Field(default="default", pattern=r"^[A-Za-z0-9_.:-]{1,100}$")
     actor_kind: Literal["character"] | None = None
     actor_id: str | None = None
     player_text: str = Field(default="", max_length=20000)
     intents: list[TurnIntentRequest] = Field(default_factory=list, max_length=20)
     expected_revision: int | None = Field(default=None, ge=0)
     idempotency_key: str | None = None
-    mode: Literal["execute", "plan", "context_only", "capabilities"] = "execute"
+    mode: Literal["execute", "plan", "context_only", "capabilities", "bootstrap"] = "execute"
     max_context_chars: int = Field(default=14000, ge=2000, le=60000)
     include_archive: bool = False
     continue_on_error: bool = False
@@ -574,6 +604,11 @@ class ResolveTurnRequest(BaseModel):
     narrative_hint: dict[str, Any] = Field(
         default_factory=dict,
         description="Optional presentation-only inputs such as scene_function, speaker_id, speech_act, facts_to_reveal, information_to_withhold, subtext, and mechanically_supported_player_effects. These cannot overwrite authoritative state.",
+    )
+
+    campaign_setup: CampaignBootstrapRequest | None = Field(
+        default=None,
+        description="For mode=bootstrap only: a bounded creative brief used to generate, validate, dry-run, and atomically promote the first playable world and character.",
     )
 
 
@@ -1071,7 +1106,156 @@ _PUBLIC_TURN_ALIAS_TO_CAPABILITY = {
 }
 
 
+def _bootstrap_profile(setup: CampaignBootstrapRequest) -> dict[str, str]:
+    return {
+        key: value
+        for key in ("title", "premise", "tone", "magic", "player_name", "player_concept")
+        if isinstance((value := getattr(setup, key)), str) and value.strip()
+    }
+
+
+def _existing_bootstrap_result(req: ResolveTurnRequest) -> dict[str, Any] | None:
+    setup = req.campaign_setup
+    if setup is None:
+        return None
+    bible_record = engine.get_world_bible(req.campaign_id)
+    bible = bible_record.get("bible") if isinstance(bible_record, dict) else None
+    if not isinstance(bible, dict) or not bible:
+        return None
+    profile = _bootstrap_profile(setup)
+    expected = {
+        "generation_seed": setup.seed,
+        "generation_namespace": setup.namespace,
+        **{key: value for key, value in profile.items() if key != "player_name"},
+    }
+    if any(str(bible.get(key, "")) != str(value) for key, value in expected.items()):
+        raise HTTPException(status_code=409, detail="CAMPAIGN_ALREADY_STARTED")
+    if bible.get("generation_config") != setup.config.model_dump():
+        raise HTTPException(status_code=409, detail="CAMPAIGN_ALREADY_STARTED")
+    actor_id = f"{setup.namespace}__character_start"
+    actor = engine.get_character_sheet(req.campaign_id, actor_id)
+    if profile.get("player_name") and actor.get("name") != profile["player_name"]:
+        raise HTTPException(status_code=409, detail="CAMPAIGN_ALREADY_STARTED")
+    campaign = engine.get_campaign(req.campaign_id)
+    return {
+        "protocol_version": "WETP-1.0",
+        "campaign_id": req.campaign_id,
+        "mode": "bootstrap",
+        "status": "ready",
+        "idempotent_replay": True,
+        "actor_kind": "character",
+        "actor_id": actor_id,
+        "player_name": actor.get("name"),
+        "location_id": actor.get("location"),
+        "revision": int(campaign.get("revision", 0)),
+        "next_mode": "context_only",
+    }
+
+
+def _bootstrap_campaign_locked(req: ResolveTurnRequest) -> dict[str, Any]:
+    setup = req.campaign_setup
+    if setup is None:
+        raise HTTPException(status_code=422, detail="CAMPAIGN_SETUP_REQUIRED")
+    engine.ensure_campaign(req.campaign_id, setup.title or "World Engine Campaign")
+    existing = _existing_bootstrap_result(req)
+    if existing is not None:
+        return existing
+    campaign = engine.get_campaign(req.campaign_id)
+    current_revision = int(campaign.get("revision", 0))
+    if req.expected_revision is not None and int(req.expected_revision) != current_revision:
+        raise HTTPException(status_code=409, detail="REVISION_CONFLICT")
+    config = setup.config.model_dump()
+    profile = _bootstrap_profile(setup)
+    request_digest = hashlib.sha256(
+        json.dumps(
+            {
+                "campaign_id": req.campaign_id,
+                "seed": setup.seed,
+                "namespace": setup.namespace,
+                "config": config,
+                "profile": profile,
+            },
+            sort_keys=True,
+            separators=(",", ":"),
+            ensure_ascii=True,
+        ).encode("utf-8")
+    ).hexdigest()[:24]
+    batch_id = f"chatgpt_bootstrap_{request_digest}"
+    try:
+        staged = engine.stage_generated_world(
+            req.campaign_id,
+            batch_id,
+            setup.seed,
+            config,
+            namespace=setup.namespace,
+            mode="bootstrap",
+            expected_revision=current_revision,
+            profile=profile,
+        )
+    except (KeyError, TypeError, ValueError) as exc:
+        ready = _existing_bootstrap_result(req)
+        if ready is not None:
+            return ready
+        raise HTTPException(status_code=409, detail="CAMPAIGN_NOT_EMPTY_OR_CHANGED") from exc
+    validation = engine.author_validate(req.campaign_id, batch_id)
+    if not bool(validation.get("valid")):
+        raise HTTPException(status_code=500, detail="WORLD_BOOTSTRAP_VALIDATION_FAILED")
+    dry_run = engine.author_dry_run(req.campaign_id, batch_id, days=7)
+    if not bool(dry_run.get("passed")):
+        raise HTTPException(status_code=500, detail="WORLD_BOOTSTRAP_DRY_RUN_FAILED")
+    try:
+        engine.author_promote(req.campaign_id, batch_id)
+    except (KeyError, TypeError, ValueError) as exc:
+        ready = _existing_bootstrap_result(req)
+        if ready is not None:
+            return ready
+        raise HTTPException(status_code=409, detail="CAMPAIGN_NOT_EMPTY_OR_CHANGED") from exc
+    campaign = engine.get_campaign(req.campaign_id)
+    manifest = staged.get("generation", {}).get("manifest", {})
+    counts = manifest.get("counts") if isinstance(manifest, dict) else {}
+    actor_id = f"{setup.namespace}__character_start"
+    actor = engine.get_character_sheet(req.campaign_id, actor_id)
+    return {
+        "protocol_version": "WETP-1.0",
+        "campaign_id": req.campaign_id,
+        "mode": "bootstrap",
+        "status": "ready",
+        "idempotent_replay": False,
+        "actor_kind": "character",
+        "actor_id": actor_id,
+        "player_name": actor.get("name"),
+        "location_id": actor.get("location"),
+        "revision": int(campaign.get("revision", 0)),
+        "world": {
+            "title": campaign.get("name"),
+            "tone": profile.get("tone"),
+            "magic": profile.get("magic"),
+            "counts": {
+                key: int(counts.get(key, 0))
+                for key in ("locations", "factions", "npcs", "characters", "resource_nodes", "quests")
+            },
+        },
+        "next_mode": "context_only",
+    }
+
+def _bootstrap_campaign(req: ResolveTurnRequest) -> dict[str, Any]:
+    if not _BOOTSTRAP_LOCK.acquire(blocking=False):
+        raise HTTPException(status_code=409, detail="WORLD_BOOTSTRAP_BUSY")
+    try:
+        return _bootstrap_campaign_locked(req)
+    finally:
+        _BOOTSTRAP_LOCK.release()
+
+
 def _validate_public_turn_request(req: ResolveTurnRequest) -> None:
+    if req.mode == "bootstrap":
+        if req.campaign_setup is None:
+            raise HTTPException(status_code=422, detail="CAMPAIGN_SETUP_REQUIRED")
+        if req.actor_kind is not None or req.actor_id is not None or req.intents:
+            raise HTTPException(status_code=422, detail="BOOTSTRAP_ACTOR_AND_INTENTS_MUST_BE_EMPTY")
+        return
+    if req.campaign_setup is not None:
+        raise HTTPException(status_code=422, detail="CAMPAIGN_SETUP_REQUIRES_BOOTSTRAP_MODE")
     for intent in req.intents:
         explicit_capability = str(intent.capability or "").strip().lower()
         alias = str(intent.type or "").strip().lower()
@@ -1102,6 +1286,12 @@ def resolve_turn(req: ResolveTurnRequest) -> dict[str, Any]:
     idempotency/revisions, and returns an auditable result packet.
     """
     _validate_public_turn_request(req)
+    if req.mode == "bootstrap":
+        return _with_receipt(
+            "resolveTurn",
+            req.campaign_id,
+            lambda: _bootstrap_campaign(req),
+        )
     intents = [item.model_dump(exclude_none=True) for item in req.intents]
     result = _with_receipt(
         "resolveTurn",

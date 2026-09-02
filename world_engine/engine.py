@@ -3755,6 +3755,7 @@ class WorldEngine:
         namespace: str = "bootstrap",
         mode: str = "bootstrap",
         anchor_location_id: str | None = None,
+        profile: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """Generate a deterministic authoring payload without touching the database."""
         return ProceduralWorldGenerator().generate(
@@ -3763,6 +3764,7 @@ class WorldEngine:
             namespace=namespace,
             mode=mode,
             anchor_location_id=anchor_location_id,
+            profile=profile,
         )
 
     def stage_generated_world(
@@ -3776,6 +3778,7 @@ class WorldEngine:
         mode: str = "bootstrap",
         anchor_location_id: str | None = None,
         expected_revision: int | None = None,
+        profile: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """Generate and stage only; validation, dry-run, and promotion stay explicit."""
         if mode == "expansion" and anchor_location_id is None:
@@ -3793,6 +3796,7 @@ class WorldEngine:
             namespace=namespace,
             mode=mode,
             anchor_location_id=anchor_location_id,
+            profile=profile,
         )
         batch = AuthoringKernel(self).stage_generated(
             campaign_id,

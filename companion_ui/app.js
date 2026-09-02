@@ -329,7 +329,7 @@
     clear(root);
     var player = data.player;
     if (!player) {
-      root.appendChild(emptyState("No character sheet", "Forge a world or load a campaign with a playable character."));
+      root.appendChild(emptyState("No character sheet", "Use Play in ChatGPT and ask ChatGPT to create your campaign."));
       return;
     }
     var stats = node("div", "card-grid");

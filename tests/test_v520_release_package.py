@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from scripts import package_v470, package_v520, release_verify_v520
+from scripts import package_v470, package_v520, release_verify_v520, release_verify_v530
 
 
 def test_v520_package_identity_is_exact() -> None:
@@ -120,14 +120,18 @@ def test_bridge_connection_setup_enum_and_security_tests_are_exact() -> None:
     )
 
 
-def test_bridge_security_audit_pins_no_broad_clipboard_and_real_schema_size() -> None:
-    audit = release_verify_v520.bridge_security_audit()
-    assert audit["passed"] is True
-    assert audit["checks"]["arbitrary_copy_text_bridge_absent"] is True
-    assert audit["checks"]["real_schema_size_regression_present"] is True
-    assert audit["checks"]["bounded_setup_clipboard_path"] is True
-    assert audit["checks"]["companion_server_header_5_2"] is True
-
+def test_v520_bridge_audit_is_historically_pinned_and_v530_supersedes_it() -> None:
+    historical = release_verify_v520.bridge_security_audit()
+    assert historical["passed"] is False
+    assert historical["checks"]["connection_setup_actions_exact"] is False
+    assert historical["checks"]["companion_server_header_5_2"] is False
+    assert historical["checks"]["arbitrary_copy_text_bridge_absent"] is True
+    assert historical["checks"]["real_schema_size_regression_present"] is True
+    current = release_verify_v530.setup_boundary_audit()
+    assert current["passed"] is True
+    assert current["checks"]["finite_setup_actions"] is True
+    assert current["checks"]["no_generic_copy_bridge"] is True
+    assert current["checks"]["key_clipboard_only"] is True
 
 def test_action_time_benchmark_and_document_contracts_pass_independently_of_ui() -> None:
     assert release_verify_v520.action_time_audit()["passed"] is True

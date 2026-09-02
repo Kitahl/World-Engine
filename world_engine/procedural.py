@@ -26,6 +26,14 @@ _CONFIG_BOUNDS = {
     "quest_count": (1, 8),
 }
 _NAMESPACE_RE = re.compile(r"^[a-z][a-z0-9_]{0,39}$")
+_PROFILE_LIMITS = {
+    "title": 120,
+    "premise": 2_000,
+    "tone": 120,
+    "magic": 120,
+    "player_name": 120,
+    "player_concept": 500,
+}
 
 _PLACE_PREFIXES = ("Amber", "Ash", "Briar", "Cinder", "Dawn", "Elder", "Frost", "Gloam", "High", "Iron", "Juniper", "Kings", "Lark", "Moon", "North", "Oak")
 _PLACE_SUFFIXES = ("Cross", "Deep", "Fen", "Ford", "Gate", "Harbor", "Hollow", "Keep", "March", "Reach", "Spire", "Vale", "Watch", "Wood")
@@ -122,6 +130,25 @@ class ProceduralWorldGenerator:
             raise ValueError("seed must contain 1..256 UTF-8 bytes")
         return value
 
+    @staticmethod
+    def normalize_profile(profile: Mapping[str, Any] | None = None) -> dict[str, str]:
+        supplied = dict(profile or {})
+        unknown = sorted(set(supplied) - set(_PROFILE_LIMITS))
+        if unknown:
+            raise ValueError(f"unknown world profile keys: {', '.join(unknown)}")
+        normalized: dict[str, str] = {}
+        for key, limit in _PROFILE_LIMITS.items():
+            if key not in supplied:
+                continue
+            value = supplied[key]
+            if not isinstance(value, str):
+                raise TypeError(f"{key} must be a string")
+            value = value.strip()
+            if not value or len(value.encode("utf-8")) > limit:
+                raise ValueError(f"{key} must contain 1..{limit} UTF-8 bytes")
+            normalized[key] = value
+        return normalized
+
     def _number(self, seed: str, namespace: str, label: str, index: int = 0) -> int:
         material = b"\0".join(
             (
@@ -149,12 +176,14 @@ class ProceduralWorldGenerator:
         namespace: str = "bootstrap",
         mode: str = "bootstrap",
         anchor_location_id: str | None = None,
+        profile: Mapping[str, Any] | None = None,
     ) -> dict[str, Any]:
         if mode not in {"bootstrap", "expansion"}:
             raise ValueError("mode must be bootstrap or expansion")
         normalized_seed = self.normalize_seed(seed)
         normalized_namespace = self.normalize_namespace(namespace)
         normalized_config = self.normalize_config(config)
+        normalized_profile = self.normalize_profile(profile)
         normalized_anchor = None
         if anchor_location_id is not None:
             normalized_anchor = str(anchor_location_id).strip()
@@ -306,7 +335,7 @@ class ProceduralWorldGenerator:
         characters = [
             {
                 "id": character_id,
-                "name": f"{self._pick(_PERSON_FIRST, normalized_seed, normalized_namespace, 'hero-first')} {self._pick(_PERSON_LAST, normalized_seed, normalized_namespace, 'hero-last')}",
+                "name": normalized_profile.get("player_name") or f"{self._pick(_PERSON_FIRST, normalized_seed, normalized_namespace, 'hero-first')} {self._pick(_PERSON_LAST, normalized_seed, normalized_namespace, 'hero-last')}",
                 "level": 1,
                 "hp": 12,
                 "max_hp": 12,
@@ -314,7 +343,11 @@ class ProceduralWorldGenerator:
                 "location": locations[0]["id"],
                 "abilities": {"str": 1, "dex": 1, "con": 1, "int": 0, "wis": 0, "cha": 0},
                 "proficiency_bonus": 2,
-                "notes": {"generated_namespace": normalized_namespace, "role": "starting_character"},
+                "notes": {
+                    "generated_namespace": normalized_namespace,
+                    "role": "starting_character",
+                    **({"concept": normalized_profile["player_concept"]} if "player_concept" in normalized_profile else {}),
+                },
             }
         ]
 
@@ -975,8 +1008,12 @@ class ProceduralWorldGenerator:
                 "generation_contract": self.contract_version,
                 "generation_seed": normalized_seed,
                 "generation_namespace": normalized_namespace,
-                "tone": self._pick(("bright frontier", "grounded wonder", "heroic folklore", "somber mystery"), normalized_seed, normalized_namespace, "tone"),
-                "magic": self._pick(("low", "rare but real", "widely known"), normalized_seed, normalized_namespace, "magic"),
+                "generation_config": normalized_config,
+                **({"title": normalized_profile["title"]} if "title" in normalized_profile else {}),
+                **({"premise": normalized_profile["premise"]} if "premise" in normalized_profile else {}),
+                "tone": normalized_profile.get("tone") or self._pick(("bright frontier", "grounded wonder", "heroic folklore", "somber mystery"), normalized_seed, normalized_namespace, "tone"),
+                "magic": normalized_profile.get("magic") or self._pick(("low", "rare but real", "widely known"), normalized_seed, normalized_namespace, "magic"),
+                **({"player_concept": normalized_profile["player_concept"]} if "player_concept" in normalized_profile else {}),
             }
 
         generation_core = {

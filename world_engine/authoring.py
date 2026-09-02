@@ -1531,6 +1531,18 @@ class AuthoringKernel:
             db.execute("""INSERT INTO world_bible(campaign_id,bible_json,canon_version,updated_at) VALUES(?,?,?,?)
                         ON CONFLICT(campaign_id) DO UPDATE SET bible_json=excluded.bible_json,canon_version=excluded.canon_version,updated_at=excluded.updated_at""",
                        (campaign_id, self.e._dumps(payload["world_bible"]), version, now))
+            generation = payload.get("_generation")
+            title = payload["world_bible"].get("title")
+            if (
+                isinstance(generation, dict)
+                and generation.get("mode") == "bootstrap"
+                and isinstance(title, str)
+                and title.strip()
+            ):
+                db.execute(
+                    "UPDATE campaigns SET name=? WHERE id=?",
+                    (title.strip()[:200], campaign_id),
+                )
 
         for item in payload.get("items", []):
             iid = self.e._clean_id(str(item["id"])); unlocked("item", iid)
