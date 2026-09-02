@@ -1,4 +1,4 @@
-"""World Engine 5.1.0 — static companion UI gates.
+"""World Engine 5.2.0 — static companion UI gates.
 
 The companion renders inside WebView2 with ``connect-src 'none'``. These tests
 guard the properties that make that boundary real: no executable DOM sinks, no
@@ -220,31 +220,88 @@ class AccessibilityTests(unittest.TestCase):
         self.assertIn('class="skip-link"', HTML)
         self.assertIn('id="stage"', HTML)
 
-    def test_compact_layout_keeps_rail_and_drawer_usable(self) -> None:
+    def test_compact_layout_keeps_context_drawer_usable(self) -> None:
         self.assertIn('window.matchMedia("(max-width: 980px)")', JS)
-        self.assertIn('cockpit.dataset.drawer = compactQuery.matches ? "hidden" : "shown"', JS)
+        self.assertIn('setContextDrawer(!compact.matches)', JS)
+        self.assertNotIn("rail-modes", HTML)
         compact_css = CSS[CSS.rfind("@media (max-width: 760px)"):]
-        self.assertIn(".rail-modes", compact_css)
-        self.assertIn("grid-template-columns: repeat(7, minmax(0, 1fr))", compact_css)
+        self.assertIn(".session-bar", compact_css)
+        self.assertIn(".gate-track", compact_css)
 
 
 class ShellIdentityTests(unittest.TestCase):
     def test_release_identity_is_updated(self) -> None:
-        self.assertIn("5.1.1", HTML)
+        self.assertIn("World Engine 5.2.0 Companion", HTML)
+        self.assertIn("WE-DESKTOP-5.1.0", HTML)
         self.assertNotIn("World Engine 5.0.1 Companion", HTML)
 
     def test_reimport_warning_is_visible_outside_dialog_and_actionable(self) -> None:
         self.assertIn('id="reimport-banner"', HTML)
-        self.assertIn('id="open-reimport-dialog"', HTML)
+        self.assertIn('id="open-reimport-settings"', HTML)
         self.assertIn('id="acknowledge-reimport"', HTML)
-        self.assertIn("banner.hidden = !reimportRequired", JS)
-        self.assertIn('openDialog("connection-dialog")', JS)
+        self.assertIn('byId("reimport-banner").hidden = !reimportRequired', JS)
+        self.assertIn('openOverlay("settings-dialog"', JS)
 
     def test_operator_controls_are_still_present(self) -> None:
         """The redesign must not remove existing companion capability."""
-        for control in ("forge-button", "connect-button", "retry-endpoint", "acknowledge-reimport", "configure-ngrok",
+        for control in ("forge-button", "settings-button", "connect-button", "acknowledge-reimport", "configure-ngrok",
                         "world-seed", "authoring-output"):
             self.assertIn(control, HTML, f"existing companion control disappeared: {control}")
+
+    def test_session_is_the_persistent_default_without_mode_navigation(self) -> None:
+        self.assertIn('<h1 id="session-title">Session</h1>', HTML)
+        self.assertIn('id="session-feed"', HTML)
+        for obsolete in ("var MODES", "currentMode", "renderDialogue", "Companion modes", "rail-modes"):
+            self.assertNotIn(obsolete, JS + HTML)
+        self.assertNotIn(">Dialogue<", HTML)
+        self.assertNotIn('id="combat-button"', HTML)
+        self.assertNotIn(">Send<", HTML)
+
+    def test_contextual_workspaces_are_overlays_and_combat_is_inline(self) -> None:
+        for dialog in ("map-dialog", "character-dialog", "journal-dialog", "settings-dialog"):
+            self.assertIn(f'<dialog id="{dialog}"', HTML)
+        self.assertIn('id="combat-context"', HTML)
+        self.assertIn('id="combat-content"', HTML)
+
+    def test_context_does_not_keep_character_card_visible_and_settings_header_is_aligned(self) -> None:
+        context_renderer = JS[JS.index("  function renderContext(data)"):JS.index("  function renderCharacter(data)")]
+        self.assertNotIn("data.player", context_renderer)
+        self.assertNotIn("player-context", context_renderer)
+        settings = HTML[HTML.index('<dialog id="settings-dialog"'):HTML.index('<dialog id="forge-dialog"')]
+        self.assertIn('<header class="dialog-header">', settings)
+
+    def test_audio_connection_and_forge_live_in_settings(self) -> None:
+        settings = HTML[HTML.index('<dialog id="settings-dialog"'):HTML.index('<dialog id="forge-dialog"')]
+        for marker in ("ambience-profile", "ambience-volume", "settings-gpt-status", "forge-button"):
+            self.assertIn(marker, settings)
+        self.assertIn("It is not a local chat client", settings)
+        self.assertIn("never exposed to this webview", settings)
+
+    def test_connection_setup_has_no_secret_copy_surface(self) -> None:
+        self.assertNotIn("copy_api_key", HTML + JS)
+        self.assertNotIn("window.pywebview.api.copy_text", JS)
+        self.assertIn("navigator.clipboard", JS)
+        self.assertIn("window.pywebview.api.connection_setup(action)", JS)
+        for allowed in ("copy_public_url", "copy_action_schema", "diagnose"):
+            self.assertIn(allowed, JS)
+
+    def test_forge_enforces_return_driven_order_and_confirmation(self) -> None:
+        for state in ("initial", "staged", "validated", "dry_run_passed", "promoted"):
+            self.assertIn(state, JS)
+        self.assertIn('id="promote-confirm"', HTML)
+        self.assertIn('result.status === "staged"', JS)
+        self.assertIn("result.valid === true", JS)
+        self.assertIn("result.passed === true", JS)
+        self.assertIn('result.status === "promoted"', JS)
+        self.assertIn("#forge-dialog", CSS)
+        self.assertIn("100dvh", CSS)
+
+    def test_map_has_deterministic_noncanonical_terrain_below_svg(self) -> None:
+        self.assertIn('node("canvas", "map-art")', JS)
+        self.assertIn("drawMapTerrain", JS)
+        self.assertIn("terrain_seed", JS)
+        self.assertIn("Decorative cartography only", JS)
+        self.assertNotIn("new Image(", JS)
 
 
 if __name__ == "__main__":  # pragma: no cover

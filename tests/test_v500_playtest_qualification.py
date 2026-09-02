@@ -577,8 +577,8 @@ def test_noop_move_and_unrelated_check_do_not_add_quest_revisions(
 
     Moving to the current location must emit neither a movement event nor a campaign
     revision.  Once the active generated quest is caught up, a routed ability check
-    must cost exactly its own revision: quest synchronization must not create an
-    additional revision or a false node transition.
+    must cost exactly one action revision plus one standardized-time revision: quest
+    synchronization must not create an additional revision or a false node transition.
     """
     engine, payload = _promote_generated_world(tmp_path / "revision-integrity.sqlite3")
     ids = _ids(payload)
@@ -623,9 +623,10 @@ def test_noop_move_and_unrelated_check_do_not_add_quest_revisions(
         enforce_pbem=True,
     )
     assert check["status"] == "completed"
-    assert check["steps"][0]["revision_delta"] == 1
-    assert check["revision_delta"] == 1
-    assert engine.get_campaign(CAMPAIGN_ID)["revision"] == revision_before + 1
+    assert check["steps"][0]["revision_delta"] == 2
+    assert check["steps"][0]["action_time"]["applied_minutes"] == 5
+    assert check["revision_delta"] == 2
+    assert engine.get_campaign(CAMPAIGN_ID)["revision"] == revision_before + 2
     assert _quest_status(engine, ids["quest"]) == quest_before
 
 

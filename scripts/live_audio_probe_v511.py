@@ -154,10 +154,11 @@ def _evaluate(window, js: str):
     except Exception as exc:
         raise ProbeFailure(f"JavaScript evaluation failed: {exc}") from exc
 
-def _target_geometry(window) -> dict:
-    value = _evaluate(window, """(() => { const e=document.querySelector('#ambience-toggle'); if(!e)return {ok:false,reason:'missing #ambience-toggle'}; const r=e.getBoundingClientRect(), x=r.left+r.width/2, y=r.top+r.height/2, hit=document.elementFromPoint(x,y); return {ok:r.width>1&&r.height>1&&!!hit&&(hit===e||e.contains(hit)),reason:!hit?'center has no element':(hit===e||e.contains(hit)?'':'center belongs to a different element'),x,y,hit_id:hit&&hit.id,hit_tag:hit&&hit.tagName}; })()""")
+def _target_geometry(window, selector: str) -> dict:
+    encoded = json.dumps(selector)
+    value = _evaluate(window, f"""(() => {{ const e=document.querySelector({encoded}); if(!e)return {{ok:false,reason:'missing target'}}; const r=e.getBoundingClientRect(), x=r.left+r.width/2, y=r.top+r.height/2, hit=document.elementFromPoint(x,y); return {{ok:r.width>1&&r.height>1&&!!hit&&(hit===e||e.contains(hit)),reason:!hit?'center has no element':(hit===e||e.contains(hit)?'':'center belongs to a different element'),x,y,hit_id:hit&&hit.id,hit_tag:hit&&hit.tagName}}; }})()""")
     if not isinstance(value, dict) or not value.get("ok"):
-        raise ProbeFailure(f"Refusing SendInput: button identity/geometry failed: {value}")
+        raise ProbeFailure(f"Refusing SendInput for {selector}: button identity/geometry failed: {value}")
     return value
 
 def _diagnostics(window) -> dict:
@@ -183,7 +184,7 @@ def run_probe() -> ProbeResult:
     result = ProbeResult(passed=False)
     server = thread = window = None
     hwnd: int | None = None
-    title = f"World Engine 5.1.1 ambience probe {uuid.uuid4()}"
+    title = f"World Engine 5.2.0 ambience probe {uuid.uuid4()}"
     try:
         if sys.platform != "win32":
             raise ProbeFailure("Requires Windows SendInput and EdgeChromium")
@@ -208,13 +209,16 @@ def run_probe() -> ProbeResult:
                     raise ProbeFailure("Timed out waiting for the Companion page")
                 hwnd = _require_exact_visible_window(title)
                 result.hwnd = hwnd
-                first = _target_geometry(window)
+                settings = _target_geometry(window, "#settings-button")
+                _send_click(hwnd, title, settings["x"], settings["y"])
+                time.sleep(0.25)
+                first = _target_geometry(window, "#ambience-toggle")
                 result.start_diagnostics = _diagnostics(window)
                 if _active(result.start_diagnostics):
                     raise ProbeFailure("Ambience was active before the trusted click")
                 _send_click(hwnd, title, first["x"], first["y"])
                 result.playing_diagnostics = _poll(window, _active, "active Web Audio after Play")
-                second = _target_geometry(window)
+                second = _target_geometry(window, "#ambience-toggle")
                 _send_click(hwnd, title, second["x"], second["y"])
                 result.paused_diagnostics = _poll(window, _paused, "suspended Web Audio after Pause")
                 stages.put(None)

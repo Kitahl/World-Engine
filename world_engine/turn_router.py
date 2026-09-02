@@ -7,12 +7,19 @@ import math
 import re
 import sqlite3
 import time
+import copy
 from collections import defaultdict, deque
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any, Iterable, Sequence
 
 from .context.authorization import authorize_candidate, resolve_principal
 from .context.scoring import fixed_point_score
+from .action_time import (
+    ActionTimeError,
+    MAX_PLAYER_TIME_ADVANCE_MINUTES,
+    plan_action_times,
+    replan_route_from_actual,
+)
 from .pbem import PBEM_VERSION, PBEMPolicy, explicit_step_success
 
 logger = logging.getLogger(__name__)
@@ -582,7 +589,9 @@ TIER_ORDER = {"HOT": 0, "WARM": 1, "COLD": 2, "ARCHIVE": 3}
 MUTATING_MODES = {"RESOLVED", "SIMULATED", "AUTHOR"}
 def _public_step_error(exc: Exception) -> dict[str, Any]:
     """Map failures to stable public codes without reflecting exception text."""
-    if isinstance(exc, KeyError):
+    if isinstance(exc, ActionTimeError):
+        code = exc.code
+    elif isinstance(exc, KeyError):
         code = "RESOURCE_NOT_FOUND"
     elif isinstance(exc, PermissionError):
         code = "ACTION_NOT_AUTHORIZED"
@@ -1763,10 +1772,19 @@ class TurnRouter:
                 if ref not in clean_depends:
                     clean_depends.append(ref)
             clean_params = dict(params)
+            estimated_minutes = raw.get("estimated_minutes")
+            if estimated_minutes is not None and (
+                isinstance(estimated_minutes, bool) or not isinstance(estimated_minutes, int)
+            ):
+                raise ValueError(f"intent {intent_id} estimated_minutes must be an integer")
             if capability == "environment.interact" and not clean_params.get("action"):
                 clean_params["action"] = intent_type if intent_type in {"ignite", "extinguish", "douse", "inspect"} else "inspect"
             if capability == "economy.interact" and not clean_params.get("action"):
-                clean_params["action"] = intent_type if intent_type in {"buy", "sell", "quote", "market", "shop", "trade"} else "inspect"
+                clean_params["action"] = (
+                    "market" if intent_type in {"shop", "trade"}
+                    else intent_type if intent_type in {"buy", "sell", "quote", "market"}
+                    else "inspect"
+                )
             normalized.append({
                 "intent_id": intent_id,
                 "intent_type": intent_type or capability,
@@ -1775,6 +1793,7 @@ class TurnRouter:
                 "depends_on": clean_depends,
                 "requires_success_of": clean_success,
                 "optional": bool(raw.get("optional", False)),
+                "estimated_minutes": estimated_minutes,
                 "manifest": available[capability],
             })
         known = {x["intent_id"] for x in normalized}
@@ -1827,6 +1846,7 @@ class TurnRouter:
                 "depends_on": intent["depends_on"],
                 "requires_success_of": intent["requires_success_of"],
                 "optional": intent["optional"],
+                "estimated_minutes": intent.get("estimated_minutes"),
                 "parameters": intent["parameters"],
             })
         return plan
@@ -2714,6 +2734,21 @@ class TurnRouter:
                 result["retry_blocked"] = True
                 result["turn_record_status"] = existing["status"]
                 return result
+            if existing and existing["status"] == "pending" and idempotency_key:
+                result = dict(existing.get("result") or {})
+                result.update({
+                    "status": "pending_recovery",
+                    "idempotent_replay": True,
+                    "retry_blocked": True,
+                    "turn_record_status": "pending",
+                    "recovery_required": True,
+                    "recovery": {
+                        "code": "PENDING_TURN_RECONCILIATION_REQUIRED",
+                        "automatic_reexecution": False,
+                        "reason": "A prior process stopped before the turn ledger reached a terminal state.",
+                    },
+                })
+                return result
             if effective_expected != revision_before:
                 raise ValueError(
                     f"revision conflict: expected {effective_expected}, current {revision_before}; re-read context before acting"
@@ -2744,6 +2779,7 @@ class TurnRouter:
                 "capability_plan": plan,
                 "context_packet": context,
                 "commit_model": "atomic_per_command; ordered turn stops on first required failure",
+                "commit_model_detail": "action/time partial commits emit a recovery receipt and are never automatically re-executed",
                 "idempotent_replay": False,
                 "pbem": {
                     "version": PBEM_VERSION,
@@ -2751,9 +2787,12 @@ class TurnRouter:
                     "decisions": [],
                     "rejected_intents": [],
                 },
+                "action_time": {"enabled": False},
             }
 
             pbem_policy = PBEMPolicy(self.e) if enforce_pbem else None
+            pbem_effective_parameters: dict[str, dict[str, Any]] = {}
+            pbem_preflight_denied: dict[str, str] = {}
             if pbem_policy is not None:
                 for intent in normalized:
                     decision = pbem_policy.evaluate(
@@ -2764,6 +2803,33 @@ class TurnRouter:
                     base_result["pbem"]["decisions"].append(entry)
                     if not decision.allowed:
                         base_result["pbem"]["rejected_intents"].append(intent["intent_id"])
+                        pbem_preflight_denied[intent["intent_id"]] = decision.code
+                    else:
+                        pbem_effective_parameters[intent["intent_id"]] = dict(decision.effective_parameters)
+
+                if actor_kind in {"character", "npc"} and actor_id:
+                    action_time = plan_action_times(
+                        self.e,
+                        campaign_id,
+                        actor_kind,
+                        actor_id,
+                        normalized,
+                        effective_parameters=pbem_effective_parameters,
+                        preflight_denied=pbem_preflight_denied,
+                    )
+                    action_time["enabled"] = True
+                    planned_entries = action_time.pop("entries")
+                    action_time["plan_entries"] = planned_entries
+                    action_time["entries"] = copy.deepcopy(planned_entries)
+                    for entry in action_time["entries"]:
+                        entry["status"] = "planned"
+                        entry["applied_minutes"] = 0
+                    base_result["action_time"] = action_time
+                else:
+                    base_result["action_time"] = {
+                        "enabled": False,
+                        "reason": "actorless_pbem_read",
+                    }
 
             if mode in {"plan", "context_only"}:
                 status = "planned"
@@ -2798,13 +2864,45 @@ class TurnRouter:
                            expected_revision=excluded.expected_revision,revision_before=excluded.revision_before,
                            raw_player_text=excluded.raw_player_text,intents_json=excluded.intents_json,
                            capability_plan_json=excluded.capability_plan_json,context_digest=excluded.context_digest,
-                           result_json='{}',status='pending',updated_at=excluded.updated_at""",
+                           result_json=excluded.result_json,status='pending',updated_at=excluded.updated_at""",
                     (
                         campaign_id, turn_id, actor_key, effective_expected, revision_before,
                         str(raw_player_text or "")[:20_000], self.e._dumps(list(intents)),
-                        self.e._dumps(plan), context["digest"], self.e._dumps({}), now, now,
+                        self.e._dumps(plan), context["digest"], self.e._dumps(base_result), now, now,
                     ),
                 )
+
+            def persist_pending_checkpoint(
+                phase: str,
+                checkpoint_steps: list[dict[str, Any]],
+                *,
+                checkpoint_intent_id: str | None = None,
+            ) -> None:
+                packet = copy.deepcopy(base_result)
+                ledger_by_id = {
+                    entry["intent_id"]: entry
+                    for entry in (packet.get("action_time") or {}).get("entries", [])
+                }
+                for checkpoint_step in checkpoint_steps:
+                    checkpoint_time = checkpoint_step.get("action_time")
+                    checkpoint_id = checkpoint_step.get("intent_id")
+                    if checkpoint_id in ledger_by_id and isinstance(checkpoint_time, dict):
+                        ledger_by_id[checkpoint_id].update(copy.deepcopy(checkpoint_time))
+                packet.update({
+                    "status": "pending",
+                    "steps": copy.deepcopy(checkpoint_steps),
+                    "revision_after": self._campaign_revision(campaign_id),
+                    "execution_checkpoint": {
+                        "phase": phase,
+                        "intent_id": checkpoint_intent_id,
+                        "recovery_required_if_interrupted": True,
+                    },
+                })
+                with self.e._write_db() as checkpoint_db:
+                    checkpoint_db.execute(
+                        "UPDATE we4_turn_records SET result_json=?,updated_at=? WHERE campaign_id=? AND turn_id=? AND status='pending'",
+                        (self.e._dumps(packet), self.e._now(), campaign_id, turn_id),
+                    )
 
             steps: list[dict[str, Any]] = []
             step_by_id: dict[str, dict[str, Any]] = {}
@@ -2812,8 +2910,13 @@ class TurnRouter:
             completed_ids: set[str] = set()
             failed_ids: set[str] = set()
             pbem_decisions = {item["intent_id"]: item for item in base_result["pbem"].get("decisions", [])}
+            time_by_id = {
+                item["intent_id"]: item
+                for item in (base_result.get("action_time") or {}).get("entries", [])
+            }
             for intent in normalized:
                 intent_id = intent["intent_id"]
+                time_entry = time_by_id.get(intent_id)
                 blocked_by = [x for x in intent["depends_on"] if x in failed_ids]
                 if blocked_by:
                     step = {
@@ -2822,6 +2925,9 @@ class TurnRouter:
                         "revision_before": self._campaign_revision(campaign_id),
                         "revision_after": self._campaign_revision(campaign_id),
                     }
+                    if time_entry is not None:
+                        time_entry.update({"status": "skipped", "skip_reason": "dependency_failed"})
+                        step["action_time"] = dict(time_entry)
                     steps.append(step); step_by_id[intent_id] = step; failed_ids.add(intent_id)
                     if not intent["optional"]:
                         failed_required = True
@@ -2844,6 +2950,9 @@ class TurnRouter:
                         "revision_before": self._campaign_revision(campaign_id),
                         "revision_after": self._campaign_revision(campaign_id),
                     }
+                    if time_entry is not None:
+                        time_entry.update({"status": "skipped", "skip_reason": "success_condition_failed"})
+                        step["action_time"] = dict(time_entry)
                     steps.append(step); step_by_id[intent_id] = step; failed_ids.add(intent_id)
                     if not intent["optional"]:
                         failed_required = True
@@ -2874,6 +2983,9 @@ class TurnRouter:
                             "revision_delta": 0, "pbem": pbem_public,
                             "error": {"code": decision.code, "retryable": False},
                         }
+                        if time_entry is not None:
+                            time_entry.update({"status": "skipped", "skip_reason": "rejected_by_pbem"})
+                            step["action_time"] = dict(time_entry)
                         steps.append(step); step_by_id[intent_id] = step; failed_ids.add(intent_id)
                         if not intent["optional"]:
                             failed_required = True
@@ -2893,37 +3005,197 @@ class TurnRouter:
                     effective_parameters.pop("idempotency_key", None)
                     effective_parameters["_server_transaction_key"] = f"wetp:{turn_id}:{intent_id}"
                 step_revision_before = self._campaign_revision(campaign_id)
+                world_time_before = str(self.e.get_campaign(campaign_id)["world_time"])
+                action_completed = False
+                action_result: Any = None
                 try:
-                    result = self._execute_capability(campaign_id, actor_kind, actor_id, intent["capability_id"], effective_parameters)
+                    if time_entry is not None and time_entry.get("route"):
+                        actual_location = str(self.e.get_actor(campaign_id, actor_kind, actor_id).get("location") or "")
+                        expected_location = str(time_entry["route"].get("from") or "")
+                        if actual_location != expected_location:
+                            replanned = replan_route_from_actual(
+                                self.e,
+                                campaign_id,
+                                time_entry,
+                                actual_location,
+                            )
+                            other_minutes = sum(
+                                int(entry.get("applied_minutes", 0))
+                                if entry.get("status") not in {"planned"}
+                                else int(entry.get("planned_minutes", 0))
+                                for entry in time_by_id.values()
+                                if entry is not time_entry
+                            )
+                            if other_minutes + int(replanned["planned_minutes"]) > MAX_PLAYER_TIME_ADVANCE_MINUTES:
+                                raise ActionTimeError(
+                                    "ACTION_TIME_TURN_TOTAL_OUT_OF_RANGE",
+                                    "The authoritative route replan exceeds the turn duration limit.",
+                                )
+                            time_entry.update(replanned)
+
+                    action_result = self._execute_capability(
+                        campaign_id, actor_kind, actor_id, intent["capability_id"], effective_parameters
+                    )
+                    action_completed = True
+                    world_time_after_action = str(self.e.get_campaign(campaign_id)["world_time"])
+
+                    if time_entry is not None:
+                        planned_minutes = int(time_entry.get("planned_minutes", 0))
+                        if bool(time_entry.get("automatic")):
+                            if world_time_after_action != world_time_before:
+                                raise ActionTimeError(
+                                    "ACTION_TIME_DOUBLE_COUNT_GUARD",
+                                    "The action changed world time before its router-owned time charge.",
+                                )
+                            if planned_minutes:
+                                pending_time = dict(time_entry)
+                                pending_time.update({
+                                    "status": "time_application_unknown_if_interrupted",
+                                    "application_state": "unknown_if_interrupted",
+                                    "applied_minutes": None,
+                                    "world_time_before": world_time_before,
+                                    "world_time_after": None,
+                                })
+                                persist_pending_checkpoint(
+                                    "action_committed_time_pending",
+                                    [
+                                        *steps,
+                                        {
+                                            "intent_id": intent_id,
+                                            "intent_type": intent["intent_type"],
+                                            "capability_id": intent["capability_id"],
+                                            "status": "action_committed_time_pending",
+                                            "revision_before": step_revision_before,
+                                            "revision_after": self._campaign_revision(campaign_id),
+                                            "result": action_result,
+                                            "action_time": pending_time,
+                                        },
+                                    ],
+                                    checkpoint_intent_id=intent_id,
+                                )
+                                self.e.advance_world(
+                                    campaign_id,
+                                    planned_minutes,
+                                    reason=f"elapsed time for player intent {intent_id}",
+                                    simulate=True,
+                                )
+                                world_time_after_charge = str(self.e.get_campaign(campaign_id)["world_time"])
+                                charge_seconds = (
+                                    datetime.fromisoformat(world_time_after_charge)
+                                    - datetime.fromisoformat(world_time_before)
+                                ).total_seconds()
+                                charge_minutes = int(charge_seconds // 60) if charge_seconds >= 0 else 0
+                                committed_time = dict(time_entry)
+                                committed_time.update({
+                                    "status": "time_committed_verification_pending",
+                                    "application_state": "committed",
+                                    "applied_minutes": charge_minutes,
+                                    "world_time_before": world_time_before,
+                                    "world_time_after": world_time_after_charge,
+                                })
+                                persist_pending_checkpoint(
+                                    "time_committed_verification_pending",
+                                    [
+                                        *steps,
+                                        {
+                                            "intent_id": intent_id,
+                                            "intent_type": intent["intent_type"],
+                                            "capability_id": intent["capability_id"],
+                                            "status": "time_committed_verification_pending",
+                                            "revision_before": step_revision_before,
+                                            "revision_after": self._campaign_revision(campaign_id),
+                                            "result": action_result,
+                                            "action_time": committed_time,
+                                        },
+                                    ],
+                                    checkpoint_intent_id=intent_id,
+                                )
+
+                        world_time_after = str(self.e.get_campaign(campaign_id)["world_time"])
+                        elapsed_seconds = (
+                            datetime.fromisoformat(world_time_after) - datetime.fromisoformat(world_time_before)
+                        ).total_seconds()
+                        if elapsed_seconds < 0 or elapsed_seconds % 60:
+                            raise ActionTimeError(
+                                "ACTION_TIME_LEDGER_INVALID",
+                                "World time did not resolve to a non-negative whole-minute duration.",
+                            )
+                        applied_minutes = int(elapsed_seconds // 60)
+                        if applied_minutes != planned_minutes:
+                            raise ActionTimeError(
+                                "ACTION_TIME_LEDGER_MISMATCH",
+                                "The committed world-time delta did not match the prevalidated duration.",
+                            )
+                        time_entry.update({
+                            "status": "applied" if applied_minutes else "observed_no_time",
+                            "applied_minutes": applied_minutes,
+                            "world_time_before": world_time_before,
+                            "world_time_after": world_time_after,
+                        })
+
                     step_revision_after = self._campaign_revision(campaign_id)
                     step = {
                         "intent_id": intent_id, "intent_type": intent["intent_type"],
                         "capability_id": intent["capability_id"], "mode": intent["manifest"]["mode"],
                         "status": "completed", "revision_before": step_revision_before,
                         "revision_after": step_revision_after,
-                        "revision_delta": step_revision_after - step_revision_before, "result": result,
+                        "revision_delta": step_revision_after - step_revision_before, "result": action_result,
                     }
+                    if time_entry is not None: step["action_time"] = dict(time_entry)
                     if pbem_public is not None: step["pbem"] = pbem_public
                     steps.append(step); step_by_id[intent_id] = step; completed_ids.add(intent_id)
+                    persist_pending_checkpoint(
+                        "intent_complete",
+                        steps,
+                        checkpoint_intent_id=intent_id,
+                    )
                 except Exception as exc:
                     step_revision_after = self._campaign_revision(campaign_id)
+                    if time_entry is not None:
+                        world_time_after = str(self.e.get_campaign(campaign_id)["world_time"])
+                        elapsed_seconds = (
+                            datetime.fromisoformat(world_time_after) - datetime.fromisoformat(world_time_before)
+                        ).total_seconds()
+                        applied_minutes = int(elapsed_seconds // 60) if elapsed_seconds >= 0 else 0
+                        time_entry.update({
+                            "status": "failed_after_action" if action_completed else "skipped",
+                            "skip_reason": "time_commit_failed" if action_completed else "action_failed",
+                            "applied_minutes": applied_minutes,
+                            "world_time_before": world_time_before,
+                            "world_time_after": world_time_after,
+                        })
+                        if action_completed:
+                            remaining_minutes = max(
+                                0,
+                                int(time_entry.get("planned_minutes", 0)) - applied_minutes,
+                            )
+                            time_entry["recovery"] = {
+                                "required": remaining_minutes > 0,
+                                "code": "ACTION_TIME_ADMIN_REPAIR_REQUIRED",
+                                "minutes_remaining": remaining_minutes,
+                                "plan_digest": (base_result.get("action_time") or {}).get("plan_digest"),
+                            }
+                    public_error = _public_step_error(exc)
+                    if action_completed and not isinstance(exc, ActionTimeError):
+                        public_error = {"code": "ACTION_TIME_COMMIT_FAILED", "retryable": False}
                     step = {
                         "intent_id": intent_id, "intent_type": intent["intent_type"],
                         "capability_id": intent["capability_id"], "mode": intent["manifest"]["mode"],
-                        "status": "failed", "optional": intent["optional"],
+                        "status": "failed_time_commit" if action_completed else "failed", "optional": intent["optional"],
                         "revision_before": step_revision_before, "revision_after": step_revision_after,
                         "revision_delta": step_revision_after - step_revision_before,
-                        "error": _public_step_error(exc),
+                        "error": public_error,
                     }
+                    if action_completed: step["result"] = action_result
+                    if time_entry is not None: step["action_time"] = dict(time_entry)
                     if pbem_public is not None: step["pbem"] = pbem_public
                     steps.append(step); step_by_id[intent_id] = step; failed_ids.add(intent_id)
-                    if not intent["optional"]:
+                    if action_completed or not intent["optional"]:
                         failed_required = True
                         if not continue_on_error: break
 
             committed_mutation = any(
-                step.get("status") == "completed"
-                and int(step.get("revision_delta", 0)) > 0
+                int(step.get("revision_delta", 0)) > 0
                 for step in steps
             )
             if committed_mutation:
@@ -2946,9 +3218,29 @@ class TurnRouter:
                 base_result["pbem"]["decisions"] = ordered_decisions
                 base_result["pbem"]["rejected_intents"] = [x["intent_id"] for x in ordered_decisions if x.get("decision") == "deny"]
 
+            action_time_packet = base_result.get("action_time") or {}
+            for entry in action_time_packet.get("entries", []):
+                if entry.get("status") == "planned":
+                    entry.update({"status": "skipped", "skip_reason": "turn_stopped_before_execution"})
+            if action_time_packet.get("enabled"):
+                action_time_packet["aggregate_applied_minutes"] = sum(
+                    int(entry.get("applied_minutes", 0))
+                    for entry in action_time_packet.get("entries", [])
+                )
+                recoveries = [
+                    {"intent_id": entry["intent_id"], **entry["recovery"]}
+                    for entry in action_time_packet.get("entries", [])
+                    if isinstance(entry.get("recovery"), dict) and entry["recovery"].get("required")
+                ]
+                action_time_packet["recovery_required"] = bool(recoveries)
+                action_time_packet["recoveries"] = recoveries
+
             revision_after = self._campaign_revision(campaign_id)
             if failed_required:
-                status = "partial_failed" if any(x["status"] == "completed" for x in steps) else "failed"
+                status = "partial_failed" if any(
+                    x["status"] == "completed" or int(x.get("revision_delta", 0)) > 0
+                    for x in steps
+                ) else "failed"
             else:
                 status = "completed"
             result_packet = dict(base_result)

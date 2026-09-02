@@ -39,8 +39,8 @@ ALLOWED_EXPORTS = frozenset(
         "acknowledge_action_reimport",
         "authoring",
         "bootstrap",
+        "connection_setup",
         "configure_ngrok",
-        "copy_text",
         "open_external",
         "retry_endpoint",
         "select_character",
@@ -299,6 +299,136 @@ class BridgeResultConfidentialityTests(unittest.TestCase):
         self.assertEqual("AUTHORING_REJECTED", result["code"])
         self.assertNotIn(canary, json.dumps(result, sort_keys=True))
 
+    def test_endpoint_receipt_canaries_never_reach_snapshot_or_retry_result(self) -> None:
+        canaries = (
+            "https://endpoint-canary.example.invalid",
+            "C:/private/ENDPOINT_CANARY.json",
+            "TOKEN_CANARY_123",
+        )
+        receipt = {
+            "status": "READY",
+            "provider": "cloudflare_quick",
+            "public_url": canaries[0],
+            "message": canaries[1] + canaries[2],
+            "error_code": "ENDPOINT_FAILED",
+            "nested": {"token": canaries[2]},
+        }
+        with mock.patch("world_engine_companion._endpoint_receipt", return_value=receipt):
+            snapshot = self.api.snapshot()
+        with (
+            mock.patch("world_engine_startup.ensure_launcher_config", return_value=("api-key", False)),
+            mock.patch("world_engine_startup.ensure_endpoint_outcome", return_value=receipt),
+        ):
+            retried = self.api.retry_endpoint()
+        for payload in (snapshot, retried):
+            encoded = json.dumps(payload, sort_keys=True)
+            self.assertNotIn("public_url", encoded)
+            self.assertNotIn("message", encoded)
+            for canary in canaries:
+                self.assertNotIn(canary, encoded)
+
+    def test_unknown_endpoint_status_provider_and_code_fail_closed(self) -> None:
+        result = companion._safe_endpoint_result(
+            {
+                "status": "TOKEN_CANARY_STATUS",
+                "provider": "C:/private/PROVIDER_CANARY",
+                "error_code": "TOKEN_CANARY_CODE",
+            }
+        )
+        self.assertEqual("UNAVAILABLE", result["status"])
+        self.assertIsNone(result["provider"])
+        self.assertIsNone(result["error_code"])
+        self.assertNotIn("CANARY", json.dumps(result))
+
+    def test_authoring_validate_and_dry_run_strip_engine_diagnostics(self) -> None:
+        canary = "C:/private/AUTHORING_CANARY.sqlite3"
+        with mock.patch.object(
+            self.api._engine,
+            "author_validate",
+            return_value={
+                "valid": False,
+                "counts": {"private_rows": 99},
+                "errors": [{"path": canary, "message": canary}],
+                "metrics": {"token": canary},
+            },
+        ):
+            validated = self.api.authoring("validate", "safe-batch", {})
+        with mock.patch.object(
+            self.api._engine,
+            "author_dry_run",
+            return_value={
+                "passed": False,
+                "errors": [{"path": canary, "message": canary}],
+                "metrics": {"token": canary},
+                "before": {"path": canary},
+            },
+        ):
+            dry_run = self.api.authoring("dry_run", "safe-batch", {"days": 30})
+        self.assertEqual({"ok", "action", "batch_id", "status", "valid"}, set(validated))
+        self.assertEqual({"ok", "action", "batch_id", "status", "passed", "days"}, set(dry_run))
+        self.assertNotIn(canary, json.dumps({"validated": validated, "dry_run": dry_run}))
+
+    def test_connection_setup_is_finite_copies_only_nonsecret_material_and_fails_closed(self) -> None:
+        canaries = (
+            "https://endpoint-canary.example.invalid",
+            "C:/private/CONNECTION_CANARY.json",
+            "TOKEN_CANARY_456",
+        )
+        receipt = {
+            "status": "READY",
+            "provider": "cloudflare_quick",
+            "public_url": canaries[0],
+            "message": canaries[1],
+            "error_code": "ENDPOINT_FAILED",
+            "nested": {"token": canaries[2]},
+        }
+        schema_path = Path(self.tmp.name) / "openapi_actions_PERMANENT.json"
+        schema_path.write_text(
+            json.dumps({"openapi": "3.1.0", "servers": [{"url": canaries[0]}], "description": "x" * 20_000}),
+            encoding="utf-8",
+        )
+        copied: list[str] = []
+
+        def clipboard_write(value: str, *, limit: int) -> bool:
+            copied.append(value)
+            return len(value) <= limit
+
+        with (
+            mock.patch.object(self.api, "_current_endpoint_receipt", return_value=receipt),
+            mock.patch("world_engine_companion.persistent_data_dir", return_value=Path(self.tmp.name)),
+            mock.patch("world_engine_companion._clipboard_write_bounded", side_effect=clipboard_write),
+        ):
+            diagnostic = self.api.connection_setup("diagnose")
+            copied_url = self.api.connection_setup("copy_public_url")
+            copied_schema = self.api.connection_setup("copy_action_schema")
+        self.assertEqual(
+            {
+                "ok",
+                "action",
+                "status",
+                "provider",
+                "error_code",
+                "retryable",
+                "permanent",
+                "stable_hostname",
+                "requires_account",
+                "action_reimport_required",
+                "message",
+            },
+            set(diagnostic),
+        )
+        encoded = json.dumps(diagnostic, sort_keys=True)
+        for canary in canaries:
+            self.assertNotIn(canary, encoded)
+        self.assertTrue(copied_url["ok"])
+        self.assertTrue(copied_schema["ok"])
+        self.assertEqual(canaries[0], copied[0])
+        self.assertGreater(len(copied[1]), 12_000)
+        self.assertEqual(json.loads(schema_path.read_text(encoding="utf-8")), json.loads(copied[1]))
+        self.assertNotIn("public_url", copied_url)
+        self.assertNotIn("schema", copied_schema)
+        rejected = self.api.connection_setup("copy_api_key")
+        self.assertEqual("CONNECTION_ACTION_NOT_ALLOWED", rejected["code"])
 
 if __name__ == "__main__":  # pragma: no cover
     unittest.main()

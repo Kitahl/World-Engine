@@ -1,4 +1,4 @@
-"""Standalone Windows desktop companion for World Engine 5.1.1.
+"""Standalone Windows desktop companion for World Engine 5.2.0.
 
 The UI is a bundled local application hosted on an ephemeral 127.0.0.1 port
 inside a pywebview/EdgeChromium window. The JavaScript bridge is closed: it
@@ -16,6 +16,7 @@ import sys
 import threading
 import webbrowser
 from collections.abc import Mapping
+from urllib.parse import urlsplit
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -29,6 +30,33 @@ ASSET_ROOT = ROOT / "companion_ui"
 DEFAULT_DB = persistent_data_dir() / "world_engine.sqlite3"
 _ID_RE = re.compile(r"^[A-Za-z0-9_.:-]{1,100}$")
 _AUTHOR_ACTIONS = frozenset({"stage", "validate", "dry_run", "promote"})
+_CONNECTION_SETUP_ACTIONS = frozenset(
+    {"copy_public_url", "copy_action_schema", "diagnose"}
+)
+_CONNECTION_STATUSES = frozenset(
+    {"READY", "AUTH_REQUIRED", "INSTALL_REQUIRED", "RECOVERY_REQUIRED", "UNAVAILABLE", "FAILED", "NOT_CONFIGURED"}
+)
+_CONNECTION_PROVIDERS = frozenset(
+    {"ngrok_user", "cloudflare_quick", "cloudflare_named", "tailscale_funnel"}
+)
+_CONNECTION_ERROR_CODES = frozenset(
+    {
+        "ENDPOINT_FAILED",
+        "ENDPOINT_RECOVERY_REQUIRED",
+        "ENDPOINT_UNAVAILABLE",
+        "ENDPOINT_VERIFICATION_FAILED",
+        "NGROK_AUTH_CONFIGURATION_FAILED",
+        "NGROK_AUTH_INVALID",
+        "NGROK_AUTH_REQUIRED",
+        "NGROK_AUTH_TIMEOUT",
+        "NGROK_CONFIG_ROLLBACK_FAILED",
+        "NGROK_INSTALL_REQUIRED",
+        "NGROK_SWITCH_FAILED",
+    }
+)
+_AUTHORING_STATUSES = frozenset(
+    {"staged", "validated", "rejected", "dry_run_passed", "dry_run_failed", "promoted"}
+)
 _PUBLIC_GENERATION_COUNT_KEYS = (
     "locations",
     "location_links",
@@ -65,15 +93,23 @@ def _bounded_json(path: Path, limit: int = 1_000_000) -> dict[str, Any]:
 
 
 def _safe_endpoint_result(value: Mapping[str, Any] | None) -> dict[str, Any]:
-    """Secondary allowlist for every endpoint value crossing into JavaScript."""
+    """Return only finite, non-secret endpoint state to JavaScript.
+
+    Endpoint receipts deliberately retain URLs, schema paths, diagnostics, and
+    provider messages for trusted local startup code. The webview has no need
+    for any of those values: it receives only this small state-machine shape.
+    """
     endpoint = value if isinstance(value, Mapping) else {}
-    status = str(endpoint.get("status") or "NOT_CONFIGURED")[:100]
+    requested_status = str(endpoint.get("status") or "NOT_CONFIGURED")
+    status = requested_status if requested_status in _CONNECTION_STATUSES else "UNAVAILABLE"
+    requested_provider = str(endpoint.get("provider") or "")
+    provider = requested_provider if requested_provider in _CONNECTION_PROVIDERS else None
+    requested_code = str(endpoint.get("error_code") or "")
+    error_code = requested_code if requested_code in _CONNECTION_ERROR_CODES else None
     return {
         "status": status,
-        "provider": str(endpoint.get("provider") or "")[:100] or None,
-        "public_url": str(endpoint.get("public_url") or "")[:2_048] or None,
-        "error_code": str(endpoint.get("error_code") or "")[:100] or None,
-        "message": str(endpoint.get("message") or "")[:500] or None,
+        "provider": provider,
+        "error_code": error_code,
         "retryable": bool(endpoint.get("retryable", status != "READY")),
         "permanent": bool(endpoint.get("permanent", False)),
         "stable_hostname": bool(endpoint.get("stable_hostname", False)),
@@ -87,7 +123,8 @@ def _safe_fingerprint(value: Any) -> str | None:
     return candidate if re.fullmatch(r"[0-9a-f]{12}", candidate) else None
 
 
-def _endpoint_state() -> dict[str, Any]:
+def _endpoint_receipt() -> dict[str, Any]:
+    """Read the private endpoint receipt for trusted local bridge actions."""
     data = persistent_data_dir()
     startup = _bounded_json(data / "last_startup_result.json")
     supervisor = _bounded_json(data / "supervisor_status.json")
@@ -115,7 +152,68 @@ def _endpoint_state() -> dict[str, Any]:
     ):
         if key in current:
             endpoint[key] = current[key]
-    return _safe_endpoint_result(endpoint)
+    return endpoint
+
+
+def _endpoint_state() -> dict[str, Any]:
+    return _safe_endpoint_result(_endpoint_receipt())
+
+
+def _safe_authoring_status(value: Any, fallback: str) -> str:
+    status = str(value or fallback)
+    return status if status in _AUTHORING_STATUSES else fallback
+
+
+def _safe_counts(value: Any) -> dict[str, int]:
+    raw_counts = value if isinstance(value, Mapping) else {}
+    return {
+        key: max(0, int(raw_counts.get(key, 0)))
+        for key in _PUBLIC_GENERATION_COUNT_KEYS
+        if isinstance(raw_counts.get(key, 0), int)
+        and not isinstance(raw_counts.get(key, 0), bool)
+    }
+
+
+def _trusted_public_url(value: Any) -> str | None:
+    """Accept only a bounded HTTPS endpoint for an explicit clipboard action."""
+    candidate = str(value or "").strip()
+    if not candidate or len(candidate) > 2_048:
+        return None
+    try:
+        parsed = urlsplit(candidate)
+    except ValueError:
+        return None
+    if (
+        parsed.scheme != "https"
+        or not parsed.hostname
+        or parsed.username is not None
+        or parsed.password is not None
+        or parsed.query
+        or parsed.fragment
+    ):
+        return None
+    return candidate
+
+
+def _bounded_text(path: Path, limit: int = 1_000_000) -> str | None:
+    try:
+        if not path.is_file() or path.stat().st_size > limit:
+            return None
+        return path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return None
+
+
+def _clipboard_write_bounded(value: str, *, limit: int) -> bool:
+    """Copy one explicitly selected, non-secret setup artifact."""
+    if not isinstance(value, str) or len(value) > limit:
+        return False
+    try:
+        from world_engine_startup import clipboard_write
+
+        return bool(clipboard_write(value))
+    except Exception:
+        return False
 
 
 def _error(code: str, message: str) -> dict[str, Any]:
@@ -146,6 +244,7 @@ class CompanionApi:
         self._endpoint_lock = threading.Lock()
         self._authoring_lock = threading.Lock()
         self._endpoint_override: dict[str, Any] | None = None
+        self._endpoint_receipt_override: dict[str, Any] | None = None
 
     def _campaign_id(self) -> str:
         with self._projection_lock:
@@ -162,6 +261,13 @@ class CompanionApi:
     def _current_endpoint(self) -> dict[str, Any]:
         with self._endpoint_lock:
             return dict(self._endpoint_override or _endpoint_state())
+
+    def _current_endpoint_receipt(self) -> dict[str, Any]:
+        with self._endpoint_lock:
+            return dict(self._endpoint_receipt_override or _endpoint_receipt())
+
+    def _endpoint_receipt_unlocked(self) -> dict[str, Any]:
+        return dict(self._endpoint_receipt_override or _endpoint_receipt())
 
     def bootstrap(self) -> dict[str, Any]:
         return {
@@ -222,20 +328,6 @@ class CompanionApi:
         except Exception:
             return _error("INVALID_CHARACTER", "That character is not available.")
 
-    def copy_text(self, value: str) -> dict[str, Any]:
-        if not isinstance(value, str) or len(value) > 12_000:
-            return _error("INVALID_TEXT", "Text must contain at most 12,000 characters.")
-        try:
-            from world_engine_startup import clipboard_write
-
-            copied = bool(clipboard_write(value))
-            return {
-                "ok": copied,
-                "message": "Copied." if copied else "Copy was unavailable; select the text and press Ctrl+C.",
-            }
-        except Exception:
-            return _error("COPY_UNAVAILABLE", "Copy was unavailable; select the text and press Ctrl+C.")
-
     def open_external(self, target: str) -> dict[str, Any]:
         if target != "ngrok_dashboard":
             return _error("TARGET_NOT_ALLOWED", "That external target is not allowed.")
@@ -249,6 +341,56 @@ class CompanionApi:
             }
         except Exception:
             return _error("OPEN_FAILED", "Could not open the official ngrok dashboard.")
+
+    def connection_setup(self, action: str) -> dict[str, Any]:
+        """Perform an explicit, finite GPT setup action from Settings.
+
+        The user gesture may copy the current *non-secret* public URL or the
+        canonical generated Action schema. Neither value is returned to
+        JavaScript and the Bearer key is never reachable through this method.
+        """
+        if action not in _CONNECTION_SETUP_ACTIONS:
+            return _error("CONNECTION_ACTION_NOT_ALLOWED", "That connection action is not available.")
+        receipt = self._current_endpoint_receipt()
+        public = _safe_endpoint_result(receipt)
+        if action == "diagnose":
+            return {
+                "ok": public["status"] == "READY",
+                "action": action,
+                **public,
+                "message": "Connection status checked.",
+            }
+
+        if action == "copy_public_url":
+            value = _trusted_public_url(receipt.get("public_url"))
+            if value is None:
+                return {
+                    "ok": False,
+                    "action": action,
+                    **public,
+                    "message": "The public URL is not ready.",
+                }
+        else:
+            value = _bounded_text(persistent_data_dir() / "openapi_actions_PERMANENT.json")
+            try:
+                schema = json.loads(value) if value is not None else None
+            except (TypeError, ValueError):
+                schema = None
+            if not isinstance(schema, dict) or not isinstance(schema.get("openapi"), str):
+                return {
+                    "ok": False,
+                    "action": action,
+                    **public,
+                    "message": "The Action schema is not ready.",
+                }
+
+        copied = _clipboard_write_bounded(value, limit=2_048 if action == "copy_public_url" else 1_000_000)
+        return {
+            "ok": copied,
+            "action": action,
+            **public,
+            "message": "Setup material copied." if copied else "Copy was unavailable.",
+        }
 
     def configure_ngrok(self, token: str) -> dict[str, Any]:
         if not isinstance(token, str) or len(token) > 512:
@@ -273,10 +415,10 @@ class CompanionApi:
 
             configured = configure_ngrok_token_once(token)
             if configured.get("status") != EndpointStatus.READY.value:
-                current = _safe_endpoint_result(_endpoint_state())
-                current["error_code"] = str(configured.get("error_code") or "NGROK_AUTH_INVALID")[:100]
-                current["message"] = (
-                    "ngrok authorization did not complete; the active endpoint provider was not changed."
+                current = _safe_endpoint_result(_endpoint_receipt())
+                requested_code = str(configured.get("error_code") or "")
+                current["error_code"] = (
+                    requested_code if requested_code in _CONNECTION_ERROR_CODES else "NGROK_AUTH_INVALID"
                 )
                 self._endpoint_override = current
                 return {"ok": False, **current}
@@ -293,16 +435,11 @@ class CompanionApi:
             ) == EndpointStatus.READY.value and outcome.get("provider") == "ngrok_user"
             safe_outcome = _safe_endpoint_result(outcome)
             self._endpoint_override = safe_outcome
+            self._endpoint_receipt_override = dict(outcome)
             return {
                 "ok": switched,
                 **safe_outcome,
                 "token_fingerprint": _safe_fingerprint(configured.get("token_fingerprint")),
-                "message": safe_outcome.get("message")
-                or (
-                    "ngrok is authorized and the GPT link is ready."
-                    if switched
-                    else "Authorization was saved. Use Retry after the endpoint becomes available."
-                ),
             }
         except Exception:
             return _error(
@@ -338,6 +475,7 @@ class CompanionApi:
             )
             safe_outcome = _safe_endpoint_result(outcome)
             self._endpoint_override = safe_outcome
+            self._endpoint_receipt_override = dict(outcome)
             return {"ok": outcome.get("status") == EndpointStatus.READY.value, **safe_outcome}
         except Exception:
             return _error("ENDPOINT_RETRY_FAILED", "The GPT link is still unavailable; local play is unaffected.")
@@ -348,8 +486,10 @@ class CompanionApi:
         try:
             from world_engine_permanent_endpoint import acknowledge_action_reimport
             acknowledge_action_reimport(data=persistent_data_dir())
-            current = _safe_endpoint_result(_endpoint_state())
+            receipt = _endpoint_receipt()
+            current = _safe_endpoint_result(receipt)
             self._endpoint_override = current
+            self._endpoint_receipt_override = receipt
             return {"ok": True, **current}
         except Exception:
             return _error("ACKNOWLEDGE_FAILED", "The schema reminder could not be acknowledged.")
@@ -399,55 +539,44 @@ class CompanionApi:
                 manifest = result["generation"]["manifest"]
                 batch = result["batch"]
                 raw_counts = manifest.get("counts") if isinstance(manifest, Mapping) else {}
-                safe_counts = {
-                    key: max(0, int(raw_counts.get(key, 0)))
-                    for key in _PUBLIC_GENERATION_COUNT_KEYS
-                    if isinstance(raw_counts, Mapping)
-                    and isinstance(raw_counts.get(key, 0), int)
-                    and not isinstance(raw_counts.get(key, 0), bool)
-                }
                 return {
                     "ok": True,
                     "action": action,
                     "batch_id": batch_id,
-                    "status": batch.get("status"),
+                    "status": _safe_authoring_status(batch.get("status"), "staged"),
                     "replayed": bool(batch.get("replayed", False)),
-                    "manifest": {"counts": safe_counts},
+                    "manifest": {"counts": _safe_counts(raw_counts)},
                 }
             if action == "validate":
                 result = self._engine.author_validate(campaign_id, batch_id)
+                valid = bool(result.get("valid"))
                 return {
-                    "ok": bool(result.get("valid")),
+                    "ok": valid,
                     "action": action,
                     "batch_id": batch_id,
-                    "status": result.get("status"),
-                    "valid": bool(result.get("valid")),
-                    "counts": result.get("counts", {}),
-                    "errors": list(result.get("errors") or [])[:100],
+                    "status": "validated" if valid else "rejected",
+                    "valid": valid,
                 }
             if action == "dry_run":
                 days = int(closed.get("days", 30))
                 if not 1 <= days <= 365:
                     raise ValueError("dry-run days must be 1..365")
                 result = self._engine.author_dry_run(campaign_id, batch_id, days=days)
+                passed = bool(result.get("passed"))
                 return {
-                    "ok": bool(result.get("passed")),
+                    "ok": passed,
                     "action": action,
                     "batch_id": batch_id,
-                    "status": result.get("status"),
-                    "passed": bool(result.get("passed")),
+                    "status": "dry_run_passed" if passed else "dry_run_failed",
+                    "passed": passed,
                     "days": days,
-                    "metrics": result.get("metrics", {}),
-                    "errors": list(result.get("errors") or [])[:100],
                 }
             result = self._engine.author_promote(campaign_id, batch_id)
             return {
                 "ok": result.get("status") == "promoted",
                 "action": action,
                 "batch_id": batch_id,
-                "status": result.get("status"),
-                "revision": result.get("revision"),
-                "digest": result.get("digest"),
+                "status": _safe_authoring_status(result.get("status"), "rejected"),
             }
         except (KeyError, TypeError, ValueError):
             return _error("AUTHORING_REJECTED", "Authoring input or staged state was rejected.")
@@ -458,7 +587,7 @@ class CompanionApi:
 
 
 class AssetHandler(BaseHTTPRequestHandler):
-    server_version = "WorldEngineCompanion/5.1.1"
+    server_version = "WorldEngineCompanion/5.2.0"
 
     def do_GET(self) -> None:
         route = self.path.split("?", 1)[0]
@@ -493,7 +622,7 @@ class AssetHandler(BaseHTTPRequestHandler):
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="World Engine 5.1.1 standalone desktop companion")
+    parser = argparse.ArgumentParser(description="World Engine 5.2.0 standalone desktop companion")
     parser.add_argument("--campaign", default=os.environ.get("WORLD_ENGINE_CAMPAIGN", "default"))
     parser.add_argument("--character", default=os.environ.get("WORLD_ENGINE_CHARACTER"))
     args = parser.parse_args()

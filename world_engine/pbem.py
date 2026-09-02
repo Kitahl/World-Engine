@@ -12,6 +12,11 @@ from dataclasses import dataclass
 import math
 from typing import Any, TYPE_CHECKING
 
+from .action_time import (
+    STANDARD_PLAYER_TIME_ADVANCE_MAX_MINUTES,
+    active_combat_id,
+)
+
 if TYPE_CHECKING:
     from .engine import WorldEngine
 
@@ -188,6 +193,12 @@ class PBEMPolicy:
                 params,
                 challengeable=False,
                 operation=operation or None,
+            )
+        if operation == "rest" and active_combat_id(self.e, campaign_id, "character", actor_id):
+            return self._deny(
+                "PBEM_REST_NOT_ALLOWED_IN_COMBAT",
+                params,
+                challengeable=False,
             )
 
         actor_scoped = operation in {"resolve_activity", "move", "rest", "death_save", "get_actor_rules"}
@@ -414,6 +425,20 @@ class PBEMPolicy:
         character = self._character(campaign_id, actor_kind, actor_id)
         if character is None:
             return self._deny("PBEM_CONTROLLED_CHARACTER_REQUIRED", params, challengeable=False)
+
+        combat_id = active_combat_id(self.e, campaign_id, "character", actor_id)
+        if combat_id and capability_id in {
+            "npc.dialogue.context",
+            "economy.interact",
+            "environment.interact",
+        }:
+            return self._deny(
+                "PBEM_CAPABILITY_NOT_ALLOWED_IN_COMBAT",
+                params,
+                challengeable=False,
+                combat_id=combat_id,
+                capability_id=capability_id,
+            )
         assert actor_id is not None
 
         if capability_id == "npc.dialogue.context":
@@ -455,6 +480,15 @@ class PBEMPolicy:
             )
 
         if capability_id == "actor.move":
+            combat_id = active_combat_id(self.e, campaign_id, "character", actor_id)
+            if combat_id:
+                return self._deny(
+                    "PBEM_WORLD_MOVE_NOT_ALLOWED_IN_COMBAT",
+                    params,
+                    challengeable=False,
+                    combat_id=combat_id,
+                    replacement="rules.generic:move",
+                )
             if self._actor_ref_mismatch(
                 params, actor_id=actor_id,
                 id_keys=("actor_id",), kind_keys=("kind",),
@@ -466,16 +500,12 @@ class PBEMPolicy:
             destination = str(effective.get("destination") or "")
             current = str(character.get("location") or "")
             if destination and destination != current:
-                with self.e._db() as db:
-                    adjacent = db.execute(
-                        "SELECT 1 FROM location_links WHERE campaign_id=? AND from_id=? AND to_id=?",
-                        (campaign_id, current, destination),
-                    ).fetchone() is not None
-                if not adjacent and not successful_prerequisite:
+                route = self.e.route_locations(campaign_id, current, destination)
+                if not route.get("reachable"):
                     return self._deny(
-                        "PBEM_MOVE_REQUIRES_SUCCESSFUL_FPC",
+                        "PBEM_MOVE_ROUTE_UNREACHABLE",
                         effective,
-                        challengeable=True,
+                        challengeable=False,
                         current_location=current,
                         destination=destination,
                     )
@@ -550,12 +580,19 @@ class PBEMPolicy:
             )
 
         if capability_id == "world.advance":
-            try:
-                minutes = int(params.get("minutes", 0))
-            except (TypeError, ValueError):
+            raw_minutes = params.get("minutes", 0)
+            if isinstance(raw_minutes, bool) or not isinstance(raw_minutes, int):
                 return self._deny("PBEM_TIME_ADVANCE_INVALID", params)
-            if not 0 <= minutes <= 60 * 24:
+            minutes = raw_minutes
+            if not 0 <= minutes <= STANDARD_PLAYER_TIME_ADVANCE_MAX_MINUTES:
                 return self._deny("PBEM_TIME_ADVANCE_OUT_OF_RANGE", params)
+            active_combat = active_combat_id(self.e, campaign_id, "character", actor_id)
+            if active_combat:
+                return self._deny(
+                    "PBEM_TIME_ADVANCE_NOT_ALLOWED_IN_COMBAT",
+                    params,
+                    challengeable=False,
+                )
             # Time passage is a legitimate player intent; weather/season and the
             # choice to bypass simulation are world-authority inputs, not player
             # inputs.  Keep those owned by SimulationKernel.

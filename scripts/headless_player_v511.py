@@ -31,6 +31,11 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from world_engine import WorldEngine
+from world_engine.action_time import (
+    ActionTimeError,
+    STANDARD_PLAYER_TIME_ADVANCE_MAX_MINUTES,
+    public_action_time_policy,
+)
 from world_engine.desktop import DesktopProjectionKernel
 
 ADAPTER_VERSION = "WE-HEADLESS-PLAYER-5.1.1"
@@ -131,6 +136,7 @@ TURN_FIELDS = (
     "idempotent_replay",
     "turn_record_status",
     "retry_blocked",
+    "recovery_required",
 )
 MECHANICAL_RESULT_FIELDS = frozenset(
     {"success", "roll", "total", "dc", "modifier", "mode", "status", "damage_applied"}
@@ -222,6 +228,7 @@ def _normalize_intent(value: Mapping[str, Any], index: int) -> dict[str, Any]:
         "depends_on",
         "requires_success_of",
         "optional",
+        "estimated_minutes",
     }
     if set(value) - allowed_keys:
         raise PlayerError(
@@ -262,6 +269,11 @@ def _normalize_intent(value: Mapping[str, Any], index: int) -> dict[str, Any]:
         "capability": capability,
         "parameters": dict(parameters),
     }
+    if "estimated_minutes" in value:
+        estimate = value["estimated_minutes"]
+        if isinstance(estimate, bool) or not isinstance(estimate, int):
+            raise PlayerError("ACTION_TIME_ESTIMATE_INVALID", "estimated_minutes must be an integer.")
+        normalized["estimated_minutes"] = estimate
     for name in ("depends_on", "requires_success_of"):
         refs = value.get(name, [])
         if not isinstance(refs, list) or len(refs) > MAX_INTENTS:
@@ -461,13 +473,19 @@ def _allowed_intents_public() -> dict[str, Any]:
         "constraints": {
             "advance_time": {
                 "required_parameters": ["minutes"],
-                "minutes": {"type": "integer", "minimum": 0, "maximum": 1440},
+                "minutes": {"type": "integer", "minimum": 0, "maximum": STANDARD_PLAYER_TIME_ADVANCE_MAX_MINUTES},
                 "server_forced": {"simulate": True},
                 "ignored_player_overrides": ["weather", "season", "simulate"],
             },
         },
+        "time_policy": public_action_time_policy(),
         "contract": {
-            "intent": {"type": "required", "parameters": "object", "intent_id": "optional"},
+            "intent": {
+                "type": "required",
+                "parameters": "object",
+                "intent_id": "optional",
+                "estimated_minutes": "optional integer routing metadata",
+            },
             "act_requires": ["text", "intent_json", "expected_revision", "idempotency_key"],
         },
     }
@@ -813,6 +831,12 @@ def _safe_mechanical_result(value: Any) -> dict[str, Any] | None:
 
 def _project_turn(result: Mapping[str, Any]) -> dict[str, Any]:
     public = {key: result[key] for key in TURN_FIELDS if key in result}
+    if isinstance(result.get("recovery"), dict):
+        public["recovery"] = {
+            key: result["recovery"][key]
+            for key in ("code", "automatic_reexecution", "reason")
+            if key in result["recovery"]
+        }
     pbem = result.get("pbem")
     if isinstance(pbem, dict):
         decisions = []
@@ -831,6 +855,46 @@ def _project_turn(result: Mapping[str, Any]) -> dict[str, Any]:
             "decisions": decisions,
             "rejected_intents": list(pbem.get("rejected_intents") or [])[:MAX_INTENTS],
         }
+    action_time = result.get("action_time")
+    if isinstance(action_time, dict):
+        public_time = {
+            key: action_time[key]
+            for key in (
+                "enabled",
+                "version",
+                "plan_digest",
+                "active_combat_id",
+                "aggregate_planned_minutes",
+                "aggregate_applied_minutes",
+                "maximum_minutes",
+                "recovery_required",
+            )
+            if key in action_time
+        }
+        public_time["entries"] = [
+            {
+                key: entry[key]
+                for key in (
+                    "intent_id",
+                    "capability_id",
+                    "intent_type",
+                    "mode",
+                    "basis",
+                    "requested_estimate_minutes",
+                    "planned_minutes",
+                    "applied_minutes",
+                    "status",
+                    "skip_reason",
+                    "world_time_before",
+                    "world_time_after",
+                    "recovery",
+                )
+                if key in entry
+            }
+            for entry in list(action_time.get("entries") or [])[:MAX_INTENTS]
+            if isinstance(entry, dict)
+        ]
+        public["action_time"] = public_time
     steps = []
     for item in list(result.get("steps") or [])[:MAX_INTENTS]:
         if not isinstance(item, dict):
@@ -862,6 +926,23 @@ def _project_turn(result: Mapping[str, Any]) -> dict[str, Any]:
                 key: item["pbem"][key]
                 for key in ("version", "decision", "code", "challengeable")
                 if key in item["pbem"]
+            }
+        if isinstance(item.get("action_time"), dict):
+            step["action_time"] = {
+                key: item["action_time"][key]
+                for key in (
+                    "mode",
+                    "basis",
+                    "requested_estimate_minutes",
+                    "planned_minutes",
+                    "applied_minutes",
+                    "status",
+                    "skip_reason",
+                    "world_time_before",
+                    "world_time_after",
+                    "recovery",
+                )
+                if key in item["action_time"]
             }
         steps.append(step)
     public["steps"] = steps
@@ -914,6 +995,8 @@ def player_act(
                 raise PlayerError("REVISION_CONFLICT", "Observation is stale; observe again before acting.", retryable=True) from exc
             if "IDEMPOTENCY_KEY_CONFLICT" in message:
                 raise PlayerError("IDEMPOTENCY_KEY_CONFLICT", "Idempotency key was already used for a different turn.") from exc
+            if isinstance(exc, ActionTimeError):
+                raise PlayerError(exc.code, exc.message) from exc
             raise PlayerError("ACTION_REJECTED", "The engine rejected the player action.") from exc
         public_turn = _project_turn(result)
         if not bool((public_turn.get("pbem") or {}).get("enforced")):
@@ -929,6 +1012,7 @@ def player_act(
                     "intent_id": item["intent_id"],
                     "type": item["type"],
                     "capability": item["capability"],
+                    **({"estimated_minutes": item["estimated_minutes"]} if "estimated_minutes" in item else {}),
                 }
                 for item in normalized
             ],

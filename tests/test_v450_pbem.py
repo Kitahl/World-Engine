@@ -24,6 +24,7 @@ class PBEM21RouterTests(unittest.TestCase):
         self.e.set_simulation_seed("c", 1701)
         self.e.upsert_location("c", "a", "A", region="r")
         self.e.upsert_location("c", "b", "B", region="r")
+        self.e.save_location_link("c", "a", "b", 1.0)
         self.e.upsert_character(
             "c", "hero", "Hero", location="a", hp=20, max_hp=20, ac=14,
             abilities={"str": 3, "dex": 2, "wis": 1, "int": 0, "cha": 0},

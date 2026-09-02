@@ -1,44 +1,25 @@
 (function () {
   "use strict";
 
-  var MODES = [
-    { id: "Story", icon: "✦", subtitle: "Accepted narration and choices" },
-    { id: "Dialogue", icon: "❞", subtitle: "Text-only accepted conversation" },
-    { id: "Explore", icon: "⌖", subtitle: "Your current place and nearby people" },
-    { id: "Combat", icon: "⚔", subtitle: "Round, turn, and visible combatants" },
-    { id: "Character", icon: "◈", subtitle: "Your sheet, resources, and inventory" },
-    { id: "World Map", icon: "◇", subtitle: "Known and public-map geography" },
-    { id: "Investigation", icon: "⌕", subtitle: "Visible quests and relationships" }
-  ];
-  var currentMode = "Story";
+  var SUPPORTED_SCHEMAS = ["WE-DESKTOP-5.1.0"];
   var latest = null;
   var initialized = false;
-  // Map navigation is deliberately a view-only convenience. It never calls
-  // the bridge and therefore cannot move the character or disclose map data
-  // beyond the already projected locations.
+  var activeOverlay = null;
+  var overlayOpener = null;
   var mapView = { scale: 1, x: 0, y: 0, selectedId: null };
-
-  // Schemas this renderer understands. An unknown projection is refused rather
-  // than drawn, so a downgraded or foreign payload can never be presented as if
-  // it were authoritative.
-  var SUPPORTED_SCHEMAS = ["WE-DESKTOP-5.1.0"];
-
-  // pywebview resolves bridge calls on separate threads, so refreshes can land
-  // out of order. A generation counter plus the last applied sequence means an
-  // older snapshot that resolves late is discarded instead of overwriting newer
-  // state; the pending flag keeps polls from overlapping and coalesces at most
-  // one follow-up.
   var requestGeneration = 0;
   var appliedGeneration = -1;
   var appliedSequence = -1;
   var refreshInFlight = false;
   var refreshQueued = false;
-
+  var lastPresentationId = null;
+  var lastCombatKey = null;
   var lastSceneKey = null;
   var sceneOpenTimer = null;
+  var forgeState = "initial";
 
   function byId(id) { return document.getElementById(id); }
-  function clear(node) { while (node.firstChild) { node.removeChild(node.firstChild); } }
+  function clear(root) { while (root && root.firstChild) { root.removeChild(root.firstChild); } }
   function node(tag, className, text) {
     var value = document.createElement(tag);
     if (className) { value.className = className; }
@@ -48,28 +29,26 @@
   function sectionTitle(text) { return node("h2", "section-title", text); }
   function safeArray(value) { return Array.isArray(value) ? value : []; }
   function safeObject(value) { return value && typeof value === "object" && !Array.isArray(value) ? value : {}; }
+  function apiReady() { return window.pywebview && window.pywebview.api; }
   function numberText(value) {
     var numeric = Number(value || 0);
     return Number.isInteger(numeric) ? String(numeric) : numeric.toFixed(2).replace(/\.?0+$/, "");
   }
-  function apiReady() { return window.pywebview && window.pywebview.api; }
+  function shortText(value, limit) {
+    var text = String(value || "").trim();
+    return text.length > limit ? text.slice(0, Math.max(0, limit - 1)) + "…" : text;
+  }
+  function formatWorldTime(value) {
+    var text = String(value || "").trim();
+    var match = /^(\d{4,})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/.exec(text);
+    if (!match) { return shortText(text, 120); }
+    var months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    var month = months[Math.max(0, Math.min(11, Number(match[2]) - 1))];
+    return Number(match[3]) + " " + month + " " + match[1] + ", " + match[4] + ":" + match[5];
+  }
   function initials(name) {
     var parts = String(name || "?").trim().split(/\s+/).filter(Boolean);
     return (parts.slice(0, 2).map(function (part) { return part.charAt(0); }).join("") || "?").toUpperCase();
-  }
-  function statusClass(value) {
-    value = String(value || "").toUpperCase();
-    if (value === "READY" || value === "PASS") { return "status-chip ready"; }
-    if (value === "FAILED" || value === "OFFLINE") { return "status-chip error"; }
-    if (value === "AUTH_REQUIRED" || value === "INSTALL_REQUIRED" || value === "RECOVERY_REQUIRED" || value === "DEGRADED") {
-      return "status-chip warning";
-    }
-    return "status-chip pending";
-  }
-  function showNotice(message) {
-    var notice = byId("notice");
-    notice.textContent = message || "";
-    notice.classList.toggle("hidden", !message);
   }
   function emptyState(title, message) {
     var box = node("div", "empty-state");
@@ -79,85 +58,97 @@
   function dataCard(title, lines) {
     var card = node("article", "data-card");
     card.appendChild(node("h3", "", title));
-    safeArray(lines).forEach(function (line) {
-      card.appendChild(node("p", "", line));
-    });
+    safeArray(lines).forEach(function (line) { card.appendChild(node("p", "", line)); });
     return card;
   }
-  function shortText(value, limit) {
-    var text = String(value || "").trim();
-    return text.length > limit ? text.slice(0, Math.max(0, limit - 1)) + "…" : text;
+  function showNotice(message) {
+    var notice = byId("notice");
+    notice.textContent = message || "";
+    notice.classList.toggle("hidden", !message);
   }
 
-  function renderRibbon(data) {
+  function renderHeader(data) {
     var campaign = safeObject(data.campaign);
-    byId("campaign-meta").textContent = campaign.name
-      ? campaign.name + " · " + (campaign.world_time || "time unknown") + " · " + (campaign.weather || "weather unknown")
-      : "Local companion";
-    var states = safeObject(data.states);
-    var engine = byId("engine-state");
-    engine.textContent = "Engine · " + String(states.engine || "checking").toLowerCase();
-    engine.className = statusClass(states.engine);
-    var gpt = byId("gpt-state");
-    gpt.textContent = "GPT link · " + String(states.gpt_link || "optional").toLowerCase().replaceAll("_", " ");
-    gpt.className = statusClass(states.gpt_link);
+    byId("campaign-name").textContent = campaign.name || "Local campaign";
+    byId("campaign-meta").textContent = [
+      safeObject(data.location).name,
+      formatWorldTime(campaign.world_time),
+      campaign.weather
+    ].filter(Boolean).join(" · ") || "Waiting for the local engine.";
   }
 
+  function renderAttention(data) {
+    var connection = safeObject(data.connection);
+    var reimportRequired = connection.action_reimport_required === true;
+    byId("reimport-banner").hidden = !reimportRequired;
+    byId("reimport-warning").hidden = !reimportRequired;
+
+    var banner = byId("attention-banner");
+    var states = safeObject(data.states);
+    var summary = safeObject(data.notification_summary);
+    var title = "";
+    var message = "";
+    if (states.engine && states.engine !== "READY") {
+      title = "Local campaign unavailable";
+      message = "The companion is open, but the authoritative campaign did not answer.";
+    } else if (summary.tier === "critical") {
+      title = "Critical world attention";
+      message = String(summary.critical || 1) + " player-visible issue" + (summary.critical === 1 ? "" : "s") + " need review.";
+    } else if (summary.tier === "warning") {
+      title = "World attention";
+      message = String(summary.warning || 1) + " player-visible warning" + (summary.warning === 1 ? "" : "s") + " need review.";
+    }
+    banner.hidden = !title;
+    byId("attention-title").textContent = title;
+    byId("attention-message").textContent = message;
+  }
 
   function renderConnection(data) {
     var connection = safeObject(data.connection);
-    var warning = byId("reimport-warning");
-    var banner = byId("reimport-banner");
-    var reimportRequired = connection.action_reimport_required === true;
-    if (warning) { warning.hidden = !reimportRequired; }
-    if (banner) { banner.hidden = !reimportRequired; }
-    var output = byId("connection-output");
-    if (output && !output.textContent && connection.status) {
-      output.textContent = "Provider: " + String(connection.provider || "automatic")
-        + " · " + (connection.stable_hostname ? "stable address" : "temporary address")
-        + " · " + (connection.requires_account ? "account required" : "no account required");
-    }
-  }
-
-  function renderPlayer(data) {
-    var root = byId("player-summary");
-    clear(root);
-    var player = data.player;
-    if (!player) {
-      root.append(node("span", "avatar", "?"));
-      var missing = node("span");
-      missing.append(node("strong", "", "No playable character"), node("small", "", "Forge a new world or choose an existing campaign."));
-      root.appendChild(missing);
-      return;
-    }
-    root.append(node("span", "avatar", initials(player.name)));
-    var copy = node("span");
-    copy.append(
-      node("strong", "", player.name + " · Level " + player.level),
-      node("small", "", "HP " + player.hp + "/" + player.max_hp + " · AC " + player.ac + " · " + (data.location ? data.location.name : player.location_id))
-    );
-    root.appendChild(copy);
+    var status = String(connection.status || "NOT_CONFIGURED");
+    byId("settings-gpt-status").textContent = status === "READY" ? "Ready" : status.toLowerCase().replaceAll("_", " ");
+    byId("connection-summary").textContent = [
+      connection.provider ? "Provider: " + connection.provider : "Automatic provider",
+      connection.stable_hostname ? "stable address" : "temporary address",
+      connection.requires_account ? "account required" : "no provider account required"
+    ].join(" · ");
   }
 
   async function copyChoice(text, button) {
     var original = button.textContent;
+    var value = String(text);
     try {
-      var result = await window.pywebview.api.copy_text(String(text));
-      button.textContent = result.ok ? "Copied" : "Press Ctrl+C";
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+        await navigator.clipboard.writeText(value);
+      } else {
+        var fallback = node("textarea");
+        fallback.value = value;
+        fallback.setAttribute("aria-hidden", "true");
+        fallback.style.position = "fixed";
+        fallback.style.opacity = "0";
+        document.body.appendChild(fallback);
+        fallback.focus();
+        fallback.select();
+        var copied = typeof document.execCommand === "function" && document.execCommand("copy");
+        fallback.remove();
+        if (!copied) { throw new Error("Clipboard unavailable"); }
+      }
+      button.textContent = "Copied response";
     } catch (_error) {
-      button.textContent = "Press Ctrl+C";
+      button.textContent = "Copy unavailable";
     }
     window.setTimeout(function () { button.textContent = original; }, 1200);
   }
 
   function renderChoices(data) {
-    var root = byId("choice-dock");
+    var root = byId("response-tools");
     clear(root);
     var choices = safeArray(safeObject(data.presentation).choices);
     if (!choices.length) {
-      root.appendChild(node("span", "muted", "No accepted choices."));
+      root.appendChild(node("span", "muted", "No accepted response choices."));
       return;
     }
+    root.appendChild(node("strong", "", "Copy a response"));
     choices.forEach(function (choice, index) {
       var button = node("button", "choice-button");
       button.type = "button";
@@ -167,148 +158,121 @@
     });
   }
 
-  function renderStory(data, root) {
+  function renderSession(data) {
+    var root = byId("session-feed");
+    clear(root);
     var presentation = safeObject(data.presentation);
-    if (!presentation.narration) {
-      root.appendChild(emptyState("No accepted narration yet", "Use World Engine through your GPT or local workflow. Only narration that passed the publication gate appears here."));
+    var history = safeArray(safeObject(data.journal).presentations).slice(0, 8).reverse();
+    if (!history.length && presentation.narration) {
+      history = [{
+        id: presentation.presentation_id,
+        title: "Accepted presentation",
+        narration: presentation.narration,
+        accepted_at: "",
+        world_time: ""
+      }];
+    }
+    if (!history.length) {
+      root.appendChild(emptyState("Your story begins here", "Narration and choices appear here after your configured GPT completes the first turn."));
       return;
     }
-    var card = node("article", "story-card");
-    card.appendChild(node("p", "narration", presentation.narration));
-    root.appendChild(card);
-  }
-
-  function renderDialogue(data, root) {
-    var presentation = safeObject(data.presentation);
-    if (!presentation.narration) {
-      root.appendChild(emptyState("No accepted dialogue yet", "Dialogue uses the same exact player-safe narration and choices as Story."));
-      return;
-    }
-    var card = node("article", "story-card dialogue-card");
-    card.append(
-      node("p", "eyebrow", "Accepted presentation"),
-      node("p", "narration", presentation.narration),
-      node("p", "fine-print", "Speaker identities and portraits are not inferred from narration.")
-    );
-    root.appendChild(card);
-  }
-
-  function renderExplore(data, root) {
-    var location = data.location;
-    if (!location) {
-      root.appendChild(emptyState("No current location", "Create or load a character with a valid location."));
-      return;
-    }
-    var place = node("article", "story-card");
-    place.append(node("p", "eyebrow", location.region || "Unknown region"), node("h2", "section-title", location.name), node("p", "narration", location.description || "No public description."));
-    root.appendChild(place);
-
-    var environment = safeObject(data.environment);
-    var weather = safeArray(environment.weather)[0];
-    var effects = safeArray(environment.location_effects);
-    if (weather || effects.length) {
-      root.appendChild(sectionTitle("Environment"));
-      var environmentCards = node("div", "card-grid");
-      if (weather) {
-        environmentCards.appendChild(dataCard("Weather", [
-          String(weather.condition || "unknown"),
-          "Temperature: " + numberText(weather.temperature_c) + " °C",
-          "Visibility: " + numberText(weather.visibility)
-        ]));
-      }
-      effects.forEach(function (effect) {
-        environmentCards.appendChild(dataCard(String(effect.effect_type || "effect"), [
-          "Intensity: " + numberText(effect.intensity),
-          "Affected areas: " + numberText(effect.target_count)
-        ]));
-      });
-      root.appendChild(environmentCards);
-    }
-
-    var settlement = safeObject(safeObject(data.population).settlement);
-    if (Object.keys(settlement).length) {
-      root.appendChild(sectionTitle("Settlement"));
-      var settlementCards = node("div", "card-grid");
-      settlementCards.append(
-        dataCard(String(settlement.rank || settlement.settlement_type || "Settlement"), [
-          "Population: " + numberText(settlement.population),
-          "Prosperity: " + Math.round(Number(settlement.prosperity || 0) * 100) + "%",
-          "Stability: " + Math.round(Number(settlement.stability || 0) * 100) + "%"
-        ]),
-        dataCard("Capacity", [
-          "Food: " + numberText(settlement.food_capacity),
-          "Housing: " + numberText(settlement.housing_capacity),
-          "Water: " + numberText(settlement.water_capacity)
-        ])
+    history.forEach(function (entry, index) {
+      var article = node("article", "session-entry" + (index === history.length - 1 ? " current" : ""));
+      var header = node("header");
+      header.append(
+        node("strong", "", shortText(entry.title || entry.id || "Accepted presentation", 120)),
+        node("span", "", formatWorldTime(entry.world_time || entry.accepted_at || ""))
       );
-      safeArray(settlement.service_gaps).slice(0, 4).forEach(function (gap) {
-        settlementCards.appendChild(dataCard("Service gap · " + String(gap.service_kind || "unknown"), [
-          "Shortfall: " + numberText(gap.gap)
-        ]));
-      });
-      root.appendChild(settlementCards);
-    }
-
-    var economy = safeObject(data.economy);
-    var markets = safeArray(economy.markets);
-    var quotes = safeArray(economy.quotes);
-    if (markets.length || quotes.length) {
-      root.appendChild(sectionTitle("Local markets"));
-      var marketCards = node("div", "card-grid");
-      quotes.slice(0, 12).forEach(function (quote) {
-        marketCards.appendChild(dataCard(String(quote.name || quote.item_id || "Item"), [
-          "Stock: " + numberText(quote.stock),
-          "Buy: " + numberText(quote.buy_price) + " " + String(quote.currency_key || ""),
-          "Sell: " + numberText(quote.sell_price) + " " + String(quote.currency_key || "")
-        ]));
-      });
-      if (!quotes.length) {
-        markets.forEach(function (market) {
-          marketCards.appendChild(dataCard(String(market.name || market.id), [
-            numberText(market.item_count) + " listed items",
-            "Currency: " + String(market.currency_key || "")
-          ]));
-        });
-      }
-      root.appendChild(marketCards);
-    }
-
-    root.appendChild(sectionTitle("People here"));
-    var people = node("div", "card-grid");
-    safeArray(data.known_npcs).forEach(function (npc) {
-      people.appendChild(dataCard(npc.name, [
-        npc.faction_id ? "Faction: " + npc.faction_id : "Independent",
-        "Disposition: " + (npc.attitude > 1 ? "friendly" : npc.attitude < -1 ? "wary" : "neutral")
-      ]));
+      article.append(header, node("p", "narration", shortText(entry.narration, 2000)));
+      root.appendChild(article);
     });
-    if (!people.childNodes.length) { people.appendChild(emptyState("The area is quiet", "No player-visible NPCs are present.")); }
-    root.appendChild(people);
-    root.appendChild(sectionTitle("Active quests"));
-    var quests = node("div", "card-grid");
-    safeArray(data.quests).filter(function (quest) { return quest.status === "active"; }).forEach(function (quest) {
-      quests.appendChild(dataCard(quest.title, safeArray(quest.objectives).map(function (objective) { return "• " + objective.text; })));
-    });
-    if (!quests.childNodes.length) { quests.appendChild(emptyState("No active quests", "Your accepted objectives will appear here.")); }
-    root.appendChild(quests);
   }
 
-  function renderCombat(data, root) {
+  function renderCombat(data) {
+    var shell = byId("combat-context");
+    var root = byId("combat-content");
+    clear(root);
     var combat = data.combat;
-    if (!combat) {
-      root.appendChild(emptyState("No active combat", "Combat mode activates automatically when your character enters an authoritative encounter."));
-      return;
-    }
+    shell.hidden = !combat;
+    if (!combat) { return; }
     var summary = node("div", "card-grid");
-    summary.append(dataCard("Round", [String(combat.round)]), dataCard("Location", [combat.location_id]), dataCard("Combatants", [String(safeArray(combat.participants).length)]));
+    summary.append(
+      dataCard("Round", [String(combat.round)]),
+      dataCard("Location", [String(combat.location_id || "Unknown")]),
+      dataCard("Combatants", [String(safeArray(combat.participants).length)])
+    );
     root.appendChild(summary);
-    root.appendChild(sectionTitle("Initiative"));
     var list = node("div", "initiative-list");
     safeArray(combat.participants).forEach(function (actor, index) {
       var row = node("div", "initiative-row" + (index === combat.turn_index ? " current" : ""));
       row.append(node("strong", "", (index + 1) + ". " + actor.name), node("span", "muted", actor.is_player ? "You" : actor.status));
       list.appendChild(row);
     });
-    root.appendChild(list);
+    root.append(sectionTitle("Initiative"), list);
+  }
+
+  function renderContext(data) {
+    var root = byId("context-content");
+    clear(root);
+    var locationSection = node("section", "context-section");
+    locationSection.appendChild(node("h3", "", "Current place"));
+    if (data.location) {
+      locationSection.append(
+        node("strong", "", data.location.name),
+        node("p", "muted", data.location.region || "Region unknown"),
+        node("p", "", shortText(data.location.description || "", 260))
+      );
+    } else {
+      locationSection.appendChild(node("p", "muted", "Not set."));
+    }
+    var locationActions = node("div", "context-actions");
+    var mapButton = node("button", "quiet-button", "Open map");
+    mapButton.type = "button";
+    mapButton.addEventListener("click", function () { openOverlay("map-dialog", mapButton); });
+    locationActions.appendChild(mapButton);
+    locationSection.appendChild(locationActions);
+    root.appendChild(locationSection);
+
+    var peopleSection = node("section", "context-section");
+    peopleSection.appendChild(node("h3", "", "People here"));
+    safeArray(data.known_npcs).slice(0, 6).forEach(function (npc) {
+      var person = node("div", "context-person");
+      person.append(node("strong", "", npc.name), node("span", "", npc.faction_id || "Independent"));
+      peopleSection.appendChild(person);
+    });
+    if (peopleSection.childNodes.length === 1) { peopleSection.appendChild(node("p", "muted", "No player-visible people.")); }
+    root.appendChild(peopleSection);
+
+    var questSection = node("section", "context-section");
+    questSection.appendChild(node("h3", "", "Active quests"));
+    safeArray(data.quests).filter(function (quest) { return quest.status === "active"; }).slice(0, 6).forEach(function (quest) {
+      var item = node("div", "context-quest");
+      item.append(node("strong", "", quest.title), node("span", "", quest.status));
+      questSection.appendChild(item);
+    });
+    if (questSection.childNodes.length === 1) { questSection.appendChild(node("p", "muted", "No active quests.")); }
+    var journalButton = node("button", "quiet-button", "Open journal");
+    journalButton.type = "button";
+    journalButton.addEventListener("click", function () { openOverlay("journal-dialog", journalButton); });
+    var questActions = node("div", "context-actions");
+    questActions.appendChild(journalButton);
+    questSection.appendChild(questActions);
+    root.appendChild(questSection);
+  }
+
+  function announceChanges(data) {
+    var presentation = safeObject(data.presentation);
+    var presentationId = String(presentation.presentation_id || "");
+    if (lastPresentationId !== null && presentationId && presentationId !== lastPresentationId) {
+      byId("session-announcer").textContent = "A new accepted presentation is available.";
+    }
+    lastPresentationId = presentationId;
+    var combat = data.combat;
+    var combatKey = combat ? [combat.id || "", combat.round || 0, combat.turn_index || 0].join("|") : "";
+    if (lastCombatKey !== null && combatKey && combatKey !== lastCombatKey) {
+      byId("session-announcer").textContent = "Combat state updated.";
+    }
+    lastCombatKey = combatKey;
   }
 
   function inventoryLabel(item) {
@@ -319,7 +283,9 @@
     return String(label);
   }
 
-  function renderCharacter(data, root) {
+  function renderCharacter(data) {
+    var root = byId("character-dialog-content");
+    clear(root);
     var player = data.player;
     if (!player) {
       root.appendChild(emptyState("No character sheet", "Forge a world or load a campaign with a playable character."));
@@ -332,61 +298,189 @@
       if (entry[0] === "Hit points") {
         var meter = node("div", "meter");
         var fill = node("span");
-        fill.style.width = Math.max(0, Math.min(100, (player.hp / player.max_hp) * 100)) + "%";
+        fill.style.width = Math.max(0, Math.min(100, (player.hp / Math.max(1, player.max_hp)) * 100)) + "%";
         meter.appendChild(fill);
         card.appendChild(meter);
       }
       stats.appendChild(card);
     });
-    root.appendChild(stats);
-    root.appendChild(sectionTitle("Abilities"));
+    root.append(stats, sectionTitle("Abilities"));
     var abilities = node("div", "card-grid");
     Object.keys(safeObject(player.abilities)).sort().forEach(function (key) {
       abilities.appendChild(dataCard(key.toUpperCase(), [String(player.abilities[key])]));
     });
-    root.appendChild(abilities);
-    root.appendChild(sectionTitle("Inventory"));
+    root.append(abilities, sectionTitle("Inventory"));
     var inventory = node("div", "tag-row");
     safeArray(data.inventory).forEach(function (item) { inventory.appendChild(node("span", "tag", inventoryLabel(item))); });
     if (!inventory.childNodes.length) { inventory.appendChild(node("span", "muted", "Inventory is empty.")); }
-    root.appendChild(inventory);
-    root.appendChild(sectionTitle("Balances"));
+    root.append(inventory, sectionTitle("Balances"));
     var balances = node("div", "tag-row");
     safeArray(data.balances).forEach(function (balance) {
       balances.appendChild(node("span", "tag", numberText(balance.amount) + " " + String(balance.currency_key || "")));
     });
     if (!balances.childNodes.length) { balances.appendChild(node("span", "muted", "No currency ledger entries.")); }
-    root.appendChild(balances);
-    if (safeArray(player.legacy_inventory).length && safeArray(player.inventory_ledger).length) {
-      root.appendChild(sectionTitle("Legacy character notes"));
-      var legacy = node("div", "tag-row");
-      safeArray(player.legacy_inventory).forEach(function (item) { legacy.appendChild(node("span", "tag", inventoryLabel(item))); });
-      root.appendChild(legacy);
-    }
-    root.appendChild(sectionTitle("Conditions"));
+    root.append(balances, sectionTitle("Conditions"));
     var conditions = node("div", "tag-row");
     safeArray(player.conditions).forEach(function (condition) { conditions.appendChild(node("span", "tag", String(condition))); });
     if (!conditions.childNodes.length) { conditions.appendChild(node("span", "muted", "No active conditions.")); }
     root.appendChild(conditions);
   }
 
-  function renderMap(data, root) {
+  function renderJournal(data) {
+    var root = byId("journal-dialog-content");
+    clear(root);
+    root.appendChild(sectionTitle("Executable quests"));
+    var quests = node("div", "card-grid");
+    safeArray(data.executable_quests || data.quests).forEach(function (quest) {
+      var lines = safeArray(quest.objectives).map(function (objective) { return objective.text; });
+      var activeNodes = safeArray(quest.nodes).filter(function (item) { return item.status === "active"; });
+      if (activeNodes.length) { lines.push(activeNodes.length + " active executable step" + (activeNodes.length === 1 ? "" : "s")); }
+      quests.appendChild(dataCard(quest.title, lines));
+    });
+    if (!quests.childNodes.length) { quests.appendChild(emptyState("No visible quests", "Private narrative constraints and unrevealed facts never appear here.")); }
+    root.appendChild(quests);
+
+    root.appendChild(sectionTitle("Incident journal"));
+    var incidents = node("div", "card-grid");
+    safeArray(safeObject(data.journal).incidents).forEach(function (incident) {
+      incidents.appendChild(dataCard(String(incident.definition_id || incident.id || "Incident"), [
+        String(incident.category || "world") + " · " + String(incident.status || "unknown"),
+        formatWorldTime(incident.selected_world_time || "Time unknown")
+      ]));
+    });
+    if (!incidents.childNodes.length) { incidents.appendChild(node("p", "muted", "No player-visible incidents are recorded.")); }
+    root.appendChild(incidents);
+
+    root.appendChild(sectionTitle("Chronicle"));
+    var chronicle = node("div", "card-grid");
+    safeArray(safeObject(data.journal).presentations).forEach(function (entry) {
+      var title = shortText(entry.title || entry.id || "Accepted presentation", 120);
+      var when = formatWorldTime(entry.world_time || entry.accepted_at || "Time unknown");
+      var narration = shortText(entry.narration, 600);
+      var lines = [when];
+      if (narration) { lines.push(narration); }
+      chronicle.appendChild(dataCard(title, lines));
+    });
+    if (!chronicle.childNodes.length) { chronicle.appendChild(node("p", "muted", "No accepted presentation history is available.")); }
+    root.appendChild(chronicle);
+
+    root.appendChild(sectionTitle("Available world actions"));
+    var affordances = node("div", "card-grid");
+    safeArray(safeObject(data.agency).available_affordances).forEach(function (item) {
+      affordances.appendChild(dataCard(String(item.id || "Action"), [
+        "Operator: " + String(item.operator_id || "unknown"),
+        item.location_id ? "Location: " + item.location_id : "World scope"
+      ]));
+    });
+    if (!affordances.childNodes.length) { affordances.appendChild(node("p", "muted", "No public executable affordances are currently available.")); }
+    root.appendChild(affordances);
+
+    root.appendChild(sectionTitle("Known relationships"));
+    var relations = node("div", "card-grid");
+    safeArray(data.known_relationships).forEach(function (relation) {
+      relations.appendChild(dataCard(relation.source_id + " → " + relation.target_id, [
+        "Trust: " + relation.trust, "Respect: " + relation.respect, "Affection: " + relation.affection
+      ]));
+    });
+    if (!relations.childNodes.length) { relations.appendChild(node("p", "muted", "No player-bound relationships are recorded.")); }
+    root.appendChild(relations);
+  }
+
+  function stableHue(text) {
+    var hash = 0;
+    var source = String(text || "world-engine");
+    for (var i = 0; i < source.length; i += 1) { hash = (hash * 31 + source.charCodeAt(i)) % 360; }
+    return hash;
+  }
+
+  function mulberry32(seed) {
+    var a = seed >>> 0;
+    return function () {
+      a = (a + 0x6D2B79F5) >>> 0;
+      var t0 = Math.imul(a ^ (a >>> 15), a | 1);
+      t0 ^= t0 + Math.imul(t0 ^ (t0 >>> 7), t0 | 61);
+      return ((t0 ^ (t0 >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+
+  /* Decorative cartography only. The seeded contours and colour washes are
+     never read back as state and never assert rivers, roads, borders, coasts,
+     biomes, or any other geography absent from the public projection. */
+  function drawMapTerrain(canvas, data, locations, px, py) {
+    var dpr = Math.max(1, Math.min(2, Number(window.devicePixelRatio) || 1));
+    var W = 900;
+    var H = 520;
+    canvas.width = Math.round(W * dpr);
+    canvas.height = Math.round(H * dpr);
+    var g = canvas.getContext("2d");
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    var seed = Number(data.terrain_seed) || 1;
+    var rand = mulberry32(seed ^ 0xA511E9B3);
+
+    var base = g.createLinearGradient(0, 0, W, H);
+    base.addColorStop(0, "#1a2423");
+    base.addColorStop(.5, "#26302a");
+    base.addColorStop(1, "#151c1c");
+    g.fillStyle = base;
+    g.fillRect(0, 0, W, H);
+
+    for (var wash = 0; wash < 28; wash += 1) {
+      var cx = rand() * W;
+      var cy = rand() * H;
+      var radius = 55 + rand() * 170;
+      var shade = Math.floor(22 + rand() * 34);
+      var glow = g.createRadialGradient(cx, cy, 0, cx, cy, radius);
+      glow.addColorStop(0, "rgba(" + shade + "," + (shade + 18) + "," + (shade + 9) + ",0.18)");
+      glow.addColorStop(1, "rgba(0,0,0,0)");
+      g.fillStyle = glow;
+      g.fillRect(cx - radius, cy - radius, radius * 2, radius * 2);
+    }
+
+    locations.forEach(function (place) {
+      var hue = stableHue(place.region || place.id);
+      var radius = 75 + rand() * 45;
+      var field = g.createRadialGradient(px(place.x), py(place.y), 0, px(place.x), py(place.y), radius);
+      field.addColorStop(0, "hsla(" + hue + ",32%,58%,0.13)");
+      field.addColorStop(1, "hsla(" + hue + ",32%,25%,0)");
+      g.fillStyle = field;
+      g.fillRect(px(place.x) - radius, py(place.y) - radius, radius * 2, radius * 2);
+    });
+
+    g.lineWidth = 1;
+    for (var contour = 0; contour < 18; contour += 1) {
+      var yBase = 20 + contour * 30 + rand() * 12;
+      var phase = rand() * Math.PI * 2;
+      g.strokeStyle = contour % 4 === 0 ? "rgba(230,224,193,0.16)" : "rgba(230,224,193,0.075)";
+      g.beginPath();
+      for (var x = 0; x <= W; x += 6) {
+        var y = yBase + Math.sin(x * .012 + phase) * 10 + Math.sin(x * .031 + phase * 1.7) * 4;
+        if (x === 0) { g.moveTo(x, y); } else { g.lineTo(x, y); }
+      }
+      g.stroke();
+    }
+
+    g.fillStyle = "rgba(236,226,190,0.05)";
+    for (var grain = 0; grain < 1400; grain += 1) { g.fillRect(rand() * W, rand() * H, 1, 1); }
+    var vignette = g.createRadialGradient(W / 2, H / 2, H * .15, W / 2, H / 2, W * .65);
+    vignette.addColorStop(0, "rgba(0,0,0,0)");
+    vignette.addColorStop(1, "rgba(0,0,0,.58)");
+    g.fillStyle = vignette;
+    g.fillRect(0, 0, W, H);
+  }
+
+  function renderMap(data) {
+    var root = byId("map-dialog-content");
+    clear(root);
     var world = safeObject(data.world_map);
     var locations = safeArray(world.locations);
     if (!locations.length) {
-      root.appendChild(emptyState("No player-known map", "World Engine does not expose hidden geography. Generated public-map locations or your current location will appear here."));
+      root.appendChild(emptyState("No player-known map", "Only current and explicitly public-map locations can appear."));
       return;
     }
     var knownIds = locations.map(function (place) { return String(place.id); });
     if (knownIds.indexOf(String(mapView.selectedId)) === -1) {
       mapView.selectedId = String(world.current_location_id || locations[0].id);
     }
-    var svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-    svg.setAttribute("class", "world-map");
-    svg.setAttribute("viewBox", "0 0 900 520");
-    svg.setAttribute("role", "group");
-    svg.setAttribute("aria-label", "Map of player-known World Engine locations. Use the location list after the map for keyboard selection.");
-    svg.setAttribute("tabindex", "0");
     var xs = locations.map(function (place) { return Number(place.x || 0); });
     var ys = locations.map(function (place) { return Number(place.y || 0); });
     var minX = Math.min.apply(null, xs);
@@ -395,70 +489,83 @@
     var maxY = Math.max.apply(null, ys);
     function px(value) { return 70 + ((Number(value || 0) - minX) / Math.max(1, maxX - minX)) * 760; }
     function py(value) { return 70 + ((Number(value || 0) - minY) / Math.max(1, maxY - minY)) * 370; }
-    var indexed = {};
-    locations.forEach(function (place) { indexed[place.id] = place; });
+
+    var stack = node("div", "map-stack");
+    var canvas = node("canvas", "map-art");
+    canvas.setAttribute("aria-hidden", "true");
+    drawMapTerrain(canvas, data, locations, px, py);
+    stack.appendChild(canvas);
+
+    var svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.setAttribute("class", "world-map");
+    svg.setAttribute("viewBox", "0 0 900 520");
+    svg.setAttribute("role", "group");
+    svg.setAttribute("aria-label", "Map of player-known locations. Use the location list after the map for keyboard selection.");
+    svg.setAttribute("tabindex", "0");
     var viewport = document.createElementNS("http://www.w3.org/2000/svg", "g");
     viewport.setAttribute("class", "map-viewport");
     function applyMapView() {
       viewport.setAttribute("transform", "translate(" + mapView.x + " " + mapView.y + ") scale(" + mapView.scale + ")");
     }
-    var mapNodes = {};
+    var indexed = {};
+    locations.forEach(function (place) { indexed[String(place.id)] = place; });
     safeArray(world.links).forEach(function (link) {
-      if (!indexed[link.from_id] || !indexed[link.to_id]) { return; }
+      if (!indexed[String(link.from_id)] || !indexed[String(link.to_id)]) { return; }
       var line = document.createElementNS("http://www.w3.org/2000/svg", "line");
       line.setAttribute("class", "map-link");
-      line.setAttribute("x1", px(indexed[link.from_id].x));
-      line.setAttribute("y1", py(indexed[link.from_id].y));
-      line.setAttribute("x2", px(indexed[link.to_id].x));
-      line.setAttribute("y2", py(indexed[link.to_id].y));
+      line.setAttribute("x1", px(indexed[String(link.from_id)].x));
+      line.setAttribute("y1", py(indexed[String(link.from_id)].y));
+      line.setAttribute("x2", px(indexed[String(link.to_id)].x));
+      line.setAttribute("y2", py(indexed[String(link.to_id)].y));
       viewport.appendChild(line);
     });
-    var selectedDetail = node("div", "map-selection", "");
+
+    var selectedDetail = node("div", "map-selection");
+    var mapNodes = {};
     function selectLocation(place, focusMap) {
       mapView.selectedId = String(place.id);
       locations.forEach(function (candidate) {
-        var isSelected = String(candidate.id) === mapView.selectedId;
-        var mapNode = mapNodes[String(candidate.id)];
-        if (mapNode) {
-          mapNode.classList.toggle("selected", isSelected);
-          mapNode.setAttribute("aria-pressed", isSelected ? "true" : "false");
+        var selected = String(candidate.id) === mapView.selectedId;
+        var marker = mapNodes[String(candidate.id)];
+        if (marker) {
+          marker.classList.toggle("selected", selected);
+          marker.setAttribute("aria-pressed", selected ? "true" : "false");
         }
       });
       clear(selectedDetail);
-      selectedDetail.append(node("strong", "", String(place.name || "Known location")));
-      selectedDetail.append(node("span", "muted", String(place.region || "Public-map location")));
+      selectedDetail.append(node("strong", "", String(place.name || "Known location")), node("span", "muted", String(place.region || "Public-map location")));
       if (focusMap) { svg.focus(); }
     }
+
     locations.forEach(function (place) {
       var circle = document.createElementNS("http://www.w3.org/2000/svg", "circle");
       var selected = String(place.id) === mapView.selectedId;
       circle.setAttribute("class", "map-node" + (place.id === world.current_location_id ? " current" : "") + (selected ? " selected" : ""));
       circle.setAttribute("cx", px(place.x));
       circle.setAttribute("cy", py(place.y));
-      circle.setAttribute("r", place.id === world.current_location_id ? "10" : "7");
-      circle.setAttribute("data-location-id", String(place.id));
+      circle.setAttribute("r", place.id === world.current_location_id ? "11" : "8");
       circle.setAttribute("role", "button");
       circle.setAttribute("tabindex", "0");
       circle.setAttribute("aria-label", "Select " + String(place.name || "known location"));
       circle.setAttribute("aria-pressed", selected ? "true" : "false");
       circle.addEventListener("click", function () { selectLocation(place, false); });
-      mapNodes[String(place.id)] = circle;
       circle.addEventListener("keydown", function (event) {
-        if (event.key === "Enter" || event.key === " ") {
-          event.preventDefault();
-          selectLocation(place, false);
-        }
+        if (event.key === "Enter" || event.key === " ") { event.preventDefault(); selectLocation(place, false); }
       });
+      mapNodes[String(place.id)] = circle;
       var label = document.createElementNS("http://www.w3.org/2000/svg", "text");
       label.setAttribute("class", "map-label");
-      label.setAttribute("x", px(place.x) + 13);
-      label.setAttribute("y", py(place.y) + 4);
-      label.textContent = place.name;
+      label.setAttribute("x", px(place.x) + 14);
+      label.setAttribute("y", py(place.y) + 5);
       label.setAttribute("aria-hidden", "true");
+      label.textContent = place.name;
       viewport.append(circle, label);
     });
     applyMapView();
     svg.appendChild(viewport);
+    stack.appendChild(svg);
+    root.appendChild(stack);
+
     var dragging = null;
     svg.addEventListener("pointerdown", function (event) {
       if (event.target && event.target.classList && event.target.classList.contains("map-node")) { return; }
@@ -480,324 +587,116 @@
     svg.addEventListener("pointercancel", stopDragging);
     svg.addEventListener("wheel", function (event) {
       event.preventDefault();
-      var nextScale = Math.max(0.65, Math.min(2.5, mapView.scale * (event.deltaY < 0 ? 1.12 : 0.89)));
+      var nextScale = Math.max(.65, Math.min(2.5, mapView.scale * (event.deltaY < 0 ? 1.12 : .89)));
       if (nextScale !== mapView.scale) { mapView.scale = nextScale; applyMapView(); }
     }, { passive: false });
-    root.appendChild(svg);
-    root.appendChild(node("p", "fine-print", "Drag to pan. Use the mouse wheel to zoom. Selecting a location only changes this local map view."));
+
+    root.appendChild(node("p", "fine-print", "Decorative contours are seeded locally. Only labelled locations and links are authoritative."));
     var locationList = node("div", "map-location-list");
     locationList.setAttribute("aria-label", "Known locations");
     locations.forEach(function (place) {
       var button = node("button", "map-location-button", String(place.name || "Known location"));
       button.type = "button";
-      button.addEventListener("click", function () { selectLocation(place, true); });
+      button.setAttribute("aria-pressed", String(place.id) === mapView.selectedId ? "true" : "false");
+      button.addEventListener("click", function () {
+        locationList.querySelectorAll("button").forEach(function (candidate) { candidate.setAttribute("aria-pressed", "false"); });
+        button.setAttribute("aria-pressed", "true");
+        selectLocation(place, true);
+      });
       locationList.appendChild(button);
     });
-    root.appendChild(locationList);
+    root.append(locationList, selectedDetail);
     selectLocation(indexed[mapView.selectedId], false);
-    root.appendChild(selectedDetail);
-    root.appendChild(node("p", "fine-print", "Only your current location and geography explicitly marked public-map are rendered."));
   }
 
-  function renderInvestigation(data, root) {
-    root.appendChild(sectionTitle("Executable quests"));
-    var leads = node("div", "card-grid");
-    safeArray(data.executable_quests || data.quests).forEach(function (quest) {
-      var lines = safeArray(quest.objectives).map(function (objective) { return objective.text; });
-      var activeNodes = safeArray(quest.nodes).filter(function (item) { return item.status === "active"; });
-      if (activeNodes.length) { lines.push(activeNodes.length + " active executable step" + (activeNodes.length === 1 ? "" : "s")); }
-      leads.appendChild(dataCard(quest.title, lines));
-    });
-    if (!leads.childNodes.length) { leads.appendChild(emptyState("No visible leads", "Private narrative constraints and unrevealed facts never appear here.")); }
-    root.appendChild(leads);
-
-    root.appendChild(sectionTitle("Incident journal"));
-    var incidents = node("div", "card-grid");
-    safeArray(safeObject(data.journal).incidents).forEach(function (incident) {
-      incidents.appendChild(dataCard(String(incident.definition_id || incident.id || "Incident"), [
-        String(incident.category || "world") + " · " + String(incident.status || "unknown"),
-        String(incident.selected_world_time || "Time unknown")
-      ]));
-    });
-    if (!incidents.childNodes.length) { incidents.appendChild(node("p", "muted", "No WORLD-visible incidents are recorded.")); }
-    root.appendChild(incidents);
-
-    root.appendChild(sectionTitle("Chronicle"));
-    var chronicle = node("div", "card-grid");
-    safeArray(safeObject(data.journal).presentations).forEach(function (entry) {
-      var title = shortText(entry.title || entry.id || "Accepted presentation", 120);
-      var when = shortText(entry.world_time || entry.accepted_at || "Time unknown", 120);
-      var narration = shortText(entry.narration, 600);
-      var lines = [when];
-      if (narration) { lines.push(narration); }
-      chronicle.appendChild(dataCard(title, lines));
-    });
-    if (!chronicle.childNodes.length) { chronicle.appendChild(node("p", "muted", "No accepted presentation history is available.")); }
-    root.appendChild(chronicle);
-
-    root.appendChild(sectionTitle("Available world actions"));
-    var affordances = node("div", "card-grid");
-    safeArray(safeObject(data.agency).available_affordances).forEach(function (item) {
-      affordances.appendChild(dataCard(String(item.id || "Action"), [
-        "Operator: " + String(item.operator_id || "unknown"),
-        item.location_id ? "Location: " + item.location_id : "World scope"
-      ]));
-    });
-    if (!affordances.childNodes.length) { affordances.appendChild(node("p", "muted", "No public executable affordances are currently available.")); }
-    root.appendChild(affordances);
-
-    var politics = safeObject(data.politics);
-    if (Object.keys(politics).length) {
-      root.appendChild(sectionTitle("Public politics"));
-      var politicalCards = node("div", "card-grid");
-      safeArray(politics.wars).forEach(function (war) {
-        politicalCards.appendChild(dataCard("War · " + String(war.id || "unknown"), [
-          String(war.attacker_faction_id || "?") + " ↔ " + String(war.defender_faction_id || "?"),
-          "Status: " + String(war.status || "unknown")
-        ]));
-      });
-      safeArray(politics.treaties).forEach(function (treaty) {
-        politicalCards.appendChild(dataCard(String(treaty.name || treaty.id || "Treaty"), ["Status: " + String(treaty.status || "unknown")]));
-      });
-      safeArray(politics.projects).forEach(function (project) {
-        politicalCards.appendChild(dataCard(String(project.name || project.id || "Project"), ["Status: " + String(project.status || "unknown")]));
-      });
-      if (!politicalCards.childNodes.length) { politicalCards.appendChild(node("p", "muted", "No public political changes are visible.")); }
-      root.appendChild(politicalCards);
+  function weatherCondition(value) {
+    var candidate = value;
+    if (Array.isArray(candidate)) { candidate = candidate[0]; }
+    if (candidate && typeof candidate === "object") {
+      candidate = candidate.condition || candidate.weather || candidate.type || "";
     }
-
-    root.appendChild(sectionTitle("Known relationships"));
-    var relations = node("div", "card-grid");
-    safeArray(data.known_relationships).forEach(function (relation) {
-      relations.appendChild(dataCard(relation.source_id + " → " + relation.target_id, [
-        "Trust: " + relation.trust,
-        "Respect: " + relation.respect,
-        "Affection: " + relation.affection
-      ]));
-    });
-    if (!relations.childNodes.length) { relations.appendChild(node("p", "muted", "No player-bound relationships are recorded.")); }
-    root.appendChild(relations);
+    return String(candidate || "");
   }
-
-  function renderInspector(data) {
-    var root = byId("inspector-content");
-    clear(root);
-    var columns = node("div", "inspector-content-grid");
-    var locationSection = node("section", "inspector-section");
-    locationSection.appendChild(node("h3", "", "Current location"));
-    if (data.location) {
-      locationSection.append(node("strong", "", data.location.name), node("p", "muted", data.location.region));
-    } else {
-      locationSection.appendChild(node("p", "muted", "Not set."));
-    }
-    columns.appendChild(locationSection);
-    var peopleSection = node("section", "inspector-section");
-    peopleSection.appendChild(node("h3", "", "Known people"));
-    safeArray(data.known_npcs).slice(0, 8).forEach(function (npc) {
-      var button = node("button", "list-button");
-      button.type = "button";
-      button.append(node("strong", "", npc.name), node("small", "", npc.faction_id || "Independent"));
-      peopleSection.appendChild(button);
-    });
-    if (peopleSection.childNodes.length === 1) { peopleSection.appendChild(node("p", "muted", "None visible.")); }
-    columns.appendChild(peopleSection);
-    var questSection = node("section", "inspector-section");
-    questSection.appendChild(node("h3", "", "Quests"));
-    safeArray(data.quests).slice(0, 8).forEach(function (quest) {
-      var button = node("button", "list-button");
-      button.type = "button";
-      button.append(node("strong", "", quest.title), node("small", "", quest.status));
-      button.addEventListener("click", function () { chooseMode("Investigation"); });
-      questSection.appendChild(button);
-    });
-    if (questSection.childNodes.length === 1) { questSection.appendChild(node("p", "muted", "No player quests.")); }
-    columns.appendChild(questSection);
-    root.appendChild(columns);
-  }
-
-  function renderStage(data) {
-    var config = MODES.find(function (mode) { return mode.id === currentMode; }) || MODES[0];
-    byId("mode-title").textContent = config.id;
-    byId("mode-subtitle").textContent = config.subtitle;
-    byId("mode-eyebrow").textContent = data.mode === "COMBAT" ? "Authoritative combat active" : "Player view";
-    var root = byId("stage-content");
-    clear(root);
-    if (currentMode === "Story") { renderStory(data, root); }
-    else if (currentMode === "Dialogue") { renderDialogue(data, root); }
-    else if (currentMode === "Explore") { renderExplore(data, root); }
-    else if (currentMode === "Combat") { renderCombat(data, root); }
-    else if (currentMode === "Character") { renderCharacter(data, root); }
-    else if (currentMode === "World Map") { renderMap(data, root); }
-    else { renderInvestigation(data, root); }
-  }
-
-  function render(data) {
-    latest = data;
-    if (window.WorldEngineAmbience && typeof window.WorldEngineAmbience.setContext === "function") {
-      var scene = safeObject(data.scene);
-      var environment = safeObject(data.environment);
-      window.WorldEngineAmbience.setContext({
-        combat: data.mode === "COMBAT" || Boolean(scene.combat),
-        scene_type: String(scene.type || scene.scene_type || data.scene_type || ""),
-        weather: String(environment.weather || data.weather || ""),
-        time_of_day: String(environment.time_of_day || data.time_of_day || "")
-      });
-    }
-    setAccent(data);
-    renderRibbon(data);
-    renderConnection(data);
-    renderAlertTier(data);
-    renderPlayer(data);
-    renderChoices(data);
-    renderInspector(data);
-    renderStage(data);
-    drawSceneArt(data);
-    maybeOpenScene(data);
-    if (safeObject(data.states).engine !== "READY") {
-      showNotice("The desktop is ready, but the local campaign is not available yet.");
-    } else {
-      showNotice("");
-    }
-  }
-
-
-  // --- one state-derived accent ------------------------------------------- //
   function worldHour(value) {
     var iso = /T(\d{2}):/.exec(String(value || ""));
     if (iso) { return Number(iso[1]); }
     var loose = /(\d{1,2}):(\d{2})/.exec(String(value || ""));
     return loose ? Number(loose[1]) : 12;
   }
-
-  function stableHue(text) {
-    var hash = 0;
-    var source = String(text || "world-engine");
-    for (var i = 0; i < source.length; i += 1) {
-      hash = (hash * 31 + source.charCodeAt(i)) % 360;
-    }
-    return hash;
-  }
-
-  /* Hue from the public location identity, warmth from the hour, saturation
-     from the weather. A storm literally drains the interface. Every input is
-     already inside the public projection. */
   function setAccent(data) {
     var location = safeObject(data.location);
     var campaign = safeObject(data.campaign);
-    var weather = String(campaign.weather || "").toLowerCase();
+    var weather = weatherCondition(campaign.weather || safeObject(data.environment).weather).toLowerCase();
     var hour = worldHour(campaign.world_time);
     var hue = stableHue(location.id || data.campaign_id || "world-engine");
     var warm = (hour >= 5 && hour < 8) || (hour >= 17 && hour < 21);
     var night = hour < 5 || hour >= 21;
     if (warm) { hue = 20 + (hue % 50); } else if (night) { hue = 200 + (hue % 60); }
-    var saturation = 40;
-    var lightness = 66;
-    if (weather.indexOf("storm") >= 0) { saturation = 14; lightness = 58; }
-    else if (weather.indexOf("rain") >= 0 || weather.indexOf("fog") >= 0) { saturation = 22; lightness = 60; }
-    else if (weather.indexOf("snow") >= 0) { saturation = 16; lightness = 76; }
-    if (night && lightness > 60) { lightness = 60; }
-    var root = document.documentElement.style;
-    root.setProperty("--accent", "hsl(" + hue + " " + saturation + "% " + lightness + "%)");
-    root.setProperty("--accent-dim", "hsl(" + hue + " " + Math.round(saturation * 0.6) + "% " + Math.round(lightness * 0.42) + "%)");
-    root.setProperty("--accent-wash", "hsl(" + hue + " " + saturation + "% " + lightness + "% / 12%)");
-  }
-
-  // --- deterministic procedural scene art ---------------------------------- //
-  /* Drawn locally from safe projected values only. This is PRESENTATION: the
-     engine owns places and weather, not ground cover, and nothing drawn here is
-     ever read back as state. No remote image is fetched or dereferenced. */
-  function mulberry32(seed) {
-    var a = seed >>> 0;
-    return function () {
-      a = (a + 0x6D2B79F5) >>> 0;
-      var t0 = Math.imul(a ^ (a >>> 15), a | 1);
-      t0 ^= t0 + Math.imul(t0 ^ (t0 >>> 7), t0 | 61);
-      return ((t0 ^ (t0 >>> 14)) >>> 0) / 4294967296;
-    };
+    var saturation = /storm/.test(weather) ? 14 : (/rain|fog/.test(weather) ? 22 : 40);
+    var lightness = /snow/.test(weather) ? 76 : (night ? 58 : 66);
+    var style = document.documentElement.style;
+    style.setProperty("--accent", "hsl(" + hue + " " + saturation + "% " + lightness + "%)");
+    style.setProperty("--accent-dim", "hsl(" + hue + " " + Math.round(saturation * .6) + "% " + Math.round(lightness * .42) + "%)");
+    style.setProperty("--accent-wash", "hsl(" + hue + " " + saturation + "% " + lightness + "% / 12%)");
   }
 
   function drawSceneArt(data) {
     var canvas = byId("scene-canvas");
-    if (!canvas || !canvas.getContext) { return; }
-    var box = canvas.parentNode.getBoundingClientRect();
-    if (box.width < 8 || box.height < 8) { return; }
+    var box = canvas.getBoundingClientRect();
     canvas.width = Math.max(320, Math.floor(box.width));
-    canvas.height = Math.max(110, Math.floor(box.height));
+    canvas.height = Math.max(120, Math.floor(box.height));
     var g = canvas.getContext("2d");
     var W = canvas.width;
     var H = canvas.height;
-
     var campaign = safeObject(data.campaign);
     var location = safeObject(data.location);
-    var weather = String(campaign.weather || "clear").toLowerCase();
+    var weather = weatherCondition(campaign.weather || safeObject(data.environment).weather).toLowerCase();
     var hour = worldHour(campaign.world_time);
     var night = hour < 5 || hour >= 21;
-    var seedBase = Number(data.terrain_seed) || 1;
+    var seed = Number(data.terrain_seed) || 1;
     var key = String(location.id || "nowhere") + "|" + weather;
-    var mixed = seedBase ^ 0x9E3779B9;
-    for (var i = 0; i < key.length; i += 1) {
-      mixed = (Math.imul(mixed, 131) + key.charCodeAt(i)) >>> 0;
-    }
-    var rand = mulberry32(mixed || 1);
-
-    var top = "#33465c";
-    var bottom = "#7d90a0";
-    if (night) { top = "#080a14"; bottom = "#141a2c"; }
-    else if (hour < 8) { top = "#241f38"; bottom = "#8a5a44"; }
-    else if (hour >= 17) { top = "#26304a"; bottom = "#93613e"; }
-    if (weather.indexOf("storm") >= 0) { top = "#12141a"; bottom = "#2a2e36"; }
-    else if (weather.indexOf("rain") >= 0) { top = "#1c222a"; bottom = "#3f4852"; }
-    else if (weather.indexOf("fog") >= 0) { top = "#2e3130"; bottom = "#585d5b"; }
-    else if (weather.indexOf("snow") >= 0) { top = "#2b3542"; bottom = "#8c98a6"; }
-
-    var sky = g.createLinearGradient(0, 0, 0, H * 0.78);
+    for (var k = 0; k < key.length; k += 1) { seed = (Math.imul(seed, 131) + key.charCodeAt(k)) >>> 0; }
+    var rand = mulberry32(seed || 1);
+    var top = night ? "#080a14" : "#33465c";
+    var bottom = night ? "#141a2c" : "#7d90a0";
+    if (hour < 8 && !night) { top = "#241f38"; bottom = "#8a5a44"; }
+    else if (hour >= 17 && !night) { top = "#26304a"; bottom = "#93613e"; }
+    if (/storm/.test(weather)) { top = "#12141a"; bottom = "#2a2e36"; }
+    else if (/rain/.test(weather)) { top = "#1c222a"; bottom = "#3f4852"; }
+    else if (/fog/.test(weather)) { top = "#2e3130"; bottom = "#585d5b"; }
+    else if (/snow/.test(weather)) { top = "#2b3542"; bottom = "#8c98a6"; }
+    var sky = g.createLinearGradient(0, 0, 0, H * .8);
     sky.addColorStop(0, top);
     sky.addColorStop(1, bottom);
     g.fillStyle = sky;
     g.fillRect(0, 0, W, H);
-
-    if (weather.indexOf("fog") < 0 && weather.indexOf("storm") < 0) {
+    if (!/fog|storm/.test(weather)) {
       g.fillStyle = night ? "#dfe6f2" : "#ffe6b0";
       g.beginPath();
-      g.arc(W * (0.18 + rand() * 0.64), H * (0.16 + rand() * 0.2), Math.max(5, H * 0.05), 0, Math.PI * 2);
+      g.arc(W * (.18 + rand() * .64), H * (.16 + rand() * .2), Math.max(5, H * .05), 0, Math.PI * 2);
       g.fill();
-      if (night) {
-        g.fillStyle = "rgba(210,220,240,0.85)";
-        for (var s = 0; s < 60; s += 1) {
-          g.fillRect(Math.floor(rand() * W), Math.floor(rand() * H * 0.55), 1.6, 1.6);
-        }
-      }
     }
-
     var region = String(location.region || "").toLowerCase();
     var wooded = /forest|wood|green|vale/.test(region);
     var high = /hill|upland|mountain|peak|north/.test(region);
     var base = wooded ? [52, 80, 50] : (high ? [92, 86, 76] : [88, 106, 60]);
     var mix = night ? [16, 20, 38] : [122, 145, 168];
-
-    var layers = 5;
     var nearLine = null;
-    var nearColor = base;
-    for (var L = 0; L < layers; L += 1) {
-      var depth = L / (layers - 1);
-      var yBase = H * (0.50 + depth * 0.30);
-      var amp = H * (0.115 - 0.019 * L) * (high ? 1.6 : 1);
-      var k = 0.55 + depth * 0.8;
+    for (var layer = 0; layer < 5; layer += 1) {
+      var depth = layer / 4;
+      var yBase = H * (.5 + depth * .3);
+      var amp = H * (.115 - .019 * layer) * (high ? 1.6 : 1);
       var phase = rand() * 100;
-      var wash = (1 - depth) * 0.66;
+      var wash = (1 - depth) * .66;
       var color = base.map(function (channel, index) {
-        var lit = channel * (0.28 + 0.78 * depth) * (1 - wash) + mix[index] * wash;
-        return Math.max(6, Math.min(240, Math.round(lit)));
+        return Math.max(6, Math.min(240, Math.round(channel * (.28 + .78 * depth) * (1 - wash) + mix[index] * wash)));
       });
       g.fillStyle = "rgb(" + color.join(",") + ")";
       g.beginPath();
       g.moveTo(0, H);
       var line = [];
       for (var x = 0; x <= W; x += 3) {
-        var n = Math.sin(x * 0.0075 * k + phase) * 0.6
-              + Math.sin(x * 0.021 * k + phase * 1.7) * 0.4
-              + Math.sin(x * 0.052 * k + phase * 2.3) * 0.14;
-        var y = yBase - n * amp;
+        var y = yBase - (Math.sin(x * .0075 + phase) * .6 + Math.sin(x * .021 + phase * 1.7) * .4) * amp;
         line.push(y);
         g.lineTo(x, y);
       }
@@ -805,63 +704,46 @@
       g.closePath();
       g.fill();
       nearLine = line;
-      nearColor = color;
     }
-
-    var groundY = H * 0.88;
-    var fg = base.map(function (c) { return Math.max(4, Math.round(c * 0.16)); });
-    g.fillStyle = "rgb(" + fg.join(",") + ")";
+    g.fillStyle = "rgba(8,10,12,.75)";
     g.beginPath();
     g.moveTo(0, H);
-    for (var gx = 0; gx <= W; gx += 4) {
-      g.lineTo(gx, groundY + Math.sin(gx * 0.03 + seedBase) * 3);
-    }
+    for (var gx = 0; gx <= W; gx += 4) { g.lineTo(gx, H * .88 + Math.sin(gx * .03 + seed) * 3); }
     g.lineTo(W, H);
     g.closePath();
     g.fill();
-
     if (nearLine) {
-      var dark = nearColor.map(function (c) { return Math.max(4, Math.round(c * 0.5)); });
-      g.fillStyle = "rgb(" + dark.join(",") + ")";
-      var count = Math.floor(W / 28);
-      for (var t2 = 0; t2 < count; t2 += 1) {
+      g.fillStyle = "rgba(7,12,10,.74)";
+      for (var t = 0; t < Math.floor(W / 30); t += 1) {
         var idx = Math.floor(rand() * (nearLine.length - 1));
         var tx = idx * 3;
         var ty = nearLine[idx];
-        if (high && !wooded) {
-          g.beginPath(); g.moveTo(tx - 8, ty); g.lineTo(tx, ty - 18 - rand() * 12); g.lineTo(tx + 8, ty); g.closePath(); g.fill();
-        } else {
-          var height = 12 + rand() * 20;
-          g.fillRect(tx, ty - height, 2.5, height);
-          g.beginPath(); g.moveTo(tx - 6, ty - height + 3); g.lineTo(tx + 1.2, ty - height - 10); g.lineTo(tx + 8, ty - height + 3); g.closePath(); g.fill();
-        }
+        var height = 12 + rand() * 20;
+        g.fillRect(tx, ty - height, 2.5, height);
+        g.beginPath();
+        g.moveTo(tx - 6, ty - height + 3);
+        g.lineTo(tx + 1, ty - height - 10);
+        g.lineTo(tx + 8, ty - height + 3);
+        g.closePath();
+        g.fill();
       }
     }
-
-    if (weather.indexOf("rain") >= 0 || weather.indexOf("storm") >= 0) {
-      g.strokeStyle = "rgba(170,195,225,0.34)";
-      g.lineWidth = 1;
-      for (var r2 = 0; r2 < W / 3; r2 += 1) {
+    if (/rain|storm/.test(weather)) {
+      g.strokeStyle = "rgba(170,195,225,.34)";
+      for (var rain = 0; rain < W / 3; rain += 1) {
         var rx = rand() * W;
         var ry = rand() * H;
         g.beginPath(); g.moveTo(rx, ry); g.lineTo(rx - 3, ry + 12); g.stroke();
       }
+    } else if (/snow/.test(weather)) {
+      g.fillStyle = "rgba(240,246,252,.8)";
+      for (var snow = 0; snow < W / 4; snow += 1) { g.fillRect(rand() * W, rand() * H, 2, 2); }
     }
-    if (weather.indexOf("snow") >= 0) {
-      g.fillStyle = "rgba(240,246,252,0.8)";
-      for (var w2 = 0; w2 < W / 4; w2 += 1) { g.fillRect(Math.floor(rand() * W), Math.floor(rand() * H), 1.8, 1.8); }
-    }
-    if (weather.indexOf("fog") >= 0) {
-      g.fillStyle = "rgba(170,175,172,0.26)";
-      g.fillRect(0, 0, W, H);
-    }
-
-    byId("scene-place").textContent = location.name || (data.campaign_id || "Unplaced scene");
-    byId("scene-when").textContent = [campaign.world_time || "", campaign.weather || ""].filter(Boolean).join(" \u00b7 ");
+    if (/fog/.test(weather)) { g.fillStyle = "rgba(170,175,172,.26)"; g.fillRect(0, 0, W, H); }
+    byId("scene-place").textContent = location.name || data.campaign_id || "Unplaced scene";
+    byId("scene-when").textContent = [formatWorldTime(campaign.world_time), campaign.weather || ""].filter(Boolean).join(" · ");
   }
 
-  /* Scene opening fires only on a genuine public-location change; repeating it
-     on every poll would turn a beat into a flicker. */
   function maybeOpenScene(data) {
     var location = safeObject(data.location);
     var key = String(location.id || "");
@@ -869,28 +751,43 @@
     lastSceneKey = key;
     var overlay = byId("scene-open");
     byId("scene-open-title").textContent = location.name || key;
-    byId("scene-open-kicker").textContent = data.mode === "COMBAT" ? "Battle" : "Arriving";
+    byId("scene-open-kicker").textContent = data.combat ? "Battle" : "Arriving";
     overlay.classList.add("is-open");
     if (sceneOpenTimer) { window.clearTimeout(sceneOpenTimer); }
     sceneOpenTimer = window.setTimeout(function () { overlay.classList.remove("is-open"); }, 2400);
   }
 
-  function renderAlertTier(data) {
-    var pill = byId("alert-pill");
-    if (!pill) { return; }
-    var summary = safeObject(data.notification_summary);
-    var tier = String(summary.tier || "normal");
-    pill.dataset.tier = tier;
-    var label = tier === "critical"
-      ? "Critical " + (summary.critical || 0)
-      : (tier === "warning" ? "Warning " + (summary.warning || 0) : "Normal");
-    pill.textContent = label;
+  function render(data) {
+    latest = data;
+    if (window.WorldEngineAmbience && typeof window.WorldEngineAmbience.setContext === "function") {
+      var environment = safeObject(data.environment);
+      window.WorldEngineAmbience.setContext({
+        combat: Boolean(data.combat),
+        scene_type: String(data.mode || ""),
+        weather: weatherCondition(environment.weather || safeObject(data.campaign).weather),
+        time_of_day: String(environment.time_of_day || "")
+      });
+    }
+    setAccent(data);
+    renderHeader(data);
+    renderAttention(data);
+    renderConnection(data);
+    renderSession(data);
+    renderChoices(data);
+    renderCombat(data);
+    renderContext(data);
+    drawSceneArt(data);
+    maybeOpenScene(data);
+    announceChanges(data);
+    if (safeObject(data.states).engine && safeObject(data.states).engine !== "READY") {
+      showNotice("The local campaign is not available yet.");
+    } else {
+      showNotice("");
+    }
   }
 
   async function refresh() {
     if (!apiReady()) { return; }
-    // Never let two polls overlap; coalesce at most one follow-up so a slow
-    // bridge call cannot queue an unbounded backlog of stale renders.
     if (refreshInFlight) { refreshQueued = true; return; }
     refreshInFlight = true;
     requestGeneration += 1;
@@ -899,20 +796,16 @@
       var data = await window.pywebview.api.snapshot();
       applySnapshot(data, generation);
     } catch (_error) {
-      showNotice("The desktop is running, but the local engine did not answer.");
-      var engine = byId("engine-state");
-      engine.textContent = "Engine · offline";
-      engine.className = "status-chip error";
+      showNotice("The desktop is open, but the local engine did not answer.");
+      byId("attention-title").textContent = "Local engine unavailable";
+      byId("attention-message").textContent = "Retry after the authoritative engine is available.";
+      byId("attention-banner").hidden = false;
     } finally {
       refreshInFlight = false;
       if (refreshQueued) { refreshQueued = false; window.setTimeout(refresh, 0); }
     }
   }
 
-  /* Ordering gate. pywebview resolves on separate threads, so a slower earlier
-     call can land after a newer one; applying it would flicker stale values
-     back onto the screen. A snapshot is applied only when it is both newer than
-     the last applied request AND not behind the last applied revision. */
   function applySnapshot(data, generation) {
     var payload = safeObject(data);
     var schema = String(payload.schema || "");
@@ -922,102 +815,114 @@
     }
     if (generation < appliedGeneration) { return; }
     var sequence = Number(payload.projection_sequence);
-    // Generation tracks requests; sequence tracks authoritative engine state.
-    // The latter must never move backwards, including for the most recently
-    // requested call. -1 is the sentinel before the first successful render.
-    if (Number.isFinite(sequence) && appliedSequence >= 0 && sequence < appliedSequence) {
-      return;
-    }
+    if (Number.isFinite(sequence) && appliedSequence >= 0 && sequence < appliedSequence) { return; }
     appliedGeneration = generation;
     if (Number.isFinite(sequence)) { appliedSequence = sequence; }
     render(payload);
   }
 
-  function chooseMode(mode) {
-    currentMode = mode;
-    document.querySelectorAll(".mode-button").forEach(function (button) {
-      button.classList.toggle("active", button.dataset.mode === mode);
-      button.setAttribute("aria-current", button.dataset.mode === mode ? "page" : "false");
-    });
-    if (latest) { renderStage(latest); }
+  function renderOverlay(id) {
+    if (!latest) { return; }
+    if (id === "map-dialog") { renderMap(latest); }
+    else if (id === "character-dialog") { renderCharacter(latest); }
+    else if (id === "journal-dialog") { renderJournal(latest); }
   }
 
-  function buildModeRail() {
-    var rail = byId("mode-rail");
-    clear(rail);
-    MODES.forEach(function (mode) {
-      var button = node("button", "mode-button" + (mode.id === currentMode ? " active" : ""));
-      button.type = "button";
-      button.dataset.mode = mode.id;
-      button.setAttribute("aria-current", mode.id === currentMode ? "page" : "false");
-      button.setAttribute("title", mode.id);
-      button.append(node("span", "mode-icon", mode.icon), node("span", "mode-label", mode.id));
-      button.addEventListener("click", function () { chooseMode(mode.id); });
-      rail.appendChild(button);
-    });
-  }
-
-  function openDialog(id) {
+  function openOverlay(id, opener) {
     var dialog = byId(id);
+    if (!dialog) { return; }
+    if (activeOverlay && activeOverlay !== id) { closeOverlay(activeOverlay, false); }
+    activeOverlay = id;
+    overlayOpener = opener || document.activeElement;
+    renderOverlay(id);
     if (!dialog.open) { dialog.showModal(); }
   }
 
-  function generationSpec() {
-    return {
-      seed: byId("world-seed").value,
-      namespace: byId("world-namespace").value,
-      mode: byId("world-mode").value,
-      days: Number(byId("dry-days").value),
-      config: {
-        location_count: Number(byId("count-locations").value),
-        faction_count: Number(byId("count-factions").value),
-        npcs_per_faction: Number(byId("count-npcs").value),
-        resource_count: Number(byId("count-resources").value),
-        quest_count: Number(byId("count-quests").value)
-      }
-    };
+  function closeOverlay(id, restoreFocus) {
+    var dialog = byId(id);
+    if (dialog && dialog.open) { dialog.close(); }
+    if (activeOverlay === id) { activeOverlay = null; }
+    if (restoreFocus !== false && overlayOpener && typeof overlayOpener.focus === "function") { overlayOpener.focus(); }
+    overlayOpener = null;
   }
 
-  function formatResult(result) {
-    if (!result) { return "No result returned."; }
-    var lines = [
-      (result.ok ? "PASS" : "NOT PASSED") + " · " + String(result.action || result.status || result.code || "result")
-    ];
-    if (result.provider) { lines.push("Provider: " + String(result.provider)); }
-    if (result.stable_hostname !== undefined) { lines.push("Address: " + (result.stable_hostname ? "stable" : "temporary")); }
-    if (result.requires_account !== undefined) { lines.push("Account: " + (result.requires_account ? "required" : "not required")); }
-    if (result.action_reimport_required) { lines.push("Action schema re-import required."); }
-    if (result.message) { lines.push(String(result.message)); }
-    if (result.batch_id) { lines.push("Batch: " + result.batch_id); }
-    if (result.status) { lines.push("Status: " + result.status); }
-    if (result.revision !== undefined && result.revision !== null) { lines.push("Revision: " + result.revision); }
-    if (result.manifest && result.manifest.counts) { lines.push("Generated: " + JSON.stringify(result.manifest.counts)); }
-    if (result.counts) { lines.push("Validated: " + JSON.stringify(result.counts)); }
-    if (result.errors && result.errors.length) {
-      lines.push("Errors:");
-      result.errors.slice(0, 10).forEach(function (error) {
-        lines.push("• " + String(error.path || "") + " " + String(error.message || error));
+  function wireDialogs() {
+    document.querySelectorAll("[data-close]").forEach(function (button) {
+      button.addEventListener("click", function () { closeOverlay(button.dataset.close, true); });
+    });
+    document.querySelectorAll("dialog").forEach(function (dialog) {
+      dialog.addEventListener("cancel", function (event) {
+        event.preventDefault();
+        closeOverlay(dialog.id, true);
       });
-    }
-    return lines.join("\n");
+      dialog.addEventListener("close", function () {
+        if (activeOverlay === dialog.id) { activeOverlay = null; }
+      });
+    });
   }
 
-  async function runAuthoring(action, button) {
-    var output = byId("authoring-output");
-    output.textContent = "Running " + action.replace("_", " ") + "…";
-    document.querySelectorAll("[data-author]").forEach(function (item) { item.disabled = true; });
+  var CONNECTION_PROGRESS = {
+    copy_public_url: "Copying the current public URL…",
+    copy_action_schema: "Copying the current Action schema…",
+    diagnose: "Running bounded connection diagnostics…"
+  };
+  var CONNECTION_SUCCESS = {
+    copy_public_url: "Public URL copied.",
+    copy_action_schema: "Action schema copied. Import it in GPT Builder.",
+    diagnose: "Diagnostics passed. The current local and public setup is ready."
+  };
+  var CONNECTION_FAILURE = {
+    copy_public_url: "The public URL is not ready to copy.",
+    copy_action_schema: "The Action schema is not ready to copy.",
+    diagnose: "Diagnostics found a connection problem. Local play is unaffected."
+  };
+
+  async function runConnectionSetup(action, button) {
+    if (!Object.prototype.hasOwnProperty.call(CONNECTION_PROGRESS, action)) { return; }
+    var output = byId("connection-output");
+    button.disabled = true;
+    output.textContent = CONNECTION_PROGRESS[action];
     try {
-      var result = await window.pywebview.api.authoring(action, byId("world-batch").value, generationSpec());
-      output.textContent = formatResult(result);
-      if (result.ok && action === "promote") {
-        await refresh();
-        chooseMode("World Map");
-      }
+      var result = await window.pywebview.api.connection_setup(action);
+      output.textContent = result && result.ok ? CONNECTION_SUCCESS[action] : CONNECTION_FAILURE[action];
+      await refresh();
     } catch (_error) {
-      output.textContent = "Authoring did not complete. No success is claimed.";
+      output.textContent = CONNECTION_FAILURE[action];
     } finally {
-      document.querySelectorAll("[data-author]").forEach(function (item) { item.disabled = false; });
+      button.disabled = false;
       button.focus();
+    }
+  }
+
+  async function retryEndpoint() {
+    var button = byId("connect-button");
+    var output = byId("connection-output");
+    button.disabled = true;
+    output.textContent = "Starting or retrying the optional inbound link…";
+    try {
+      var result = await window.pywebview.api.retry_endpoint();
+      output.textContent = result && result.ok
+        ? "The inbound GPT Actions link is ready."
+        : "The inbound link is still unavailable. Local play is unaffected.";
+      await refresh();
+    } catch (_error) {
+      output.textContent = "The inbound link is still unavailable. Local play is unaffected.";
+    } finally {
+      button.disabled = false;
+    }
+  }
+
+  async function acknowledgeReimport() {
+    var output = byId("connection-output");
+    output.textContent = "Recording the schema re-import acknowledgment…";
+    try {
+      var result = await window.pywebview.api.acknowledge_action_reimport();
+      output.textContent = result && result.ok
+        ? "Schema re-import acknowledged."
+        : "The acknowledgment was not recorded.";
+      await refresh();
+    } catch (_error) {
+      output.textContent = "The acknowledgment was not recorded.";
     }
   }
 
@@ -1028,112 +933,196 @@
     var token = field.value;
     field.value = "";
     button.disabled = true;
-    output.textContent = "Validating locally and preparing the secure endpoint…";
+    output.textContent = "Validating the optional ngrok provider locally…";
     try {
       var result = await window.pywebview.api.configure_ngrok(token);
-      output.textContent = formatResult(result);
+      output.textContent = result && result.ok
+        ? "The optional ngrok provider is ready."
+        : "ngrok setup did not complete. Local play is unaffected.";
       await refresh();
     } catch (_error) {
-      output.textContent = "ngrok setup did not complete. Local play remains available.";
+      output.textContent = "ngrok setup did not complete. Local play is unaffected.";
     } finally {
       token = "";
       button.disabled = false;
     }
   }
 
-  async function initialize() {
-    if (initialized || !apiReady()) { return; }
-    initialized = true;
-    buildModeRail();
-    byId("refresh-button").addEventListener("click", refresh);
-    byId("connect-button").addEventListener("click", function () { openDialog("connection-dialog"); });
-    byId("open-reimport-dialog").addEventListener("click", function () {
-      openDialog("connection-dialog");
+  function integerValue(id, fallback) {
+    var value = Number.parseInt(byId(id).value, 10);
+    return Number.isFinite(value) ? value : fallback;
+  }
+
+  function authoringSpec() {
+    return {
+      seed: String(byId("world-seed").value || "my-world"),
+      namespace: String(byId("world-namespace").value || "bootstrap"),
+      mode: String(byId("world-mode").value || "bootstrap"),
+      config: {
+        location_count: integerValue("count-locations", 6),
+        faction_count: integerValue("count-factions", 3),
+        npcs_per_faction: integerValue("count-npcs", 2),
+        resource_count: integerValue("count-resources", 6),
+        quest_count: integerValue("count-quests", 2)
+      },
+      days: integerValue("dry-days", 30)
+    };
+  }
+
+  function syncForge() {
+    var allowed = {
+      initial: ["stage"],
+      staged: ["validate"],
+      validated: ["dry_run"],
+      dry_run_passed: ["promote"],
+      promoted: []
+    }[forgeState] || ["stage"];
+    var confirmed = byId("promote-confirm").checked;
+    document.querySelectorAll("[data-author]").forEach(function (button) {
+      var action = button.dataset.author;
+      button.disabled = allowed.indexOf(action) === -1 || (action === "promote" && !confirmed);
+      button.dataset.complete = ({ staged: 1, validated: 2, dry_run_passed: 3, promoted: 4 }[forgeState] || 0) >=
+        ({ stage: 1, validate: 2, dry_run: 3, promote: 4 }[action] || 0) ? "true" : "false";
     });
-    byId("forge-button").addEventListener("click", function () { openDialog("forge-dialog"); });
-    document.querySelectorAll("[data-close]").forEach(function (button) {
-      button.addEventListener("click", function () { byId(button.dataset.close).close(); });
+    byId("promote-confirm").disabled = forgeState !== "dry_run_passed";
+  }
+
+  function resetForge() {
+    forgeState = "initial";
+    byId("promote-confirm").checked = false;
+    byId("authoring-output").textContent = "Settings changed. Stage a new isolated batch to continue.";
+    syncForge();
+  }
+
+  function authoringMessage(action, result) {
+    if (!result || !result.ok) {
+      return "The " + action.replace("_", " ") + " gate did not pass. Authoritative world state was not changed.";
+    }
+    if (action === "stage") {
+      var counts = safeObject(safeObject(result.manifest).counts);
+      var details = Object.keys(counts).slice(0, 8).map(function (key) { return key.replace(/_/g, " ") + ": " + numberText(counts[key]); });
+      return "Batch staged in isolation." + (details.length ? " " + details.join(" · ") : "");
+    }
+    if (action === "validate") { return "Validation passed. The batch is eligible for a dry run."; }
+    if (action === "dry_run") { return "Dry run passed for " + numberText(result.days) + " days. Promotion remains locked until confirmed."; }
+    return "Promotion completed atomically. The Session will refresh from authoritative state.";
+  }
+
+  async function runAuthoring(action, button) {
+    if (!apiReady()) { return; }
+    if (action === "promote" && (forgeState !== "dry_run_passed" || !byId("promote-confirm").checked)) {
+      byId("authoring-output").textContent = "Confirm promotion after a successful dry run.";
+      return;
+    }
+    var output = byId("authoring-output");
+    var forge = byId("forge-dialog");
+    forge.setAttribute("aria-busy", "true");
+    document.querySelectorAll("[data-author]").forEach(function (gate) { gate.disabled = true; });
+    output.textContent = "Running the " + action.replace("_", " ") + " gate…";
+    try {
+      var result = await window.pywebview.api.authoring(action, String(byId("world-batch").value || ""), authoringSpec());
+      var passed = action === "stage" ? result && result.ok && result.status === "staged" :
+        action === "validate" ? result && result.ok && result.valid === true :
+          action === "dry_run" ? result && result.ok && result.passed === true :
+            result && result.ok && result.status === "promoted";
+      if (passed) { forgeState = { stage: "staged", validate: "validated", dry_run: "dry_run_passed", promote: "promoted" }[action]; }
+      output.textContent = authoringMessage(action, passed ? result : null);
+      if (forgeState === "promoted") {
+        await refresh();
+        closeOverlay("forge-dialog", false);
+        openOverlay("map-dialog", byId("map-button"));
+      }
+    } catch (_error) {
+      output.textContent = "The authoring gate could not complete. Authoritative world state was not changed.";
+    } finally {
+      forge.removeAttribute("aria-busy");
+      syncForge();
+      if (button && !button.disabled) { button.focus(); }
+    }
+  }
+
+  function setContextDrawer(open) {
+    var panel = byId("context-panel");
+    var restore = byId("drawer-restore");
+    panel.classList.toggle("drawer-closed", !open);
+    restore.hidden = open;
+    byId("drawer-toggle").setAttribute("aria-expanded", open ? "true" : "false");
+  }
+
+  function wireChrome() {
+    [["map-button", "map-dialog"], ["character-button", "character-dialog"],
+      ["journal-button", "journal-dialog"], ["settings-button", "settings-dialog"],
+      ["combat-map-button", "map-dialog"]].forEach(function (pair) {
+      byId(pair[0]).addEventListener("click", function (event) { openOverlay(pair[1], event.currentTarget); });
+    });
+    byId("attention-review").addEventListener("click", function (event) { openOverlay("journal-dialog", event.currentTarget); });
+    byId("open-reimport-settings").addEventListener("click", function (event) { openOverlay("settings-dialog", event.currentTarget); });
+    byId("refresh-button").addEventListener("click", refresh);
+    byId("drawer-toggle").addEventListener("click", function () { setContextDrawer(false); });
+    byId("drawer-restore").addEventListener("click", function () { setContextDrawer(true); });
+    var compact = window.matchMedia("(max-width: 980px)");
+    setContextDrawer(!compact.matches);
+    compact.addEventListener("change", function (event) { if (!event.matches) { setContextDrawer(true); } });
+    byId("forge-button").addEventListener("click", function (event) {
+      var opener = event.currentTarget;
+      closeOverlay("settings-dialog", false);
+      window.setTimeout(function () { openOverlay("forge-dialog", opener); }, 0);
     });
     byId("open-ngrok").addEventListener("click", async function () {
-      byId("connection-output").textContent = formatResult(await window.pywebview.api.open_external("ngrok_dashboard"));
+      var output = byId("connection-output");
+      try {
+        var result = await window.pywebview.api.open_external("ngrok_dashboard");
+        output.textContent = result && result.ok ? "Opened the official ngrok dashboard in your browser." : "The browser could not be opened.";
+      } catch (_error) { output.textContent = "The browser could not be opened."; }
     });
-    byId("retry-endpoint").addEventListener("click", async function () {
-      byId("connection-output").textContent = "Starting or retrying the automatic account-free link…";
-      var result = await window.pywebview.api.retry_endpoint();
-      byId("connection-output").textContent = formatResult(result);
-      await refresh();
+  }
+
+  function wireSettingsAndForge() {
+    document.querySelectorAll("[data-connection-action]").forEach(function (button) {
+      button.addEventListener("click", function () { runConnectionSetup(button.dataset.connectionAction, button); });
     });
-    byId("acknowledge-reimport").addEventListener("click", async function () {
-      byId("connection-output").textContent = "Recording explicit schema re-import acknowledgment…";
-      var result = await window.pywebview.api.acknowledge_action_reimport();
-      byId("connection-output").textContent = formatResult(result);
-      await refresh();
-    });
+    byId("connect-button").addEventListener("click", retryEndpoint);
+    byId("acknowledge-reimport").addEventListener("click", acknowledgeReimport);
     byId("configure-ngrok").addEventListener("click", configureNgrok);
+    byId("forge-fields").addEventListener("input", resetForge);
+    byId("forge-fields").addEventListener("change", resetForge);
+    byId("promote-confirm").addEventListener("change", syncForge);
     document.querySelectorAll("[data-author]").forEach(function (button) {
       button.addEventListener("click", function () { runAuthoring(button.dataset.author, button); });
     });
-    try {
-      var bootstrap = await window.pywebview.api.bootstrap();
-      var defaults = safeObject(bootstrap.generation_defaults);
-      if (defaults.seed) { byId("world-seed").value = defaults.seed; }
-    } catch (_error) {
-      showNotice("The local bridge is not ready.");
-    }
+    syncForge();
+  }
+
+  async function initialize() {
+    if (initialized) { return; }
+    initialized = true;
+    wireDialogs();
     wireChrome();
-    await refresh();
-    window.setInterval(refresh, 2500);
+    wireSettingsAndForge();
+    if (window.WorldEngineAmbience) { window.WorldEngineAmbience.bind(); }
+    if (apiReady()) {
+      try {
+        var boot = await window.pywebview.api.bootstrap();
+        var defaults = safeObject(boot.generation_defaults);
+        var config = safeObject(defaults.config);
+        if (defaults.seed) { byId("world-seed").value = String(defaults.seed); }
+        if (defaults.namespace) { byId("world-namespace").value = String(defaults.namespace); }
+        if (defaults.mode) { byId("world-mode").value = String(defaults.mode); }
+        [["count-locations", "location_count"], ["count-factions", "faction_count"],
+          ["count-npcs", "npcs_per_faction"], ["count-resources", "resource_count"],
+          ["count-quests", "quest_count"]].forEach(function (pair) {
+          if (config[pair[1]] !== undefined) { byId(pair[0]).value = String(config[pair[1]]); }
+        });
+      } catch (_error) { showNotice("The local engine has not finished starting."); }
+      await refresh();
+      window.setInterval(refresh, 4000);
+    } else {
+      showNotice("Waiting for the bundled desktop bridge.");
+    }
   }
 
-  /* Collapsible rail and drawer. Both keep an accessible name and an
-     aria-expanded state so an icon-only control is still announced, and the
-     drawer keeps a labelled way back once hidden. */
-  function wireChrome() {
-    var cockpit = document.querySelector(".cockpit");
-    if (!cockpit) { return; }
-    cockpit.dataset.rail = "expanded";
-    var compactQuery = window.matchMedia("(max-width: 980px)");
-    cockpit.dataset.drawer = compactQuery.matches ? "hidden" : "shown";
-
-    var railToggle = byId("rail-toggle");
-    if (railToggle) {
-      railToggle.addEventListener("click", function () {
-        var collapsed = cockpit.dataset.rail === "collapsed";
-        cockpit.dataset.rail = collapsed ? "expanded" : "collapsed";
-        railToggle.setAttribute("aria-expanded", collapsed ? "true" : "false");
-        railToggle.setAttribute("aria-label", collapsed ? "Collapse navigation rail" : "Expand navigation rail");
-        railToggle.textContent = collapsed ? "‹" : "›";
-        if (latest) { drawSceneArt(latest); }
-      });
-    }
-
-    var drawerToggle = byId("drawer-toggle");
-    var drawerRestore = byId("drawer-restore");
-    function setDrawer(shown) {
-      cockpit.dataset.drawer = shown ? "shown" : "hidden";
-      if (drawerToggle) { drawerToggle.setAttribute("aria-expanded", shown ? "true" : "false"); }
-      if (drawerRestore) { drawerRestore.hidden = shown; }
-      if (latest) { drawSceneArt(latest); }
-    }
-    if (drawerToggle) { drawerToggle.addEventListener("click", function () { setDrawer(false); }); }
-    if (drawerRestore) { drawerRestore.addEventListener("click", function () { setDrawer(true); }); }
-
-    var resizeTimer = null;
-    var wasCompact = compactQuery.matches;
-    window.addEventListener("resize", function () {
-      if (resizeTimer) { window.clearTimeout(resizeTimer); }
-      resizeTimer = window.setTimeout(function () {
-        var isCompact = compactQuery.matches;
-        if (isCompact !== wasCompact) {
-          // A side drawer must never suddenly cover the stage after a resize.
-          setDrawer(!isCompact);
-          wasCompact = isCompact;
-        }
-        if (latest) { drawSceneArt(latest); }
-      }, 120);
-    });
-  }
-
-  window.addEventListener("pywebviewready", initialize);
-  if (apiReady()) { initialize(); }
+  window.addEventListener("pywebviewready", initialize, { once: true });
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", function () { if (apiReady()) { initialize(); } }, { once: true });
+  } else if (apiReady()) { initialize(); }
 }());

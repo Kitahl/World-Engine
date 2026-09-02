@@ -73,9 +73,24 @@ def test_offline_player_window_exports_no_python_callable_surface() -> None:
 def test_companion_audio_requires_running_state_before_reporting_playing() -> None:
     source = base64.b64encode((Path("companion_ui/ambient_audio.js").read_text(encoding="utf-8")).encode()).decode()
     harness = r'''
-const src=Buffer.from(process.argv[1],"base64").toString("utf8"), running=process.argv[2]==="running";let contexts=0,osc=0;class E{constructor(){this.dataset={};this.handlers={};this.value="35";this.textContent="";}addEventListener(n,f){this.handlers[n]=f;}setAttribute(){}}const e={"ambience-toggle":new E(),"ambience-volume":new E(),"ambience-status":new E()};class C{constructor(){contexts++;this.state="suspended";this.destination={};this.currentTime=0;}createGain(){return {gain:{setTargetAtTime(){}},connect(){}}}createOscillator(){osc++;return {frequency:{},connect(){},start(){},stop(){}}}resume(){if(running)this.state="running";return Promise.resolve()}suspend(){this.state="suspended";return Promise.resolve()}}global.document={readyState:"complete",getElementById:k=>e[k],addEventListener(){}};global.window={AudioContext:C,setInterval:()=>1,clearInterval(){},addEventListener(){}};eval(src);if(contexts!==0)throw Error("context before gesture");e["ambience-toggle"].handlers.click();setTimeout(()=>{const d=window.WorldEngineAmbience.diagnostics();if(running){if(!d.active||d.voice_count<2)throw Error("running graph absent")}else if(d.active||d.context_state!=="suspended")throw Error("suspended incorrectly playing");console.log("ok")},0);
+const src=Buffer.from(process.argv[1],"base64").toString("utf8"), running=process.argv[2]==="running";let contexts=0,osc=0;class E{constructor(value=""){this.dataset={};this.handlers={};this.value=value;this.textContent="";}addEventListener(n,f){this.handlers[n]=f;}setAttribute(){}}const e={"ambience-toggle":new E(),"ambience-volume":new E("35"),"ambience-profile":new E("auto"),"ambience-status":new E()};class C{constructor(){contexts++;this.state="suspended";this.destination={};this.currentTime=0;}createGain(){return {gain:{value:0,setTargetAtTime(){},setValueAtTime(){},linearRampToValueAtTime(){}},connect(){}}}createOscillator(){osc++;return {frequency:{value:0,setValueAtTime(){}},connect(){},start(){},stop(){}}}resume(){if(running)this.state="running";return Promise.resolve()}suspend(){this.state="suspended";return Promise.resolve()}}global.document={readyState:"complete",getElementById:k=>e[k],addEventListener(){}};global.window={AudioContext:C,setInterval:()=>1,clearInterval(){},addEventListener(){}};eval(src);if(contexts!==0)throw Error("context before gesture");e["ambience-toggle"].handlers.click();setTimeout(()=>{const d=window.WorldEngineAmbience.diagnostics();if(running){const roles=new Set(d.voice_roles);if(!d.active||d.voice_count<4||d.scheduled_events<4)throw Error("running graph absent");for(const role of ["pad","bass","melody","rhythm"])if(!roles.has(role))throw Error("missing musical role "+role)}else if(d.active||d.context_state!=="suspended")throw Error("suspended incorrectly playing");console.log("ok")},0);
 '''
     for state in ("suspended", "running"):
         result = subprocess.run(["node", "-e", harness, source, state], text=True, capture_output=True, check=False)
         assert result.returncode == 0, result.stderr
         assert result.stdout.strip() == "ok"
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="Node is required for Companion Audio profile canary")
+def test_companion_audio_infers_weather_arrays_and_combat_without_creating_context() -> None:
+    path = Path("companion_ui/ambient_audio.js")
+    source_text = path.read_text(encoding="utf-8")
+    for musical_role in ('"pad"', '"bass"', '"melody"', '"rhythm"'):
+        assert musical_role in source_text
+    source = base64.b64encode(source_text.encode()).decode()
+    harness = r'''
+const src=Buffer.from(process.argv[1],"base64").toString("utf8");let contexts=0;class E{constructor(value=""){this.value=value;this.dataset={};this.handlers={};this.textContent="";}addEventListener(n,f){this.handlers[n]=f;}setAttribute(){}}const e={"ambience-toggle":new E(),"ambience-volume":new E("35"),"ambience-profile":new E("auto"),"ambience-status":new E()};class C{constructor(){contexts++;}}global.document={readyState:"complete",getElementById:k=>e[k],addEventListener(){}};global.window={AudioContext:C,addEventListener(){}};eval(src);window.WorldEngineAmbience.setContext({weather:[{condition:"storm"}]});let d=window.WorldEngineAmbience.diagnostics();if(d.profile!=="tension"||contexts!==0)throw Error("weather array inference failed");window.WorldEngineAmbience.setContext({combat:{round:1},weather:[{condition:"clear"}]});d=window.WorldEngineAmbience.diagnostics();if(d.profile!=="combat"||contexts!==0)throw Error("combat inference failed");console.log("ok");
+'''
+    result = subprocess.run(["node", "-e", harness, source], text=True, capture_output=True, check=False)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "ok"

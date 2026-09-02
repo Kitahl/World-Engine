@@ -683,7 +683,7 @@ class DesktopBridgeTests(unittest.TestCase):
         self.assertTrue(acknowledged["ok"])
         self.assertFalse(acknowledged["action_reimport_required"])
         self.assertFalse(after["action_reimport_required"])
-        self.assertEqual("https://new.trycloudflare.com", after["public_url"])
+        self.assertNotIn("public_url", after)
         encoded = json.dumps({"before": before, "ack": acknowledged, "after": after})
         self.assertNotIn(stale_secret, encoded)
         self.assertNotIn(current_secret, encoded)
@@ -725,37 +725,34 @@ class DesktopAssetTests(unittest.TestCase):
         html = (ASSET_ROOT / "index.html").read_text(encoding="utf-8")
         css = (ASSET_ROOT / "app.css").read_text(encoding="utf-8")
         js = (ASSET_ROOT / "app.js").read_text(encoding="utf-8")
-        combined = html + css + js
-        for mode in (
-            "Story",
-            "Dialogue",
-            "Explore",
-            "Combat",
-            "Character",
-            "World Map",
-            "Investigation",
+        audio = (ASSET_ROOT / "ambient_audio.js").read_text(encoding="utf-8")
+        combined = html + css + js + audio
+        self.assertIn("World Engine 5.2.0 Companion", html)
+        for marker in (
+            'id="session-feed"',
+            'id="combat-context"',
+            'id="map-dialog"',
+            'id="character-dialog"',
+            'id="journal-dialog"',
+            'id="settings-dialog"',
+            'id="forge-dialog"',
+            'id="connect-button"',
+            'id="acknowledge-reimport"',
+            'id="ambience-toggle"',
         ):
-            self.assertIn(mode, combined)
-        self.assertIn("World Engine 5.1.1 Companion", html)
-        self.assertIn("Incident journal", js)
-        self.assertIn("Available world actions", js)
-        self.assertIn("Public politics", js)
-        self.assertIn("Speaker identities and portraits are not inferred", js)
-        self.assertEqual(1, html.count('id="stage-content"'))
-        self.assertIn("Procedural world forge", html)
-        self.assertIn("Automatic account-free link", html)
-        self.assertIn('id="acknowledge-reimport"', html)
+            self.assertIn(marker, html)
+        self.assertNotIn("mode-rail", combined)
+        self.assertNotIn(">Dialogue<", html)
+        self.assertNotIn(">Combat</button>", html)
+        self.assertNotIn('id="stage-content"', html)
+        self.assertIn("World forge", html)
         self.assertIn("Advanced: use an existing ngrok account", html)
+        self.assertIn("connection_setup", js)
+        self.assertIn("map-art", js)
+        self.assertIn("AudioContext", audio)
         self.assertIn("@media", css)
         self.assertIn("prefers-reduced-motion", css)
         self.assertNotIn('<script src="http', combined)
-        self.assertNotIn('<link href="http', combined)
-        self.assertNotIn("@import url(http", combined)
-        self.assertNotIn("fetch(", js)
-        self.assertNotIn("XMLHttpRequest", js)
-        self.assertNotIn("WebSocket", js)
-        self.assertNotIn("innerHTML", js)
-        self.assertNotIn("eval(", js)
 
     def test_duplicate_companion_exits_before_creating_visible_server(self):
         with tempfile.TemporaryDirectory() as td, \

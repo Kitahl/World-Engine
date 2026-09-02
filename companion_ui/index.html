@@ -4,53 +4,40 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="color-scheme" content="dark">
-  <title>World Engine 5.1.1 Companion</title>
+  <title>World Engine 5.2.0 Companion</title>
   <link rel="stylesheet" href="/app.css">
 </head>
 <body>
-  <a class="skip-link" href="#stage">Skip to current view</a>
-  <header class="world-ribbon">
-    <div class="brand-mark" aria-hidden="true">WE</div>
-    <div class="brand-copy">
-      <strong>World Engine <small class="version-badge">5.1.1</small></strong>
-      <span id="campaign-meta">Local companion</span>
+  <a class="skip-link" href="#stage">Skip to Session</a>
+  <header class="session-bar">
+    <div class="session-identity">
+      <strong id="campaign-name">Local campaign</strong>
+      <span id="campaign-meta">Waiting for the local engine.</span>
     </div>
-    <div class="connection-strip" id="connection-strip" aria-label="Connection status">
-      <span class="status-chip pending" id="engine-state">Engine · checking</span>
-      <span class="status-chip ready">Desktop · ready</span>
-      <span class="status-chip pending" id="gpt-state">GPT link · optional</span>
-    </div>
-    <span class="alert-pill" id="alert-pill" title="Severity is computed by the engine">Normal</span>
+    <nav class="session-tools" aria-label="Session tools">
+      <button class="quiet-button" id="map-button" type="button">Map</button>
+      <button class="quiet-button" id="character-button" type="button">Character</button>
+      <button class="quiet-button" id="journal-button" type="button">Journal</button>
+      <button class="quiet-button" id="settings-button" type="button">Settings</button>
+    </nav>
     <button class="quiet-button" id="drawer-restore" type="button" hidden>Show context</button>
-    <button class="quiet-button" id="forge-button" type="button">Forge world</button>
-    <section class="local-ambience-menu" aria-label="Local ambience controls">
-      <button class="quiet-button" id="ambience-toggle" type="button" aria-pressed="false">Play ambience</button>
-      <label class="sr-only" for="ambience-volume">Ambience volume</label>
-      <input id="ambience-volume" type="range" min="0" max="100" value="35" aria-label="Ambience volume">
-      <output id="ambience-status" aria-live="polite">Local ambience off</output>
-    </section>
-    <button class="primary-button" id="connect-button" type="button">Connect GPT</button>
   </header>
 
-  <section id="reimport-banner" class="result-box" role="alert" hidden>
-    <strong>GPT Action schema re-import required.</strong>
-    <span>The temporary address changed; re-import the generated schema before using GPT Actions.</span>
-    <button class="quiet-button" id="open-reimport-dialog" type="button">Review and acknowledge</button>
+  <section id="reimport-banner" class="attention-banner" role="alert" hidden>
+    <div><strong>GPT Action schema re-import required</strong><span>The temporary address changed. Update the Action schema before using GPT Actions.</span></div>
+    <button class="quiet-button" id="open-reimport-settings" type="button">Open Settings</button>
+  </section>
+  <section id="attention-banner" class="attention-banner" role="alert" hidden>
+    <div><strong id="attention-title">World needs attention</strong><span id="attention-message"></span></div>
+    <button class="quiet-button" id="attention-review" type="button">Review context</button>
   </section>
 
-  <main class="cockpit">
-    <nav class="mode-rail" aria-label="Companion modes" id="mode-rail-wrap">
-      <div class="rail-modes" id="mode-rail"></div>
-      <button class="rail-toggle" id="rail-toggle" type="button"
-              aria-label="Collapse navigation rail" aria-expanded="true" title="Collapse navigation rail">&#8249;</button>
-    </nav>
-
+  <main class="session-shell" id="session-shell">
     <section class="stage" id="stage" tabindex="-1">
       <div class="scene-art" id="scene-art">
         <canvas id="scene-canvas" width="1200" height="420"
                 aria-label="Procedural scene artwork generated from the public projection"></canvas>
         <div class="scene-veil" aria-hidden="true"></div>
-        <p class="scene-provenance" id="scene-provenance">Procedural &middot; local</p>
         <div class="scene-open" id="scene-open" aria-hidden="true">
           <span class="scene-open-kicker" id="scene-open-kicker">Arriving</span>
           <span class="scene-open-title" id="scene-open-title"></span>
@@ -62,86 +49,97 @@
       </div>
       <div class="stage-heading">
         <div>
-          <p class="eyebrow" id="mode-eyebrow">Player view</p>
-          <h1 id="mode-title">Story</h1>
-          <p class="stage-subtitle" id="mode-subtitle">Waiting for the local engine.</p>
+          <p class="eyebrow">Your chronicle</p>
+          <h1 id="session-title">Session</h1>
+          <p class="stage-subtitle">Your story, choices, and consequences.</p>
         </div>
-        <button class="icon-button" id="refresh-button" type="button" aria-label="Refresh companion">↻</button>
+        <button class="icon-button" id="refresh-button" type="button" aria-label="Refresh Session">↻</button>
       </div>
       <div class="notice hidden" id="notice" role="status" aria-live="polite"></div>
-      <div id="stage-content" aria-live="polite"></div>
+      <section class="combat-context" id="combat-context" aria-labelledby="combat-context-title" hidden>
+        <div class="inline-heading"><div><p class="eyebrow">Authoritative encounter</p><h2 id="combat-context-title">Combat</h2></div><button class="quiet-button" id="combat-map-button" type="button">View map</button></div>
+        <div id="combat-content"></div>
+      </section>
+      <div id="session-feed"></div>
+      <section class="response-tools" id="response-tools" aria-label="Accepted response choices">
+        <span class="muted">Accepted choices appear here.</span>
+      </section>
+      <div class="sr-only" id="session-announcer" role="status" aria-live="polite"></div>
     </section>
 
-    <aside class="inspector" aria-labelledby="inspector-title">
-      <div class="inspector-heading">
+    <aside class="context-panel" id="context-panel" aria-labelledby="context-title">
+      <div class="context-heading">
         <div>
           <p class="eyebrow">At a glance</p>
-          <h2 id="inspector-title">Context</h2>
+          <h2 id="context-title">Context</h2>
         </div>
         <button class="icon-button" id="drawer-toggle" type="button"
                 aria-label="Hide context panel" aria-expanded="true" title="Hide context panel">&times;</button>
       </div>
-      <div id="inspector-content">
-        <p class="muted">Current location, known people, quests, and factions appear here.</p>
-      </div>
-      <div class="privacy-note">
-        <strong>Player-safe projection</strong>
-        <span>No hidden facts, raw events, NPC memories, private narrative packets, or credentials.</span>
-      </div>
+      <div id="context-content"><p class="muted">Current place, nearby people, and quests appear here.</p></div>
     </aside>
   </main>
 
-  <footer class="player-dock">
-    <section class="player-summary" id="player-summary" aria-label="Player status">
-      <span class="avatar" aria-hidden="true">?</span>
-      <span><strong>No character selected</strong><small>The first playable character is selected automatically.</small></span>
-    </section>
-    <section class="choice-dock" id="choice-dock" aria-label="Accepted choices">
-      <span class="muted">Accepted choices appear here.</span>
-    </section>
-  </footer>
+  <dialog id="map-dialog" class="workspace-dialog" aria-labelledby="map-title">
+    <div class="dialog-shell workspace-shell">
+      <header class="dialog-header"><div><p class="eyebrow">Known places only</p><h2 id="map-title">World map</h2></div><button class="icon-button dialog-close" data-close="map-dialog" type="button" aria-label="Close map">×</button></header>
+      <div id="map-dialog-content"></div>
+    </div>
+  </dialog>
 
-  <dialog id="connection-dialog" aria-labelledby="connection-title">
-    <div class="dialog-shell">
-      <header>
-        <p class="eyebrow">Optional remote bridge</p>
-        <h2 id="connection-title">Connect ChatGPT to this PC</h2>
-        <button class="icon-button dialog-close" data-close="connection-dialog" type="button" aria-label="Close">×</button>
+  <dialog id="character-dialog" class="workspace-dialog" aria-labelledby="character-title">
+    <div class="dialog-shell workspace-shell">
+      <header class="dialog-header"><div><p class="eyebrow">Player projection</p><h2 id="character-title">Character</h2></div><button class="icon-button dialog-close" data-close="character-dialog" type="button" aria-label="Close character">×</button></header>
+      <div id="character-dialog-content"></div>
+    </div>
+  </dialog>
+
+  <dialog id="journal-dialog" class="workspace-dialog" aria-labelledby="journal-title">
+    <div class="dialog-shell workspace-shell">
+      <header class="dialog-header"><div><p class="eyebrow">Player-known record</p><h2 id="journal-title">Journal</h2></div><button class="icon-button dialog-close" data-close="journal-dialog" type="button" aria-label="Close journal">×</button></header>
+      <div id="journal-dialog-content"></div>
+    </div>
+  </dialog>
+
+  <dialog id="settings-dialog" class="workspace-dialog settings-dialog" aria-labelledby="settings-title">
+    <div class="dialog-shell workspace-shell">
+      <header class="dialog-header">
+        <p class="eyebrow">Local companion</p>
+        <h2 id="settings-title">Settings</h2>
+        <button class="icon-button dialog-close" data-close="settings-dialog" type="button" aria-label="Close settings">×</button>
       </header>
-      <p><strong>Automatic account-free link.</strong> World Engine starts a verified Cloudflare Quick Tunnel so ChatGPT can reach this PC. No tunnel account, token copy, or paste is required.</p>
-      <p class="fine-print">Quick Tunnel addresses are temporary. If the address changes after a restart, World Engine regenerates the Action schema and keeps a reminder visible until you confirm that you re-imported it.</p>
-      <div class="button-row">
-        <button class="primary-button" id="retry-endpoint" type="button">Start / retry automatic link</button>
-      </div>
-      <section id="reimport-warning" class="result-box" role="status" hidden>
-        <strong>GPT Action schema re-import required.</strong>
-        <p>The temporary public address changed. Re-import the generated Action schema in GPT Builder, then acknowledge it here.</p>
-        <button class="quiet-button" id="acknowledge-reimport" type="button">I re-imported the Action schema</button>
+      <section class="settings-section" aria-labelledby="play-settings-title">
+        <div class="settings-heading"><div><h3 id="play-settings-title">Music and ambience</h3><p>Procedural music is generated locally and starts only after you press Play.</p></div><button class="primary-button" id="ambience-toggle" type="button" aria-pressed="false">Play music</button></div>
+        <div class="settings-grid">
+          <label class="field" for="ambience-profile"><span>Profile</span><select id="ambience-profile"><option value="auto">Follow the scene</option><option value="calm">Calm</option><option value="travel">Travel</option><option value="tension">Tension</option><option value="fantasy">Arcane</option><option value="combat">Combat</option></select></label>
+          <label class="field" for="ambience-volume"><span>Volume</span><input id="ambience-volume" type="range" min="0" max="100" value="35"></label>
+        </div>
+        <output id="ambience-status" class="inline-status" aria-live="polite">Local music off</output>
       </section>
-      <details>
-        <summary>Advanced: use an existing ngrok account for a stable provider</summary>
-        <p class="fine-print">Optional. Existing ngrok users can authorize the verified Microsoft Store client. Tokens are validated locally and are never logged or returned.</p>
-        <button class="quiet-button" id="open-ngrok" type="button">Open official ngrok page</button>
-        <label class="field">
-          <span>ngrok authtoken</span>
-          <input id="ngrok-token" type="password" autocomplete="off" maxlength="512" spellcheck="false">
-        </label>
-        <button class="quiet-button full-width" id="configure-ngrok" type="button">Configure optional ngrok provider</button>
-      </details>
-      <output id="connection-output" class="result-box" aria-live="polite"></output>
-      <p class="fine-print">The final one-time GPT Builder schema and Bearer-key import cannot be changed by a local program. World Engine will prepare the files and tell you exactly what remains.</p>
+      <section class="settings-section" aria-labelledby="gpt-settings-title">
+        <div class="settings-heading"><div><h3 id="gpt-settings-title">ChatGPT Actions</h3><p>This optional inbound link lets a configured GPT reach this PC. It is not a local chat client.</p></div><span class="settings-state" id="settings-gpt-status">Not configured</span></div>
+        <p id="connection-summary" class="fine-print">Connection details appear after the local engine responds.</p>
+        <div class="button-row"><button class="primary-button" id="connect-button" type="button">Set up GPT link</button><button class="quiet-button" data-connection-action="diagnose" type="button">Run diagnostics</button></div>
+        <section id="reimport-warning" class="result-box" role="status" hidden><strong>Action schema re-import required.</strong><p>Copy the current schema into GPT Builder, then acknowledge the update.</p><button class="quiet-button" id="acknowledge-reimport" type="button">I re-imported the Action schema</button></section>
+        <div class="setup-actions" aria-label="GPT setup artifacts"><button class="quiet-button" data-connection-action="copy_public_url" type="button">Copy public URL</button><button class="quiet-button" data-connection-action="copy_action_schema" type="button">Copy Action schema</button></div>
+        <details><summary>Advanced: use an existing ngrok account</summary><p class="fine-print">Optional. Tokens are validated locally and are never returned to this page.</p><button class="quiet-button" id="open-ngrok" type="button">Open official ngrok page</button><label class="field" for="ngrok-token"><span>ngrok authtoken</span><input id="ngrok-token" type="password" autocomplete="off" maxlength="512" spellcheck="false"></label><button class="quiet-button full-width" id="configure-ngrok" type="button">Configure ngrok provider</button></details>
+        <output id="connection-output" class="result-box" aria-live="polite"></output>
+        <p class="fine-print">The Bearer key remains in the existing one-time startup and GPT Builder setup path. It is never exposed to this webview.</p>
+      </section>
+      <section class="settings-section" aria-labelledby="forge-settings-title"><div class="settings-heading"><div><h3 id="forge-settings-title">World authoring</h3><p>Generate a world through staged validation and an atomic promotion gate.</p></div><button class="quiet-button" id="forge-button" type="button">Open world forge</button></div></section>
+      <section class="settings-section" aria-labelledby="about-settings-title"><h3 id="about-settings-title">About</h3><p><strong>World Engine 5.2.0 Companion</strong></p><p class="fine-print">The renderer accepts the player-safe WE-DESKTOP-5.1.0 projection. It never receives hidden facts, raw NPC cognition, credentials, or arbitrary files.</p></section>
     </div>
   </dialog>
 
   <dialog id="forge-dialog" aria-labelledby="forge-title">
-    <div class="dialog-shell wide">
-      <header>
-        <p class="eyebrow">WEGEN-2.0</p>
-        <h2 id="forge-title">Procedural world forge</h2>
-        <button class="icon-button dialog-close" data-close="forge-dialog" type="button" aria-label="Close">×</button>
+    <div class="dialog-shell forge-shell">
+      <header class="dialog-header forge-header">
+        <div><p class="eyebrow">Procedural authoring</p><h2 id="forge-title">World forge</h2></div>
+        <button class="icon-button dialog-close" data-close="forge-dialog" type="button" aria-label="Close world forge">×</button>
       </header>
-      <p>World Engine generates a coherent campaign structure, then uses the same staged validator, scratch-database simulation, and atomic promotion gate as hand-authored content.</p>
-      <div class="forge-grid">
+      <div class="forge-body">
+      <p>Each step must pass before the next becomes available. Changing any setting resets the gate sequence.</p>
+      <div class="forge-grid" id="forge-fields">
         <label class="field"><span>Seed</span><input id="world-seed" maxlength="256" value="my-world"></label>
         <label class="field"><span>Namespace</span><input id="world-namespace" maxlength="40" value="bootstrap"></label>
         <label class="field"><span>Mode</span><select id="world-mode"><option value="bootstrap">New world</option><option value="expansion">Expand existing world</option></select></label>
@@ -153,13 +151,17 @@
         <label class="field"><span>Starter quests</span><input id="count-quests" type="number" min="1" max="8" value="2"></label>
         <label class="field"><span>Dry-run days</span><input id="dry-days" type="number" min="1" max="365" value="30"></label>
       </div>
-      <div class="gate-track" aria-label="World generation gates">
-        <button data-author="stage" type="button"><span>1</span>Stage</button>
-        <button data-author="validate" type="button"><span>2</span>Validate</button>
-        <button data-author="dry_run" type="button"><span>3</span>Dry run</button>
-        <button data-author="promote" class="danger-button" type="button"><span>4</span>Promote atomically</button>
+      <output id="authoring-output" class="result-box tall" aria-live="polite">Nothing has been written. Stage prepares an isolated batch.</output>
       </div>
-      <output id="authoring-output" class="result-box tall" aria-live="polite">Nothing has been written. Stage is non-mutating.</output>
+      <footer class="forge-footer">
+        <div class="gate-track" aria-label="World generation gates">
+          <button data-author="stage" type="button"><span>1</span>Stage</button>
+          <button data-author="validate" type="button" disabled><span>2</span>Validate</button>
+          <button data-author="dry_run" type="button" disabled><span>3</span>Dry run</button>
+          <button data-author="promote" class="danger-button" type="button" disabled><span>4</span>Promote</button>
+        </div>
+        <label class="promote-confirmation" for="promote-confirm"><input id="promote-confirm" type="checkbox" disabled><span>I confirm this validated batch may replace authoritative world state.</span></label>
+      </footer>
     </div>
   </dialog>
 
