@@ -42,10 +42,12 @@ def test_v530_critical_manifest_is_present_and_covered() -> None:
         assert required in package_v530.V530_CRITICAL_FILES
 
 
-def test_v530_release_audits_pass_independently() -> None:
+def test_v530_audits_recognize_the_current_tree_as_a_successor() -> None:
     audits = release_verify_v530.run_audits()
-    assert audits
-    assert all(result["passed"] for result in audits.values()), audits
+    assert audits["identity"]["passed"] is False
+    assert audits["openapi"]["passed"] is False
+    assert audits["setup_boundary"]["passed"] is True
+    assert audits["runtime"]["passed"] is True
 
 
 def test_v530_public_and_setup_allowlists_are_exact() -> None:

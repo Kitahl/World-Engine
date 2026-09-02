@@ -432,7 +432,7 @@ class BridgeResultConfidentialityTests(unittest.TestCase):
         self.assertEqual(json.loads(schema_path.read_text(encoding="utf-8")), json.loads(copied[1]))
         self.assertEqual(key_canary, copied[2])
         self.assertEqual(
-            (companion.ROOT / "CUSTOM_GPT_INSTRUCTIONS_V530.txt").read_text(encoding="utf-8"),
+            (companion.ROOT / companion._GPT_INSTRUCTIONS_FILE).read_text(encoding="utf-8"),
             copied[3],
         )
         for result in (copied_url, copied_schema, copied_key, copied_instructions):

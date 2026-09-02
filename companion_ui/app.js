@@ -124,8 +124,8 @@
       if (button.dataset.connectionAction !== "diagnose") { button.disabled = !ready; }
     });
     byId("gpt-confirm-label").textContent = updateRequired
-      ? "I replaced the Action schema in my saved GPT."
-      : "I saved the GPT and set its Action authentication to Bearer.";
+      ? "I pasted the new schema into my saved GPT and clicked Update."
+      : "I pasted A, B, and C into GPT Builder and saved the GPT.";
     byId("save-play-chatgpt").textContent = updateRequired ? "Save update & play" : "Save & play in ChatGPT";
     byId("play-chatgpt-button").dataset.setupComplete = complete && !updateRequired ? "true" : "false";
     syncGptSetup();

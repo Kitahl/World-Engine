@@ -49,7 +49,7 @@ from world_engine_permanent_endpoint import (
     write_permanent_schema,
 )
 
-VERSION = "5.1.1"
+VERSION = "5.3.1"
 LOCAL_URL = "http://127.0.0.1:8000"
 COMPANION_INSTANCE_LOCK = "world_engine_companion.lock"
 COMPANION_INSTANCE_RECEIPT = "companion_instance.json"
@@ -428,11 +428,11 @@ def acquire_ngrok_token_from_clipboard(
     current = read_clipboard()
     candidate = token_candidate(current)
     if candidate and api_key_fingerprint(candidate) not in rejected:
-        status("[5.1.1] Found an ngrok-token-shaped value already on the clipboard; validating it without displaying it.")
+        status(f"[{VERSION}] Found an ngrok-token-shaped value already on the clipboard; validating it without displaying it.")
         return candidate
     baseline = current
-    status("[5.1.1] Opening the official ngrok authtoken page.")
-    status("[5.1.1] Sign in if needed and press the dashboard Copy button. Do not paste into this window.")
+    status(f"[{VERSION}] Opening the official ngrok authtoken page.")
+    status(f"[{VERSION}] Sign in if needed and press the dashboard Copy button. Do not paste into this window.")
     try:
         open_browser(AUTHTOKEN_URL)
     except Exception:
@@ -445,7 +445,7 @@ def acquire_ngrok_token_from_clipboard(
             last = value
             candidate = token_candidate(value)
             if candidate and api_key_fingerprint(candidate) not in rejected:
-                status("[5.1.1] Authtoken captured from the clipboard; configuring ngrok securely.")
+                status(f"[{VERSION}] Authtoken captured from the clipboard; configuring ngrok securely.")
                 return candidate
         sleep(0.5)
     raise EndpointAuthTimeout(
@@ -480,24 +480,116 @@ def venv_python(root: Path) -> Path:
     return root / ".venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
 
 
+def _dependency_log_path() -> Path:
+    path = persistent_data_dir() / "logs" / "dependency_install.log"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def _record_dependency_step(path: Path, label: str, completed: Any) -> None:
+    output = "\n".join(
+        part.strip()
+        for part in (str(getattr(completed, "stdout", "") or ""), str(getattr(completed, "stderr", "") or ""))
+        if part.strip()
+    )
+    with path.open("a", encoding="utf-8") as stream:
+        stream.write(f"\n=== {label} (exit {getattr(completed, 'returncode', 'unknown')}) ===\n")
+        stream.write(output[-16_000:] if output else "(no command output)")
+        stream.write("\n")
+
+
+def _dependency_failure(label: str, completed: Any, log_path: Path) -> StartupError:
+    output = "\n".join(
+        part.strip()
+        for part in (str(getattr(completed, "stdout", "") or ""), str(getattr(completed, "stderr", "") or ""))
+        if part.strip()
+    )
+    tail = " | ".join(line.strip() for line in output.splitlines()[-4:] if line.strip())
+    detail = f" Detail: {tail[:800]}" if tail else ""
+    return StartupError(
+        f"{label} failed with exit code {getattr(completed, 'returncode', 'unknown')}.{detail} "
+        f"Full installer log: {log_path}"
+    )
+
+
+def _captured_dependency_command(command: list[str], *, cwd: Path) -> subprocess.CompletedProcess[str]:
+    try:
+        return subprocess.run(
+            command,
+            cwd=cwd,
+            check=False,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        return subprocess.CompletedProcess(command, 1, "", f"{type(exc).__name__}: {exc}")
+
+
+def _private_runtime_builder(root: Path, log_path: Path, *, clear: bool) -> subprocess.CompletedProcess[str]:
+    base_python = str(getattr(sys, "_base_executable", None) or sys.executable)
+    command = [base_python, "-m", "venv"]
+    if clear:
+        command.append("--clear")
+    command.append(str(root / ".venv"))
+    completed = _captured_dependency_command(command, cwd=root)
+    _record_dependency_step(log_path, "private runtime rebuild" if clear else "private runtime creation", completed)
+    return completed
+
+
+def _runtime_probe(command: list[str], *, timeout: float) -> subprocess.CompletedProcess[str]:
+    try:
+        return run_text(command, timeout=timeout)
+    except (OSError, subprocess.SubprocessError) as exc:
+        return subprocess.CompletedProcess(command, 1, "", f"{type(exc).__name__}: {exc}")
+
+
 def ensure_runtime_python(root: Path, status: Callable[[str], None] = print) -> Path:
     py = venv_python(root)
+    log_path = _dependency_log_path()
     if not py.exists():
-        status("[5.1.1] Creating the private Python runtime...")
-        subprocess.run([sys.executable, "-m", "venv", str(root / ".venv")], check=True)
-    check = run_text([str(py), "-c", "import fastapi,pydantic,uvicorn,webview"], timeout=30)
+        status(f"[{VERSION}] Creating the private Python runtime...")
+        created = _private_runtime_builder(root, log_path, clear=False)
+        if created.returncode != 0 or not py.exists():
+            raise _dependency_failure("private runtime creation", created, log_path)
+
+    pip_command = [str(py), "-m", "pip", "--version"]
+    pip_check = _runtime_probe(pip_command, timeout=30)
+    if pip_check.returncode != 0:
+        status(f"[{VERSION}] Repairing the private Python package installer...")
+        repaired = _captured_dependency_command(
+            [str(py), "-m", "ensurepip", "--upgrade", "--default-pip"],
+            cwd=root,
+        )
+        _record_dependency_step(log_path, "ensurepip repair", repaired)
+        pip_check = _runtime_probe(pip_command, timeout=30) if repaired.returncode == 0 else repaired
+        if pip_check.returncode != 0:
+            status(f"[{VERSION}] Rebuilding the incomplete private Python runtime once...")
+            rebuilt = _private_runtime_builder(root, log_path, clear=True)
+            if rebuilt.returncode != 0:
+                raise _dependency_failure("private runtime rebuild", rebuilt, log_path)
+            pip_check = _runtime_probe(pip_command, timeout=30)
+            if pip_check.returncode != 0:
+                _record_dependency_step(log_path, "pip verification after rebuild", pip_check)
+                raise _dependency_failure("private pip verification after rebuild", pip_check, log_path)
+
+    import_command = [str(py), "-c", "import fastapi,pydantic,uvicorn,webview"]
+    check = _runtime_probe(import_command, timeout=30)
     if check.returncode != 0:
-        status("[5.1.1] Installing/checking World Engine runtime dependencies...")
-        cp = subprocess.run(
+        status(f"[{VERSION}] Installing/checking World Engine runtime dependencies...")
+        installed = _captured_dependency_command(
             [str(py), "-m", "pip", "install", "-r", str(root / "requirements.txt"), "--disable-pip-version-check"],
             cwd=root,
-            check=False,
         )
-        if cp.returncode != 0:
-            raise StartupError(f"dependency installation failed with exit code {cp.returncode}")
+        _record_dependency_step(log_path, "runtime dependency install", installed)
+        if installed.returncode != 0:
+            raise _dependency_failure("dependency installation", installed, log_path)
+        check = _runtime_probe(import_command, timeout=30)
+        if check.returncode != 0:
+            _record_dependency_step(log_path, "required import verification", check)
+            raise _dependency_failure("required import verification after dependency installation", check, log_path)
     return py
-
-
 def local_health(timeout: float = 1.5) -> bool:
     """True only when the port answers with the World Engine health identity.
 
@@ -524,7 +616,7 @@ def start_backend(root: Path, data: Path, api_key: str, python_exe: Path, *, sta
         # it - but only after the identity gates in process_guard prove it is
         # ours. If any check is ambiguous nothing is killed and we surface the
         # original manual instruction rather than guessing.
-        status("[5.1.1] Port 8000 holds a stale World Engine; verifying before reclaiming...")
+        status(f"[{VERSION}] Port 8000 holds a stale World Engine; verifying before reclaiming...")
         report = reclaim_stale_backend(
             8000,
             authorized_roots=authorized_install_roots(root, data=data),
@@ -543,7 +635,7 @@ def start_backend(root: Path, data: Path, api_key: str, python_exe: Path, *, sta
                 f"and it could not be safely reclaimed ({report.reason}). {action} "
                 f"Close the older process and retry. Protected status={auth_status}; detail: {auth_body[:200]}"
             )
-        status(f"[5.1.1] {report.reason}; starting this installation.")
+        status(f"[{VERSION}] {report.reason}; starting this installation.")
     env = os.environ.copy()
     admin_key = str(load_json(data / "launcher_config.json").get("admin_key") or "").strip()
     if len(admin_key) < 24 or secrets.compare_digest(admin_key, api_key):
@@ -644,7 +736,7 @@ def ensure_ngrok_authentication(
         ok, detail = validate_ngrok_config(ngrok, ngrok_config_path(data))
         if ok:
             return {"status": "CLIPBOARD_TOKEN", "path": str(ngrok_config_path(data)), "token_fingerprint": fingerprint}
-        status(f"[5.1.1] Copied token did not produce a valid ngrok configuration: {detail}")
+        status(f"[{VERSION}] Copied token did not produce a valid ngrok configuration: {detail}")
     raise EndpointAuthInvalid("Could not configure ngrok from the copied authtoken")
 
 
@@ -842,7 +934,7 @@ def ensure_endpoint(
                 "requires_account": False,
                 "action_reimport_required": bool(existing.get("action_reimport_required")),
             }
-        status("[5.1.1] Restarting the configured account-free Cloudflare Quick Tunnel...")
+        status(f"[{VERSION}] Restarting the configured account-free Cloudflare Quick Tunnel...")
         try:
             return install_cloudflare_quick(
                 root,
@@ -856,7 +948,7 @@ def ensure_endpoint(
                 "the configured Cloudflare Quick Tunnel could not be restarted"
             ) from exc
     if expected_url:
-        status("[5.1.1] Reusing the configured permanent endpoint...")
+        status(f"[{VERSION}] Reusing the configured permanent endpoint...")
         try:
             repair = ensure_permanent_runtime(root, data=data)
         except Exception as exc:
@@ -880,7 +972,7 @@ def ensure_endpoint(
                 "refusing to replace or impersonate that hostname with ngrok. "
                 "Repair the configured provider and retry."
             )
-        status("[5.1.1] Existing ngrok endpoint did not recover; validating its local ngrok configuration before repair.")
+        status(f"[{VERSION}] Existing ngrok endpoint did not recover; validating its local ngrok configuration before repair.")
     ngrok = find_ngrok()
     if not ngrok and allow_download and (
         bool(expected_url) or ngrok_credentials_present(data)
@@ -923,7 +1015,7 @@ def ensure_endpoint(
             installed["reused"] = False
             return installed
     status(
-        "[5.1.1] No configured ngrok account was found; starting an "
+        f"[{VERSION}] No configured ngrok account was found; starting an "
         "account-free Cloudflare Quick Tunnel automatically."
     )
     try:
@@ -1288,7 +1380,7 @@ def supervise(root: Path, *, interval_seconds: int = 30, status: Callable[[str],
     data = persistent_data_dir()
     lock = _acquire_supervisor_lock(data)
     if lock is None:
-        status("[5.1.1] Supervisor is already running.")
+        status(f"[{VERSION}] Supervisor is already running.")
         return 0
     logs = data / "logs"
     logs.mkdir(parents=True, exist_ok=True)
@@ -1479,7 +1571,7 @@ def automatic_startup(
     ready_path = data / "GPT_ACTION_SETUP_READY.txt"
     if endpoint_ready:
         ready_path.write_text(
-            "WORLD ENGINE 5.1.1 CONNECTION READY\n\n"
+            f"WORLD ENGINE {VERSION} CONNECTION READY\n\n"
             f"{'Temporary public HTTPS URL' if endpoint.get('provider') == CLOUDFLARE_QUICK_PROVIDER else 'Stable public HTTPS URL'}: "
             f"{endpoint['public_url']}\n"
             f"API-key fingerprint: {api_key_fingerprint(api_key)}\n"
@@ -1520,21 +1612,21 @@ def automatic_startup(
     receipt = write_startup_receipt(data, result)
     result["receipt"] = str(receipt)
     if endpoint_ready:
-        status(f"[5.1.1] PASS — {endpoint['public_url']}")
-        status(f"[5.1.1] Action schema — {endpoint['schema']}")
+        status(f"[{VERSION}] PASS — {endpoint['public_url']}")
+        status(f"[{VERSION}] Action schema — {endpoint['schema']}")
     else:
-        status(f"[5.1.1] DEGRADED — local engine/desktop ready; GPT endpoint {endpoint.get('status')}")
-    status(f"[5.1.1] API-key fingerprint — {api_key_fingerprint(api_key)}")
+        status(f"[{VERSION}] DEGRADED — local engine/desktop ready; GPT endpoint {endpoint.get('status')}")
+    status(f"[{VERSION}] API-key fingerprint — {api_key_fingerprint(api_key)}")
     if key_copied:
-        status("[5.1.1] The World Engine API key is on the clipboard for the one-time GPT Builder Bearer field.")
+        status(f"[{VERSION}] The World Engine API key is on the clipboard for the one-time GPT Builder Bearer field.")
     if endpoint_ready and interactive and reveal_setup_artifacts and first_endpoint_setup:
         revealed = reveal_file(Path(endpoint["schema"]))
-        status("[5.1.1] Opened the generated Action schema in File Explorer." if revealed else "[5.1.1] Action schema is ready; open the path shown above.")
+        status(f"[{VERSION}] Opened the generated Action schema in File Explorer." if revealed else f"[{VERSION}] Action schema is ready; open the path shown above.")
     return result
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="World Engine 5.1.1 automatic backend + public HTTPS startup")
+    parser = argparse.ArgumentParser(description=f"World Engine {VERSION} automatic backend + public HTTPS startup")
     parser.add_argument("--root", default=str(Path(__file__).resolve().parent))
     parser.add_argument("--non-interactive", action="store_true")
     parser.add_argument("--no-download", action="store_true")

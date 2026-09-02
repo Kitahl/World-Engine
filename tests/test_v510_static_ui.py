@@ -1,4 +1,4 @@
-"""World Engine 5.3.0 — static companion UI gates.
+"""World Engine 5.3.1 — static companion UI gates.
 
 The companion renders inside WebView2 with ``connect-src 'none'``. These tests
 guard the properties that make that boundary real: no executable DOM sinks, no
@@ -236,7 +236,7 @@ class AccessibilityTests(unittest.TestCase):
 
 class ShellIdentityTests(unittest.TestCase):
     def test_release_identity_is_updated(self) -> None:
-        self.assertIn("World Engine 5.3.0 Companion", HTML)
+        self.assertIn("World Engine 5.3.1 Companion", HTML)
         self.assertIn("WE-DESKTOP-5.1.0", HTML)
         self.assertNotIn("World Engine 5.0.1 Companion", HTML)
 
@@ -297,8 +297,8 @@ class ShellIdentityTests(unittest.TestCase):
         for control in ("prepare-gpt-link", "open-gpt-builder", "gpt-entry-url", "gpt-setup-confirm", "save-play-chatgpt"):
             self.assertIn(f'id="{control}"', setup)
         for label in ("Play World Engine in ChatGPT", "No OpenAI API key or API billing is required",
-                      "Prepare", "Try again", "Open GPT Builder", "Copy GPT instructions",
-                      "Copy public URL", "Copy Action schema", "Copy World Engine access key",
+                      "Prepare", "Try again", "Open GPT Builder", "A. Copy → paste in Instructions",
+                      "Copy server URL (only if asked)", "B. Copy → paste in Action Schema", "C. Copy → paste in Bearer API Key",
                       "Save &amp; play in ChatGPT"):
             self.assertIn(label, setup + JS)
         self.assertIn("never displayed in Companion", setup)

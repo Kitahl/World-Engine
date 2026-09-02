@@ -28,7 +28,7 @@ from world_engine.process_guard import (
 )
 from world_engine_connection_guard import normalize_install_root
 
-VERSION = "5.1.1"
+VERSION = "5.3.1"
 PERMANENT_CONFIG = "permanent_endpoint.json"
 TAILSCALE_PORT = 8000
 TAILSCALE_PROVIDER = "tailscale_funnel"
@@ -634,7 +634,7 @@ def find_ngrok() -> str | None:
     cleanup = _remove_legacy_portable_ngrok()
     if cleanup["failed"] or cleanup["refused"]:
         print(
-            "[5.1.1-SAFE] Obsolete portable ngrok cache could not be fully removed; "
+            "[5.3.1-SAFE] Obsolete portable ngrok cache could not be fully removed; "
             "it remains disabled and will not be executed.",
             file=sys.stderr,
         )
@@ -667,7 +667,7 @@ def download_portable_ngrok_windows() -> str:
             "Engine will not download a standalone ngrok.exe."
         )
     command = [str(winget), *NGROK_WINDOWS_INSTALL_COMMAND[1:]]
-    print("[5.1.1-SAFE] Installing the pinned ngrok package from Microsoft Store via WinGet...")
+    print("[5.3.1-SAFE] Installing the pinned ngrok package from Microsoft Store via WinGet...")
     try:
         cp = _run_packaged(command, WINGET_WINDOWS_STORE_PACKAGE_FAMILY, timeout=600)
     except subprocess.TimeoutExpired as exc:

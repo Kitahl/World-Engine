@@ -1,11 +1,11 @@
-WORLD ENGINE 5.3.0 — CHATGPT FIRST PLAY
+WORLD ENGINE 5.3.1 — CHATGPT FIRST PLAY
 
 1. Extract the complete ZIP to a normal writable folder.
 2. Double-click START_WORLD_ENGINE.vbs.
 3. World Engine opens one Companion window. The backend, HTTPS endpoint helper, and supervisor run hidden.
 4. Local play needs no external tunnel. The Companion remains usable if external GPT access is unavailable.
 5. If you want ChatGPT GPT Actions, the default account-free Cloudflare Quick connection is created automatically. Its URL is temporary/random. When it changes, re-import the generated GPT Actions schema in GPT Builder.
-6. In Companion, press Play in ChatGPT. Its one setup screen copies CUSTOM_GPT_INSTRUCTIONS_V530.txt, the current Action schema, public URL, and World Engine Bearer key.
+6. In Companion, press Play in ChatGPT. Its one setup screen copies CUSTOM_GPT_INSTRUCTIONS_V531.txt, the current Action schema, public URL, and World Engine Bearer key.
 7. Music controls are in the Companion. The bundled procedural soundtrack is offline and starts only after you press Play.
 8. Tell ChatGPT what world and character you want. resolveTurn mode=bootstrap performs bounded WEGEN-2.0 generation, validation, a 7-day dry-run, and atomic promotion; no Forge is required.
 

@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="color-scheme" content="dark">
-  <title>World Engine 5.3.0 Companion</title>
+  <title>World Engine 5.3.1 Companion</title>
   <link rel="stylesheet" href="/app.css">
 </head>
 <body>
@@ -121,7 +121,7 @@
         <div class="settings-heading"><div><h3 id="gpt-settings-title">ChatGPT play</h3><p>Use your ChatGPT account and a Custom GPT. This is not a local chat client.</p></div><span class="settings-state" id="settings-gpt-status">Not set up</span></div>
         <button class="quiet-button" id="settings-gpt-setup" type="button">Set up</button>
       </section>
-      <section class="settings-section" aria-labelledby="about-settings-title"><h3 id="about-settings-title">About</h3><p><strong>World Engine 5.3.0 Companion</strong></p><p class="fine-print">The renderer accepts the player-safe WE-DESKTOP-5.1.0 projection. It never receives hidden facts, raw NPC cognition, credentials, or arbitrary files.</p></section>
+      <section class="settings-section" aria-labelledby="about-settings-title"><h3 id="about-settings-title">About</h3><p><strong>World Engine 5.3.1 Companion</strong></p><p class="fine-print">The renderer accepts the player-safe WE-DESKTOP-5.1.0 projection. It never receives hidden facts, raw NPC cognition, credentials, or arbitrary files.</p></section>
     </div>
   </dialog>
 
@@ -132,7 +132,7 @@
         <button class="icon-button dialog-close" data-close="gpt-setup-dialog" type="button" aria-label="Close ChatGPT setup">×</button>
       </header>
       <div class="gpt-setup-body">
-        <p id="gpt-setup-description" class="setup-intro">Use your ChatGPT account and a Custom GPT. No OpenAI API key or API billing is required.</p>
+        <p id="gpt-setup-description" class="setup-intro">Follow the numbered steps in order. Each Copy button puts one value on your clipboard and tells you exactly where to paste it in GPT Builder. No OpenAI API key or API billing is required.</p>
         <p class="setup-state" id="gpt-setup-state" role="status" aria-live="polite">Setup required</p>
 
         <section class="setup-step" aria-labelledby="prepare-title">
@@ -144,13 +144,13 @@
           <span class="step-number" aria-hidden="true">2</span>
           <div>
             <h3 id="builder-title">Create your GPT</h3>
-            <p>Open GPT Builder, then keep this window beside it while you complete the fields below.</p>
+            <p>Open GPT Builder and choose Configure. Keep both windows open, then complete A, B, and C in order.</p>
             <button class="primary-button" id="open-gpt-builder" type="button">Open GPT Builder</button>
             <ol class="builder-checklist">
               <li><strong>Name</strong><span>World Engine</span></li>
-              <li><strong>Instructions</strong><p id="gpt-instructions-text">On first play, call resolveTurn with mode bootstrap and campaign_setup to create the world only when the campaign is empty. Use the returned actor_id. Call resolveTurn for every later turn. The World Engine backend owns canon; fail closed if the Action is unavailable or rejects the request.</p><button class="quiet-button" data-connection-action="copy_gpt_instructions" type="button">Copy GPT instructions</button></li>
-              <li><strong>Action setup</strong><span>Create one Action, then use both setup artifacts.</span><div class="setup-copy-grid"><button class="quiet-button" data-connection-action="copy_public_url" type="button">Copy public URL</button><button class="quiet-button" data-connection-action="copy_action_schema" type="button">Copy Action schema</button></div></li>
-              <li><strong>Authentication</strong><span>Choose API Key, select Bearer, then paste the World Engine access key.</span><button class="quiet-button" data-connection-action="copy_world_engine_key" type="button">Copy World Engine access key</button><small>The key is copied directly and is never displayed in Companion. It is not an OpenAI API key.</small></li>
+              <li><strong>A. GPT Builder → Configure → Instructions</strong><span>Click this button, return to GPT Builder, click its Instructions box, and paste.</span><button class="quiet-button" data-connection-action="copy_gpt_instructions" type="button">A. Copy → paste in Instructions</button><small>The copied instructions tell ChatGPT to call resolveTurn with mode bootstrap and campaign_setup on first play, use the returned actor_id, call resolveTurn for every later turn, remember the backend owns canon, and fail closed if the Action is unavailable.</small></li>
+              <li><strong>B. GPT Builder → Configure → Actions → Create new action → Schema</strong><span>Click this button, return to the new Action, click its Schema box, select all existing text, and paste. The server URL is already included.</span><button class="quiet-button" data-connection-action="copy_action_schema" type="button">B. Copy → paste in Action Schema</button></li>
+              <li><strong>C. GPT Builder → Action → Authentication</strong><span>Click Authentication, choose API Key, choose Bearer, then click this button and paste into the API Key field.</span><button class="quiet-button" data-connection-action="copy_world_engine_key" type="button">C. Copy → paste in Bearer API Key</button><small>This is the World Engine player key—not an OpenAI API key. It is never displayed in Companion.</small></li>
             </ol>
             <output id="connection-output" class="result-box" aria-live="polite">Copy status appears here.</output>
           </div>
@@ -158,10 +158,10 @@
 
         <section class="setup-step" aria-labelledby="save-gpt-title">
           <span class="step-number" aria-hidden="true">3</span>
-          <div><h3 id="save-gpt-title">Save and return</h3><p>Save the GPT in ChatGPT, copy its link, then paste it here.</p><label class="field" for="gpt-entry-url"><span>Paste your GPT link</span><input id="gpt-entry-url" type="url" inputmode="url" autocomplete="off" spellcheck="false" placeholder="https://chatgpt.com/g/g-…"></label><label class="setup-confirmation" for="gpt-setup-confirm"><input id="gpt-setup-confirm" type="checkbox"><span id="gpt-confirm-label">I saved the GPT and set its Action authentication to Bearer.</span></label></div>
+          <div><h3 id="save-gpt-title">Save it and paste its ChatGPT address here</h3><p>In GPT Builder click Save or Update, choose Only me, open the saved GPT, and copy the full chatgpt.com/g/... address from the browser address bar.</p><label class="field" for="gpt-entry-url"><span>Paste the saved GPT address here</span><input id="gpt-entry-url" type="url" inputmode="url" autocomplete="off" spellcheck="false" placeholder="https://chatgpt.com/g/g-…"></label><label class="setup-confirmation" for="gpt-setup-confirm"><input id="gpt-setup-confirm" type="checkbox"><span id="gpt-confirm-label">I pasted A, B, and C into GPT Builder and saved the GPT.</span></label></div>
         </section>
 
-        <details class="setup-help"><summary>Having trouble?</summary><p>Companion can check the World Engine link, but it cannot inspect your private GPT Builder settings.</p><button class="quiet-button" data-connection-action="diagnose" type="button">Check connection</button></details>
+        <details class="setup-help"><summary>Having trouble?</summary><p>Companion can check the World Engine link, but it cannot inspect your private GPT Builder settings. The public server URL is already inside the copied schema; copy it separately only if GPT Builder specifically asks for it.</p><div class="setup-copy-grid"><button class="quiet-button" data-connection-action="diagnose" type="button">Check World Engine connection</button><button class="quiet-button" data-connection-action="copy_public_url" type="button">Copy server URL (only if asked)</button></div></details>
       </div>
       <footer class="gpt-setup-footer"><button class="primary-button" id="save-play-chatgpt" type="button" disabled>Save &amp; play in ChatGPT</button></footer>
     </div>

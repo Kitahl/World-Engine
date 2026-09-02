@@ -26,7 +26,7 @@ class LocalFirstStartupTests(unittest.TestCase):
             py.write_bytes(b"placeholder")
             (root / "requirements.txt").write_text("pywebview>=6.2.1,<7\n", encoding="utf-8")
             with patch.object(startup, "venv_python", return_value=py), \
-                 patch.object(startup, "run_text", return_value=SimpleNamespace(returncode=1)) as probe, \
+                 patch.object(startup, "run_text", side_effect=[SimpleNamespace(returncode=0), SimpleNamespace(returncode=1), SimpleNamespace(returncode=0)]) as probe, \
                  patch.object(startup.subprocess, "run", return_value=SimpleNamespace(returncode=0)) as install:
                 result = startup.ensure_runtime_python(root, status=lambda _message: None)
         self.assertEqual(py, result)
