@@ -72,24 +72,18 @@ class NetworkBoundaryTests(unittest.TestCase):
             )
 
     def test_no_browser_connection_flow(self) -> None:
-        """No INPUT may collect an API key or a server address.
-
-        Prose may legitimately mention the external GPT Builder's bearer-key
-        import, which the user performs elsewhere; what must not exist is a
-        control in this window that asks for one. The ngrok authtoken field is
-        an existing, explicitly retained companion feature and is allowed.
-        """
+        """The webview may collect only the nonsecret saved-GPT entry URL."""
         for control in re.findall(r"<input\b[^>]*>", HTML, re.IGNORECASE):
             lowered = control.lower()
-            if 'id="ngrok-token"' in lowered:
-                continue
             for banned in ("api_key", "api-key", "apikey", "bearer", "base_url",
                            "base-url", "baseurl", "server_url", "endpoint_url"):
                 self.assertNotIn(banned, lowered, f"connection-credential input present: {control}")
 
-    def test_no_connection_dialog_asks_for_a_server_address(self) -> None:
-        for control in re.findall(r"<input\b[^>]*>", HTML, re.IGNORECASE):
-            self.assertNotIn('type="url"', control.lower(), f"server-address input present: {control}")
+    def test_only_saved_gpt_entry_uses_a_url_input(self) -> None:
+        url_controls = [control for control in re.findall(r"<input\b[^>]*>", HTML, re.IGNORECASE)
+                        if 'type="url"' in control.lower()]
+        self.assertEqual(1, len(url_controls))
+        self.assertIn('id="gpt-entry-url"', url_controls[0])
 
     def test_no_web_storage_of_credentials(self) -> None:
         for store in ("localStorage", "sessionStorage", "document.cookie", "indexedDB"):
@@ -220,6 +214,17 @@ class AccessibilityTests(unittest.TestCase):
         self.assertIn('class="skip-link"', HTML)
         self.assertIn('id="stage"', HTML)
 
+    def test_chatgpt_setup_is_labelled_scrollable_and_focus_managed(self) -> None:
+        setup = HTML[HTML.index('<dialog id="gpt-setup-dialog"'):HTML.index('<dialog id="forge-dialog"')]
+        self.assertIn('aria-labelledby="gpt-setup-title"', setup)
+        self.assertIn('aria-describedby="gpt-setup-description"', setup)
+        self.assertIn('aria-live="polite"', setup)
+        self.assertIn('aria-label="Close ChatGPT setup"', setup)
+        self.assertIn('byId("gpt-setup-title").focus()', JS)
+        self.assertIn(".gpt-setup-body", CSS)
+        self.assertIn("overflow: auto", CSS[CSS.index(".gpt-setup-body"):])
+        self.assertIn("100dvh", CSS)
+
     def test_compact_layout_keeps_context_drawer_usable(self) -> None:
         self.assertIn('window.matchMedia("(max-width: 980px)")', JS)
         self.assertIn('setContextDrawer(!compact.matches)', JS)
@@ -237,16 +242,18 @@ class ShellIdentityTests(unittest.TestCase):
 
     def test_reimport_warning_is_visible_outside_dialog_and_actionable(self) -> None:
         self.assertIn('id="reimport-banner"', HTML)
-        self.assertIn('id="open-reimport-settings"', HTML)
-        self.assertIn('id="acknowledge-reimport"', HTML)
+        self.assertIn('id="open-reimport-setup"', HTML)
         self.assertIn('byId("reimport-banner").hidden = !reimportRequired', JS)
-        self.assertIn('openOverlay("settings-dialog"', JS)
+        self.assertIn('openOverlay("gpt-setup-dialog"', JS)
 
-    def test_operator_controls_are_still_present(self) -> None:
-        """The redesign must not remove existing companion capability."""
-        for control in ("forge-button", "settings-button", "connect-button", "acknowledge-reimport", "configure-ngrok",
-                        "world-seed", "authoring-output"):
-            self.assertIn(control, HTML, f"existing companion control disappeared: {control}")
+    def test_operator_surfaces_are_unreachable_from_normal_ui(self) -> None:
+        self.assertIn('id="forge-dialog"', HTML)
+        self.assertNotIn('id="forge-button"', HTML)
+        for control in ("ngrok-token", "configure-ngrok", "open-ngrok", "connect-button"):
+            self.assertNotIn(f'id="{control}"', HTML)
+        normal_shell = HTML[:HTML.index('<dialog id="forge-dialog"')]
+        for clutter in ("ngrok", "tunnel", "provider"):
+            self.assertNotIn(clutter, normal_shell.lower())
 
     def test_session_is_the_persistent_default_without_mode_navigation(self) -> None:
         self.assertIn('<h1 id="session-title">Session</h1>', HTML)
@@ -267,23 +274,59 @@ class ShellIdentityTests(unittest.TestCase):
         context_renderer = JS[JS.index("  function renderContext(data)"):JS.index("  function renderCharacter(data)")]
         self.assertNotIn("data.player", context_renderer)
         self.assertNotIn("player-context", context_renderer)
-        settings = HTML[HTML.index('<dialog id="settings-dialog"'):HTML.index('<dialog id="forge-dialog"')]
+        settings = HTML[HTML.index('<dialog id="settings-dialog"'):HTML.index('<dialog id="gpt-setup-dialog"')]
         self.assertIn('<header class="dialog-header">', settings)
 
-    def test_audio_connection_and_forge_live_in_settings(self) -> None:
-        settings = HTML[HTML.index('<dialog id="settings-dialog"'):HTML.index('<dialog id="forge-dialog"')]
-        for marker in ("ambience-profile", "ambience-volume", "settings-gpt-status", "forge-button"):
+    def test_settings_is_compact_and_routes_to_chatgpt_setup(self) -> None:
+        settings = HTML[HTML.index('<dialog id="settings-dialog"'):HTML.index('<dialog id="gpt-setup-dialog"')]
+        for marker in ("ambience-profile", "ambience-volume", "settings-gpt-status", "settings-gpt-setup"):
             self.assertIn(marker, settings)
-        self.assertIn("It is not a local chat client", settings)
-        self.assertIn("never exposed to this webview", settings)
+        self.assertIn("not a local chat client", settings)
+        self.assertNotIn("forge-button", settings)
+        self.assertNotIn("ngrok", settings.lower())
 
-    def test_connection_setup_has_no_secret_copy_surface(self) -> None:
+    def test_connection_setup_has_only_the_finite_wizard_actions(self) -> None:
         self.assertNotIn("copy_api_key", HTML + JS)
         self.assertNotIn("window.pywebview.api.copy_text", JS)
-        self.assertIn("navigator.clipboard", JS)
         self.assertIn("window.pywebview.api.connection_setup(action)", JS)
-        for allowed in ("copy_public_url", "copy_action_schema", "diagnose"):
+        for allowed in ("copy_gpt_instructions", "copy_public_url", "copy_action_schema", "copy_world_engine_key", "diagnose"):
             self.assertIn(allowed, JS)
+
+    def test_one_screen_chatgpt_setup_has_exact_controls_and_honest_copy(self) -> None:
+        setup = HTML[HTML.index('<dialog id="gpt-setup-dialog"'):HTML.index('<dialog id="forge-dialog"')]
+        for control in ("prepare-gpt-link", "open-gpt-builder", "gpt-entry-url", "gpt-setup-confirm", "save-play-chatgpt"):
+            self.assertIn(f'id="{control}"', setup)
+        for label in ("Play World Engine in ChatGPT", "No OpenAI API key or API billing is required",
+                      "Prepare", "Try again", "Open GPT Builder", "Copy GPT instructions",
+                      "Copy public URL", "Copy Action schema", "Copy World Engine access key",
+                      "Save &amp; play in ChatGPT"):
+            self.assertIn(label, setup + JS)
+        self.assertIn("never displayed in Companion", setup)
+        self.assertNotIn("API key copied", setup)
+
+    def test_primary_play_routes_by_local_completion_without_exposing_setup_material(self) -> None:
+        self.assertIn('id="play-chatgpt-button"', HTML)
+        self.assertIn('window.pywebview.api.save_gpt_entry_url(value)', JS)
+        self.assertIn('openGptExternal("gpt_builder"', JS)
+        self.assertIn('openGptExternal("gpt_play"', JS)
+        self.assertIn('openOverlay("gpt-setup-dialog"', JS)
+        self.assertIn("gptSetupComplete", JS)
+        self.assertNotIn("connection.public_url", JS)
+
+    def test_shipped_gpt_entry_validator_accepts_only_direct_chatgpt_gpt_links(self) -> None:
+        node = shutil.which("node")
+        if node is None:
+            self.skipTest("Node.js is not installed for GPT URL validation")
+        harness = r'''
+const fs=require("fs"),source=fs.readFileSync(process.argv[1],"utf8"),sig="function validGptEntry(value)";
+const start=source.indexOf(sig);if(start<0)throw Error("validator missing");const body=source.indexOf("{",start);let depth=0,end=-1;
+for(let i=body;i<source.length;i+=1){if(source[i]==="{")depth+=1;if(source[i]==="}"){depth-=1;if(depth===0){end=i+1;break;}}}
+eval(source.slice(start,end));
+for(const value of ["https://chatgpt.com/g/g-abc123","https://chatgpt.com/g/g-abc123-world-engine"]){if(!validGptEntry(value))throw Error("valid link rejected: "+value);}
+for(const value of ["http://chatgpt.com/g/g-abc123","https://evil.example/g/g-abc123","https://chatgpt.com/gpts","https://chatgpt.com/g/"]){if(validGptEntry(value))throw Error("unsafe link accepted: "+value);}
+'''
+        result = subprocess.run([node, "-e", harness, str(UI / "app.js")], capture_output=True, text=True, check=False)
+        self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_forge_enforces_return_driven_order_and_confirmation(self) -> None:
         for state in ("initial", "staged", "validated", "dry_run_passed", "promoted"):

@@ -14,6 +14,7 @@
       <strong id="campaign-name">Local campaign</strong>
       <span id="campaign-meta">Waiting for the local engine.</span>
     </div>
+    <button class="primary-button play-chatgpt-button" id="play-chatgpt-button" type="button">Play in ChatGPT</button>
     <nav class="session-tools" aria-label="Session tools">
       <button class="quiet-button" id="map-button" type="button">Map</button>
       <button class="quiet-button" id="character-button" type="button">Character</button>
@@ -25,7 +26,7 @@
 
   <section id="reimport-banner" class="attention-banner" role="alert" hidden>
     <div><strong>GPT Action schema re-import required</strong><span>The temporary address changed. Update the Action schema before using GPT Actions.</span></div>
-    <button class="quiet-button" id="open-reimport-settings" type="button">Open Settings</button>
+    <button class="quiet-button" id="open-reimport-setup" type="button">Update ChatGPT setup</button>
   </section>
   <section id="attention-banner" class="attention-banner" role="alert" hidden>
     <div><strong id="attention-title">World needs attention</strong><span id="attention-message"></span></div>
@@ -117,17 +118,52 @@
         <output id="ambience-status" class="inline-status" aria-live="polite">Local music off</output>
       </section>
       <section class="settings-section" aria-labelledby="gpt-settings-title">
-        <div class="settings-heading"><div><h3 id="gpt-settings-title">ChatGPT Actions</h3><p>This optional inbound link lets a configured GPT reach this PC. It is not a local chat client.</p></div><span class="settings-state" id="settings-gpt-status">Not configured</span></div>
-        <p id="connection-summary" class="fine-print">Connection details appear after the local engine responds.</p>
-        <div class="button-row"><button class="primary-button" id="connect-button" type="button">Set up GPT link</button><button class="quiet-button" data-connection-action="diagnose" type="button">Run diagnostics</button></div>
-        <section id="reimport-warning" class="result-box" role="status" hidden><strong>Action schema re-import required.</strong><p>Copy the current schema into GPT Builder, then acknowledge the update.</p><button class="quiet-button" id="acknowledge-reimport" type="button">I re-imported the Action schema</button></section>
-        <div class="setup-actions" aria-label="GPT setup artifacts"><button class="quiet-button" data-connection-action="copy_public_url" type="button">Copy public URL</button><button class="quiet-button" data-connection-action="copy_action_schema" type="button">Copy Action schema</button></div>
-        <details><summary>Advanced: use an existing ngrok account</summary><p class="fine-print">Optional. Tokens are validated locally and are never returned to this page.</p><button class="quiet-button" id="open-ngrok" type="button">Open official ngrok page</button><label class="field" for="ngrok-token"><span>ngrok authtoken</span><input id="ngrok-token" type="password" autocomplete="off" maxlength="512" spellcheck="false"></label><button class="quiet-button full-width" id="configure-ngrok" type="button">Configure ngrok provider</button></details>
-        <output id="connection-output" class="result-box" aria-live="polite"></output>
-        <p class="fine-print">The Bearer key remains in the existing one-time startup and GPT Builder setup path. It is never exposed to this webview.</p>
+        <div class="settings-heading"><div><h3 id="gpt-settings-title">ChatGPT play</h3><p>Use your ChatGPT account and a Custom GPT. This is not a local chat client.</p></div><span class="settings-state" id="settings-gpt-status">Not set up</span></div>
+        <button class="quiet-button" id="settings-gpt-setup" type="button">Set up</button>
       </section>
-      <section class="settings-section" aria-labelledby="forge-settings-title"><div class="settings-heading"><div><h3 id="forge-settings-title">World authoring</h3><p>Generate a world through staged validation and an atomic promotion gate.</p></div><button class="quiet-button" id="forge-button" type="button">Open world forge</button></div></section>
       <section class="settings-section" aria-labelledby="about-settings-title"><h3 id="about-settings-title">About</h3><p><strong>World Engine 5.2.0 Companion</strong></p><p class="fine-print">The renderer accepts the player-safe WE-DESKTOP-5.1.0 projection. It never receives hidden facts, raw NPC cognition, credentials, or arbitrary files.</p></section>
+    </div>
+  </dialog>
+
+  <dialog id="gpt-setup-dialog" class="gpt-setup-dialog" aria-labelledby="gpt-setup-title" aria-describedby="gpt-setup-description">
+    <div class="gpt-setup-shell">
+      <header class="dialog-header gpt-setup-header">
+        <div><p class="eyebrow">One-time setup</p><h2 id="gpt-setup-title" tabindex="-1">Play World Engine in ChatGPT</h2></div>
+        <button class="icon-button dialog-close" data-close="gpt-setup-dialog" type="button" aria-label="Close ChatGPT setup">×</button>
+      </header>
+      <div class="gpt-setup-body">
+        <p id="gpt-setup-description" class="setup-intro">Use your ChatGPT account and a Custom GPT. No OpenAI API key or API billing is required.</p>
+        <p class="setup-state" id="gpt-setup-state" role="status" aria-live="polite">Setup required</p>
+
+        <section class="setup-step" aria-labelledby="prepare-title">
+          <span class="step-number" aria-hidden="true">1</span>
+          <div><h3 id="prepare-title">Prepare World Engine</h3><p id="setup-link-state">Prepare the secure World Engine link before configuring your GPT.</p><button class="primary-button" id="prepare-gpt-link" type="button">Prepare</button></div>
+        </section>
+
+        <section class="setup-step" aria-labelledby="builder-title">
+          <span class="step-number" aria-hidden="true">2</span>
+          <div>
+            <h3 id="builder-title">Create your GPT</h3>
+            <p>Open GPT Builder, then keep this window beside it while you complete the fields below.</p>
+            <button class="primary-button" id="open-gpt-builder" type="button">Open GPT Builder</button>
+            <ol class="builder-checklist">
+              <li><strong>Name</strong><span>World Engine</span></li>
+              <li><strong>Instructions</strong><p id="gpt-instructions-text">You are the player-facing narrator for World Engine. Use the World Engine Action for every campaign read and mutation. Treat returned presentation text and available choices as authoritative. Never invent campaign state or claim an action succeeded unless the Action reports success. If the Action is unavailable, say World Engine is not connected and do not continue the story from memory.</p><button class="quiet-button" data-connection-action="copy_gpt_instructions" type="button">Copy GPT instructions</button></li>
+              <li><strong>Action setup</strong><span>Create one Action, then use both setup artifacts.</span><div class="setup-copy-grid"><button class="quiet-button" data-connection-action="copy_public_url" type="button">Copy public URL</button><button class="quiet-button" data-connection-action="copy_action_schema" type="button">Copy Action schema</button></div></li>
+              <li><strong>Authentication</strong><span>Choose API Key, select Bearer, then paste the World Engine access key.</span><button class="quiet-button" data-connection-action="copy_world_engine_key" type="button">Copy World Engine access key</button><small>The key is copied directly and is never displayed in Companion. It is not an OpenAI API key.</small></li>
+            </ol>
+            <output id="connection-output" class="result-box" aria-live="polite">Copy status appears here.</output>
+          </div>
+        </section>
+
+        <section class="setup-step" aria-labelledby="save-gpt-title">
+          <span class="step-number" aria-hidden="true">3</span>
+          <div><h3 id="save-gpt-title">Save and return</h3><p>Save the GPT in ChatGPT, copy its link, then paste it here.</p><label class="field" for="gpt-entry-url"><span>Paste your GPT link</span><input id="gpt-entry-url" type="url" inputmode="url" autocomplete="off" spellcheck="false" placeholder="https://chatgpt.com/g/g-…"></label><label class="setup-confirmation" for="gpt-setup-confirm"><input id="gpt-setup-confirm" type="checkbox"><span id="gpt-confirm-label">I saved the GPT and set its Action authentication to Bearer.</span></label></div>
+        </section>
+
+        <details class="setup-help"><summary>Having trouble?</summary><p>Companion can check the World Engine link, but it cannot inspect your private GPT Builder settings.</p><button class="quiet-button" data-connection-action="diagnose" type="button">Check connection</button></details>
+      </div>
+      <footer class="gpt-setup-footer"><button class="primary-button" id="save-play-chatgpt" type="button" disabled>Save &amp; play in ChatGPT</button></footer>
     </div>
   </dialog>
 

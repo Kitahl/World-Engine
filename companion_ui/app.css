@@ -683,6 +683,51 @@ dialog::backdrop { background: rgb(0 0 0 / 78%); backdrop-filter: blur(4px); }
 details { margin-top: .85rem; padding-top: .75rem; border-top: 1px solid var(--line); }
 summary { cursor: pointer; color: var(--ink); }
 
+.play-chatgpt-button { min-height: 42px; flex: 0 0 auto; white-space: nowrap; }
+.play-chatgpt-button[data-setup-complete="true"] { box-shadow: 0 0 0 1px var(--accent-dim), var(--shadow); }
+.gpt-setup-dialog { width: min(760px, calc(100vw - 1rem)); }
+.gpt-setup-shell {
+  width: 100%; max-height: calc(100dvh - 1rem); display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto; overflow: hidden;
+}
+.gpt-setup-header { position: relative; margin: 0; }
+.gpt-setup-body { min-width: 0; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 0 clamp(1rem, 3vw, 1.5rem) 1.25rem; }
+.setup-intro { max-width: 64ch; margin: 0 0 .8rem; color: var(--muted); font-size: 1rem; }
+.setup-state {
+  display: inline-flex; margin: 0 0 1rem; padding: .28rem .62rem;
+  border: 1px solid var(--line-2); border-radius: 999px; color: var(--ink); font-size: .78rem;
+}
+.setup-step {
+  display: grid; grid-template-columns: 34px minmax(0, 1fr); gap: .8rem;
+  margin-bottom: .8rem; padding: 1rem; border: 1px solid var(--line);
+  border-radius: 12px; background: var(--panel-2);
+}
+.setup-step > div { min-width: 0; }
+.setup-step h3 { margin: .05rem 0 .35rem; font-size: 1rem; }
+.setup-step p { margin: .35rem 0 .75rem; color: var(--muted); }
+.step-number {
+  width: 32px; height: 32px; display: grid; place-items: center;
+  border: 1px solid var(--accent-dim); border-radius: 50%; color: var(--ink); font-weight: 700;
+}
+.builder-checklist { display: grid; gap: .65rem; margin: .9rem 0 0; padding: 0; list-style: none; counter-reset: builder; }
+.builder-checklist li {
+  min-width: 0; display: grid; gap: .35rem; padding: .75rem;
+  border-left: 3px solid var(--line-2); border-radius: 6px; background: var(--panel);
+}
+.builder-checklist li > span, .builder-checklist small { color: var(--muted); }
+.builder-checklist small { display: block; max-width: 68ch; line-height: 1.4; }
+#gpt-instructions-text { max-height: 9rem; overflow: auto; padding: .65rem; border: 1px solid var(--line); border-radius: 7px; background: var(--bg); color: var(--ink); }
+.setup-copy-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .5rem; }
+.setup-copy-grid button, .builder-checklist button { min-height: 44px; width: fit-content; max-width: 100%; }
+.setup-confirmation { display: flex; align-items: flex-start; gap: .65rem; margin-top: .85rem; color: var(--ink); }
+.setup-confirmation input { width: 20px; height: 20px; flex: 0 0 auto; }
+.setup-help { margin: .25rem 0 0; padding: .85rem; border: 1px solid var(--line); border-radius: 10px; }
+.gpt-setup-footer { padding: .85rem clamp(1rem, 3vw, 1.5rem) 1rem; border-top: 1px solid var(--line); background: rgb(19 20 25 / 98%); }
+.gpt-setup-footer .primary-button { width: 100%; min-height: 48px; }
+#gpt-entry-url { width: 100%; min-width: 0; }
+#gpt-entry-url[aria-invalid="true"] { border-color: var(--red); }
+#gpt-setup-dialog[aria-busy="true"] .gpt-setup-body { opacity: .78; }
+
 #forge-dialog { width: min(960px, calc(100vw - 1rem)); max-height: calc(100dvh - 1rem); }
 .forge-shell {
   width: 100%; max-height: calc(100dvh - 1rem); display: grid;
@@ -736,7 +781,8 @@ summary { cursor: pointer; color: var(--ink); }
 @media (max-width: 760px) {
   .session-bar { align-items: flex-start; flex-wrap: wrap; }
   .session-identity { width: 100%; }
-  .session-tools { flex: 1; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .play-chatgpt-button { order: 2; flex: 1 1 100%; }
+  .session-tools { order: 3; width: 100%; flex: 1; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }
   .session-tools .quiet-button { min-width: 0; padding-inline: .3rem; }
   .attention-banner { align-items: flex-start; flex-direction: column; }
   .stage { padding: .75rem; }
@@ -747,4 +793,12 @@ summary { cursor: pointer; color: var(--ink); }
   #forge-dialog, .workspace-dialog, .settings-dialog { width: calc(100vw - .5rem); max-height: calc(100dvh - .5rem); }
   .forge-shell, .dialog-shell { max-height: calc(100dvh - .5rem); }
   .map-stack { min-height: clamp(300px, 58dvh, 520px); }
+}
+@media (max-width: 620px) {
+  .gpt-setup-dialog { width: calc(100vw - .5rem); max-height: calc(100dvh - .5rem); }
+  .gpt-setup-shell { max-height: calc(100dvh - .5rem); }
+  .setup-step { grid-template-columns: 1fr; padding: .8rem; }
+  .step-number { width: 28px; height: 28px; }
+  .setup-copy-grid { grid-template-columns: 1fr; }
+  .setup-copy-grid button, .builder-checklist button { width: 100%; }
 }

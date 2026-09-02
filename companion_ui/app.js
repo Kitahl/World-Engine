@@ -17,6 +17,8 @@
   var lastSceneKey = null;
   var sceneOpenTimer = null;
   var forgeState = "initial";
+  var bootstrapState = {};
+  var gptEntrySaved = false;
 
   function byId(id) { return document.getElementById(id); }
   function clear(root) { while (root && root.firstChild) { root.removeChild(root.firstChild); } }
@@ -81,7 +83,6 @@
     var connection = safeObject(data.connection);
     var reimportRequired = connection.action_reimport_required === true;
     byId("reimport-banner").hidden = !reimportRequired;
-    byId("reimport-warning").hidden = !reimportRequired;
 
     var banner = byId("attention-banner");
     var states = safeObject(data.states);
@@ -106,12 +107,52 @@
   function renderConnection(data) {
     var connection = safeObject(data.connection);
     var status = String(connection.status || "NOT_CONFIGURED");
-    byId("settings-gpt-status").textContent = status === "READY" ? "Ready" : status.toLowerCase().replaceAll("_", " ");
-    byId("connection-summary").textContent = [
-      connection.provider ? "Provider: " + connection.provider : "Automatic provider",
-      connection.stable_hostname ? "stable address" : "temporary address",
-      connection.requires_account ? "account required" : "no provider account required"
-    ].join(" · ");
+    var ready = status === "READY";
+    var complete = gptSetupComplete(data);
+    var updateRequired = connection.action_reimport_required === true;
+    byId("settings-gpt-status").textContent = updateRequired ? "Update required" : complete ? "Set up" : "Not set up";
+    byId("settings-gpt-setup").textContent = complete ? "Update" : "Set up";
+    byId("gpt-setup-state").textContent = updateRequired ? "Update required" : complete ? "Setup saved" : ready ? "Ready to build" : "Setup required";
+    byId("setup-link-state").textContent = ready
+      ? "Secure World Engine link ready."
+      : status === "NOT_CONFIGURED" ? "Prepare the secure World Engine link before configuring your GPT." : "World Engine couldn’t prepare the secure link. Try again.";
+    var prepare = byId("prepare-gpt-link");
+    prepare.textContent = ready ? "Prepared" : status === "NOT_CONFIGURED" ? "Prepare" : "Try again";
+    prepare.disabled = ready;
+    byId("open-gpt-builder").disabled = !ready;
+    document.querySelectorAll("#gpt-setup-dialog [data-connection-action]").forEach(function (button) {
+      if (button.dataset.connectionAction !== "diagnose") { button.disabled = !ready; }
+    });
+    byId("gpt-confirm-label").textContent = updateRequired
+      ? "I replaced the Action schema in my saved GPT."
+      : "I saved the GPT and set its Action authentication to Bearer.";
+    byId("save-play-chatgpt").textContent = updateRequired ? "Save update & play" : "Save & play in ChatGPT";
+    byId("play-chatgpt-button").dataset.setupComplete = complete && !updateRequired ? "true" : "false";
+    syncGptSetup();
+  }
+
+  function gptSetupComplete(data) {
+    var payload = safeObject(data || latest);
+    var connection = safeObject(payload.connection);
+    var setup = safeObject(payload.gpt_setup);
+    var bootSetup = safeObject(bootstrapState.gpt_setup);
+    return gptEntrySaved || connection.gpt_setup_complete === true || connection.has_gpt_entry_url === true ||
+      payload.gpt_setup_complete === true || payload.has_gpt_entry_url === true || setup.complete === true ||
+      bootstrapState.gpt_setup_complete === true || bootstrapState.has_gpt_entry_url === true || bootSetup.complete === true;
+  }
+
+  function validGptEntry(value) {
+    return /^https:\/\/chatgpt\.com\/g\/g-[A-Za-z0-9-]+(?:[/?#].*)?$/.test(String(value || "").trim());
+  }
+
+  function syncGptSetup() {
+    var connection = safeObject(safeObject(latest).connection);
+    var ready = String(connection.status || "") === "READY";
+    var hasEntry = gptSetupComplete(latest);
+    var value = byId("gpt-entry-url").value;
+    var valid = !value ? hasEntry : validGptEntry(value);
+    byId("gpt-entry-url").setAttribute("aria-invalid", value && !valid ? "true" : "false");
+    byId("save-play-chatgpt").disabled = !(ready && valid && byId("gpt-setup-confirm").checked);
   }
 
   async function copyChoice(text, button) {
@@ -836,6 +877,9 @@
     overlayOpener = opener || document.activeElement;
     renderOverlay(id);
     if (!dialog.open) { dialog.showModal(); }
+    if (id === "gpt-setup-dialog") {
+      window.setTimeout(function () { byId("gpt-setup-title").focus(); }, 0);
+    }
   }
 
   function closeOverlay(id, restoreFocus) {
@@ -862,18 +906,24 @@
   }
 
   var CONNECTION_PROGRESS = {
+    copy_gpt_instructions: "Copying the GPT instructions…",
     copy_public_url: "Copying the current public URL…",
     copy_action_schema: "Copying the current Action schema…",
+    copy_world_engine_key: "Copying the World Engine access key…",
     diagnose: "Running bounded connection diagnostics…"
   };
   var CONNECTION_SUCCESS = {
+    copy_gpt_instructions: "GPT instructions copied. Paste them into the GPT Instructions field.",
     copy_public_url: "Public URL copied.",
     copy_action_schema: "Action schema copied. Import it in GPT Builder.",
-    diagnose: "Diagnostics passed. The current local and public setup is ready."
+    copy_world_engine_key: "World Engine access key copied. Paste it into the Bearer field.",
+    diagnose: "The World Engine link is ready. Companion cannot inspect your private GPT Builder settings."
   };
   var CONNECTION_FAILURE = {
+    copy_gpt_instructions: "The GPT instructions could not be copied.",
     copy_public_url: "The public URL is not ready to copy.",
     copy_action_schema: "The Action schema is not ready to copy.",
+    copy_world_engine_key: "The World Engine access key could not be copied. No key was displayed.",
     diagnose: "Diagnostics found a connection problem. Local play is unaffected."
   };
 
@@ -885,7 +935,7 @@
     try {
       var result = await window.pywebview.api.connection_setup(action);
       output.textContent = result && result.ok ? CONNECTION_SUCCESS[action] : CONNECTION_FAILURE[action];
-      await refresh();
+      if (action === "diagnose") { await refresh(); }
     } catch (_error) {
       output.textContent = CONNECTION_FAILURE[action];
     } finally {
@@ -895,20 +945,20 @@
   }
 
   async function retryEndpoint() {
-    var button = byId("connect-button");
+    var button = byId("prepare-gpt-link");
     var output = byId("connection-output");
     button.disabled = true;
-    output.textContent = "Starting or retrying the optional inbound link…";
+    output.textContent = "Preparing the secure World Engine link…";
     try {
       var result = await window.pywebview.api.retry_endpoint();
       output.textContent = result && result.ok
-        ? "The inbound GPT Actions link is ready."
-        : "The inbound link is still unavailable. Local play is unaffected.";
+        ? "The World Engine link is ready. Continue with GPT Builder."
+        : "World Engine couldn’t prepare the secure link. Try again. Local play is unaffected.";
       await refresh();
     } catch (_error) {
-      output.textContent = "The inbound link is still unavailable. Local play is unaffected.";
+      output.textContent = "World Engine couldn’t prepare the secure link. Try again. Local play is unaffected.";
     } finally {
-      button.disabled = false;
+      renderConnection(latest || {});
     }
   }
 
@@ -921,8 +971,10 @@
         ? "Schema re-import acknowledged."
         : "The acknowledgment was not recorded.";
       await refresh();
+      return Boolean(result && result.ok);
     } catch (_error) {
       output.textContent = "The acknowledgment was not recorded.";
+      return false;
     }
   }
 
@@ -945,6 +997,81 @@
     } finally {
       token = "";
       button.disabled = false;
+    }
+  }
+
+  async function openGptExternal(target, button) {
+    var output = byId("connection-output");
+    if (button) { button.disabled = true; }
+    try {
+      var result = await window.pywebview.api.open_external(target);
+      if (!result || !result.ok) {
+        output.textContent = target === "gpt_builder" ? "GPT Builder could not be opened." : "Setup is saved, but ChatGPT could not be opened.";
+        return false;
+      }
+      if (target === "gpt_builder") { output.textContent = "GPT Builder opened. Keep this setup window beside it."; }
+      return true;
+    } catch (_error) {
+      output.textContent = target === "gpt_builder" ? "GPT Builder could not be opened." : "Setup is saved, but ChatGPT could not be opened.";
+      return false;
+    } finally {
+      if (button) { button.disabled = false; }
+    }
+  }
+
+  async function playInChatGPT(button) {
+    var connection = safeObject(safeObject(latest).connection);
+    var complete = gptSetupComplete(latest) && connection.action_reimport_required !== true;
+    if (!complete) {
+      openOverlay("gpt-setup-dialog", button);
+      return;
+    }
+    button.disabled = true;
+    var opened = await openGptExternal("gpt_play", null);
+    button.disabled = false;
+    if (!opened) { openOverlay("gpt-setup-dialog", button); }
+  }
+
+  async function saveAndPlay() {
+    syncGptSetup();
+    var button = byId("save-play-chatgpt");
+    if (button.disabled) {
+      byId("connection-output").textContent = "Paste a valid ChatGPT GPT link and confirm the Builder steps before continuing.";
+      if (!validGptEntry(byId("gpt-entry-url").value) && !gptSetupComplete(latest)) { byId("gpt-entry-url").focus(); }
+      return;
+    }
+    var output = byId("connection-output");
+    var value = String(byId("gpt-entry-url").value || "").trim();
+    button.disabled = true;
+    byId("gpt-setup-dialog").setAttribute("aria-busy", "true");
+    output.textContent = "Saving your ChatGPT play entry…";
+    try {
+      if (value) {
+        var saved = await window.pywebview.api.save_gpt_entry_url(value);
+        if (!saved || !saved.ok) {
+          output.textContent = "That GPT link was not accepted. Copy the saved GPT link from ChatGPT and try again.";
+          byId("gpt-entry-url").setAttribute("aria-invalid", "true");
+          byId("gpt-entry-url").focus();
+          return;
+        }
+        gptEntrySaved = true;
+      }
+      if (safeObject(safeObject(latest).connection).action_reimport_required === true) {
+        var acknowledged = await acknowledgeReimport();
+        if (!acknowledged) { return; }
+      }
+      gptEntrySaved = true;
+      byId("gpt-entry-url").value = "";
+      byId("gpt-setup-confirm").checked = false;
+      closeOverlay("gpt-setup-dialog", false);
+      var opened = await openGptExternal("gpt_play", null);
+      if (!opened) { openOverlay("gpt-setup-dialog", byId("play-chatgpt-button")); }
+      await refresh();
+    } catch (_error) {
+      output.textContent = "Setup could not be saved. Nothing was sent to ChatGPT.";
+    } finally {
+      byId("gpt-setup-dialog").removeAttribute("aria-busy");
+      syncGptSetup();
     }
   }
 
@@ -1056,24 +1183,18 @@
       byId(pair[0]).addEventListener("click", function (event) { openOverlay(pair[1], event.currentTarget); });
     });
     byId("attention-review").addEventListener("click", function (event) { openOverlay("journal-dialog", event.currentTarget); });
-    byId("open-reimport-settings").addEventListener("click", function (event) { openOverlay("settings-dialog", event.currentTarget); });
+    byId("open-reimport-setup").addEventListener("click", function (event) { openOverlay("gpt-setup-dialog", event.currentTarget); });
     byId("refresh-button").addEventListener("click", refresh);
     byId("drawer-toggle").addEventListener("click", function () { setContextDrawer(false); });
     byId("drawer-restore").addEventListener("click", function () { setContextDrawer(true); });
     var compact = window.matchMedia("(max-width: 980px)");
     setContextDrawer(!compact.matches);
     compact.addEventListener("change", function (event) { if (!event.matches) { setContextDrawer(true); } });
-    byId("forge-button").addEventListener("click", function (event) {
+    byId("play-chatgpt-button").addEventListener("click", function (event) { playInChatGPT(event.currentTarget); });
+    byId("settings-gpt-setup").addEventListener("click", function (event) {
       var opener = event.currentTarget;
       closeOverlay("settings-dialog", false);
-      window.setTimeout(function () { openOverlay("forge-dialog", opener); }, 0);
-    });
-    byId("open-ngrok").addEventListener("click", async function () {
-      var output = byId("connection-output");
-      try {
-        var result = await window.pywebview.api.open_external("ngrok_dashboard");
-        output.textContent = result && result.ok ? "Opened the official ngrok dashboard in your browser." : "The browser could not be opened.";
-      } catch (_error) { output.textContent = "The browser could not be opened."; }
+      window.setTimeout(function () { openOverlay("gpt-setup-dialog", opener); }, 0);
     });
   }
 
@@ -1081,9 +1202,11 @@
     document.querySelectorAll("[data-connection-action]").forEach(function (button) {
       button.addEventListener("click", function () { runConnectionSetup(button.dataset.connectionAction, button); });
     });
-    byId("connect-button").addEventListener("click", retryEndpoint);
-    byId("acknowledge-reimport").addEventListener("click", acknowledgeReimport);
-    byId("configure-ngrok").addEventListener("click", configureNgrok);
+    byId("prepare-gpt-link").addEventListener("click", retryEndpoint);
+    byId("open-gpt-builder").addEventListener("click", function (event) { openGptExternal("gpt_builder", event.currentTarget); });
+    byId("save-play-chatgpt").addEventListener("click", saveAndPlay);
+    byId("gpt-entry-url").addEventListener("input", syncGptSetup);
+    byId("gpt-setup-confirm").addEventListener("change", syncGptSetup);
     byId("forge-fields").addEventListener("input", resetForge);
     byId("forge-fields").addEventListener("change", resetForge);
     byId("promote-confirm").addEventListener("change", syncForge);
@@ -1103,6 +1226,8 @@
     if (apiReady()) {
       try {
         var boot = await window.pywebview.api.bootstrap();
+        bootstrapState = safeObject(boot);
+        gptEntrySaved = gptSetupComplete({});
         var defaults = safeObject(boot.generation_defaults);
         var config = safeObject(defaults.config);
         if (defaults.seed) { byId("world-seed").value = String(defaults.seed); }
