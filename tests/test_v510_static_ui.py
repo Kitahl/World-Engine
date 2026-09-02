@@ -303,6 +303,9 @@ class ShellIdentityTests(unittest.TestCase):
             self.assertIn(label, setup + JS)
         self.assertIn("never displayed in Companion", setup)
         self.assertNotIn("API key copied", setup)
+        for instruction_marker in ("resolveTurn", "mode bootstrap", "campaign_setup", "returned actor_id",
+                                   "every later turn", "backend owns canon", "fail closed"):
+            self.assertIn(instruction_marker, setup)
 
     def test_primary_play_routes_by_local_completion_without_exposing_setup_material(self) -> None:
         self.assertIn('id="play-chatgpt-button"', HTML)
