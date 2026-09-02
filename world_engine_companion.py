@@ -16,14 +16,14 @@ import sys
 import threading
 import webbrowser
 from collections.abc import Mapping
-from urllib.parse import urlsplit
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from world_engine import WorldEngine
 from world_engine.desktop import DESKTOP_PROJECTION_VERSION, DesktopProjectionKernel
-from world_engine_connection_guard import load_json, persistent_data_dir
+from world_engine_connection_guard import atomic_json, load_json, persistent_data_dir
 
 ROOT = Path(__file__).resolve().parent
 ASSET_ROOT = ROOT / "companion_ui"
@@ -31,8 +31,19 @@ DEFAULT_DB = persistent_data_dir() / "world_engine.sqlite3"
 _ID_RE = re.compile(r"^[A-Za-z0-9_.:-]{1,100}$")
 _AUTHOR_ACTIONS = frozenset({"stage", "validate", "dry_run", "promote"})
 _CONNECTION_SETUP_ACTIONS = frozenset(
-    {"copy_public_url", "copy_action_schema", "diagnose"}
+    {
+        "copy_public_url",
+        "copy_action_schema",
+        "copy_world_engine_key",
+        "copy_gpt_instructions",
+        "diagnose",
+    }
 )
+_EXTERNAL_TARGETS = frozenset({"ngrok_dashboard", "gpt_builder", "gpt_play"})
+_GPT_BUILDER_URL = "https://chatgpt.com/gpts/editor"
+_GPT_SETUP_FILE = "gpt_setup.json"
+_GPT_INSTRUCTIONS_FILE = "CUSTOM_GPT_INSTRUCTIONS_V530.txt"
+_GPT_ENTRY_PATH_RE = re.compile(r"^/g/[A-Za-z0-9][A-Za-z0-9_-]{0,255}/?$")
 _CONNECTION_STATUSES = frozenset(
     {"READY", "AUTH_REQUIRED", "INSTALL_REQUIRED", "RECOVERY_REQUIRED", "UNAVAILABLE", "FAILED", "NOT_CONFIGURED"}
 )
@@ -195,6 +206,48 @@ def _trusted_public_url(value: Any) -> str | None:
     return candidate
 
 
+def _trusted_gpt_entry_url(value: Any) -> str | None:
+    """Accept one canonical ChatGPT Custom GPT play URL."""
+    if not isinstance(value, str):
+        return None
+    candidate = value.strip()
+    if not candidate or len(candidate) > 2_048:
+        return None
+    try:
+        parsed = urlsplit(candidate)
+        port = parsed.port
+    except ValueError:
+        return None
+    if (
+        parsed.scheme != "https"
+        or parsed.hostname != "chatgpt.com"
+        or parsed.netloc.casefold() != "chatgpt.com"
+        or port is not None
+        or parsed.username is not None
+        or parsed.password is not None
+        or parsed.query
+        or parsed.fragment
+        or not _GPT_ENTRY_PATH_RE.fullmatch(parsed.path)
+    ):
+        return None
+    return candidate
+
+
+def _load_gpt_entry_url() -> str | None:
+    setup = _bounded_json(persistent_data_dir() / _GPT_SETUP_FILE, limit=16_384)
+    return _trusted_gpt_entry_url(setup.get("gpt_entry_url"))
+
+
+def _write_gpt_entry_url(value: str) -> None:
+    trusted = _trusted_gpt_entry_url(value)
+    if trusted is None:
+        raise ValueError("invalid GPT entry URL")
+    atomic_json(
+        persistent_data_dir() / _GPT_SETUP_FILE,
+        {"version": 1, "gpt_entry_url": trusted},
+    )
+
+
 def _bounded_text(path: Path, limit: int = 1_000_000) -> str | None:
     try:
         if not path.is_file() or path.stat().st_size > limit:
@@ -205,7 +258,7 @@ def _bounded_text(path: Path, limit: int = 1_000_000) -> str | None:
 
 
 def _clipboard_write_bounded(value: str, *, limit: int) -> bool:
-    """Copy one explicitly selected, non-secret setup artifact."""
+    """Copy one explicitly selected setup artifact without reflecting it."""
     if not isinstance(value, str) or len(value) > limit:
         return False
     try:
@@ -242,6 +295,7 @@ class CompanionApi:
         self._projection = DesktopProjectionKernel(self._engine, campaign_id, character_id)
         self._projection_lock = threading.RLock()
         self._endpoint_lock = threading.Lock()
+        self._gpt_setup_lock = threading.Lock()
         self._authoring_lock = threading.Lock()
         self._endpoint_override: dict[str, Any] | None = None
         self._endpoint_receipt_override: dict[str, Any] | None = None
@@ -270,11 +324,19 @@ class CompanionApi:
         return dict(self._endpoint_receipt_override or _endpoint_receipt())
 
     def bootstrap(self) -> dict[str, Any]:
+        with self._gpt_setup_lock:
+            has_gpt_entry_url = _load_gpt_entry_url() is not None
+        action_reimport_required = bool(
+            self._current_endpoint_receipt().get("action_reimport_required", False)
+        )
         return {
             "ok": True,
             "desktop_version": DESKTOP_PROJECTION_VERSION,
             "campaign_id": self._campaign_id(),
             "operator_authoring": True,
+            "has_gpt_entry_url": has_gpt_entry_url,
+            "gpt_setup_complete": has_gpt_entry_url and not action_reimport_required,
+            "action_reimport_required": action_reimport_required,
             "generation_defaults": {
                 "seed": "my-world",
                 "namespace": "bootstrap",
@@ -329,27 +391,61 @@ class CompanionApi:
             return _error("INVALID_CHARACTER", "That character is not available.")
 
     def open_external(self, target: str) -> dict[str, Any]:
-        if target != "ngrok_dashboard":
+        if not isinstance(target, str) or target not in _EXTERNAL_TARGETS:
             return _error("TARGET_NOT_ALLOWED", "That external target is not allowed.")
         try:
-            from world_engine_startup import AUTHTOKEN_URL
+            if target == "ngrok_dashboard":
+                from world_engine_startup import AUTHTOKEN_URL
 
-            opened = bool(webbrowser.open(AUTHTOKEN_URL, new=2))
+                url = AUTHTOKEN_URL
+                opened_message = "Opened the official ngrok dashboard."
+            elif target == "gpt_builder":
+                url = _GPT_BUILDER_URL
+                opened_message = "Opened the GPT Builder."
+            else:
+                with self._gpt_setup_lock:
+                    url = _load_gpt_entry_url()
+                if url is None:
+                    return _error("GPT_ENTRY_NOT_CONFIGURED", "Save a valid GPT play URL first.")
+                opened_message = "Opened the saved GPT."
+
+            opened = bool(webbrowser.open(url, new=2))
             return {
                 "ok": opened,
-                "message": "Opened the official ngrok dashboard." if opened else "Could not open the browser.",
+                "message": opened_message if opened else "Could not open the browser.",
             }
         except Exception:
-            return _error("OPEN_FAILED", "Could not open the official ngrok dashboard.")
+            return _error("OPEN_FAILED", "Could not open the requested setup page.")
+
+    def save_gpt_entry_url(self, url: str) -> dict[str, Any]:
+        """Persist one validated GPT play URL without returning it to JavaScript."""
+        trusted = _trusted_gpt_entry_url(url)
+        if trusted is None:
+            return _error("INVALID_GPT_ENTRY_URL", "Enter a valid ChatGPT GPT play URL.")
+        try:
+            with self._gpt_setup_lock:
+                _write_gpt_entry_url(trusted)
+        except (OSError, ValueError):
+            return _error("GPT_SETUP_SAVE_FAILED", "The GPT play URL could not be saved.")
+        action_reimport_required = bool(
+            self._current_endpoint_receipt().get("action_reimport_required", False)
+        )
+        return {
+            "ok": True,
+            "has_gpt_entry_url": True,
+            "gpt_setup_complete": not action_reimport_required,
+            "action_reimport_required": action_reimport_required,
+            "message": "GPT play URL saved.",
+        }
 
     def connection_setup(self, action: str) -> dict[str, Any]:
         """Perform an explicit, finite GPT setup action from Settings.
 
-        The user gesture may copy the current *non-secret* public URL or the
-        canonical generated Action schema. Neither value is returned to
-        JavaScript and the Bearer key is never reachable through this method.
+        The user gesture may copy one fixed setup artifact. Values, including
+        the World Engine Bearer key, are loaded server-side and written only to
+        the native clipboard; no copied value is returned to JavaScript.
         """
-        if action not in _CONNECTION_SETUP_ACTIONS:
+        if not isinstance(action, str) or action not in _CONNECTION_SETUP_ACTIONS:
             return _error("CONNECTION_ACTION_NOT_ALLOWED", "That connection action is not available.")
         receipt = self._current_endpoint_receipt()
         public = _safe_endpoint_result(receipt)
@@ -361,8 +457,10 @@ class CompanionApi:
                 "message": "Connection status checked.",
             }
 
+        limit = 1_000_000
         if action == "copy_public_url":
             value = _trusted_public_url(receipt.get("public_url"))
+            limit = 2_048
             if value is None:
                 return {
                     "ok": False,
@@ -370,7 +468,7 @@ class CompanionApi:
                     **public,
                     "message": "The public URL is not ready.",
                 }
-        else:
+        elif action == "copy_action_schema":
             value = _bounded_text(persistent_data_dir() / "openapi_actions_PERMANENT.json")
             try:
                 schema = json.loads(value) if value is not None else None
@@ -383,8 +481,33 @@ class CompanionApi:
                     **public,
                     "message": "The Action schema is not ready.",
                 }
+        elif action == "copy_world_engine_key":
+            try:
+                from world_engine_permanent_endpoint import load_launcher_api_key
 
-        copied = _clipboard_write_bounded(value, limit=2_048 if action == "copy_public_url" else 1_000_000)
+                value = load_launcher_api_key(persistent_data_dir())
+            except Exception:
+                value = None
+            limit = 512
+            if not isinstance(value, str) or not value or len(value) > limit:
+                return {
+                    "ok": False,
+                    "action": action,
+                    **public,
+                    "message": "The World Engine key is not ready.",
+                }
+        else:
+            value = _bounded_text(ROOT / _GPT_INSTRUCTIONS_FILE, limit=8_000)
+            limit = 8_000
+            if value is None or not value or len(value.encode("utf-8")) > limit:
+                return {
+                    "ok": False,
+                    "action": action,
+                    **public,
+                    "message": "The GPT instructions are not ready.",
+                }
+
+        copied = _clipboard_write_bounded(value, limit=limit)
         return {
             "ok": copied,
             "action": action,

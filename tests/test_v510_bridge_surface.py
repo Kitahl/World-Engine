@@ -43,6 +43,7 @@ ALLOWED_EXPORTS = frozenset(
         "configure_ngrok",
         "open_external",
         "retry_endpoint",
+        "save_gpt_entry_url",
         "select_character",
         "snapshot",
     }
@@ -368,7 +369,7 @@ class BridgeResultConfidentialityTests(unittest.TestCase):
         self.assertEqual({"ok", "action", "batch_id", "status", "passed", "days"}, set(dry_run))
         self.assertNotIn(canary, json.dumps({"validated": validated, "dry_run": dry_run}))
 
-    def test_connection_setup_is_finite_copies_only_nonsecret_material_and_fails_closed(self) -> None:
+    def test_connection_setup_is_finite_copies_setup_material_without_reflection(self) -> None:
         canaries = (
             "https://endpoint-canary.example.invalid",
             "C:/private/CONNECTION_CANARY.json",
@@ -388,6 +389,7 @@ class BridgeResultConfidentialityTests(unittest.TestCase):
             encoding="utf-8",
         )
         copied: list[str] = []
+        key_canary = "WORLD_ENGINE_KEY_CANARY_456"
 
         def clipboard_write(value: str, *, limit: int) -> bool:
             copied.append(value)
@@ -397,10 +399,13 @@ class BridgeResultConfidentialityTests(unittest.TestCase):
             mock.patch.object(self.api, "_current_endpoint_receipt", return_value=receipt),
             mock.patch("world_engine_companion.persistent_data_dir", return_value=Path(self.tmp.name)),
             mock.patch("world_engine_companion._clipboard_write_bounded", side_effect=clipboard_write),
+            mock.patch("world_engine_permanent_endpoint.load_launcher_api_key", return_value=key_canary),
         ):
             diagnostic = self.api.connection_setup("diagnose")
             copied_url = self.api.connection_setup("copy_public_url")
             copied_schema = self.api.connection_setup("copy_action_schema")
+            copied_key = self.api.connection_setup("copy_world_engine_key")
+            copied_instructions = self.api.connection_setup("copy_gpt_instructions")
         self.assertEqual(
             {
                 "ok",
@@ -425,10 +430,133 @@ class BridgeResultConfidentialityTests(unittest.TestCase):
         self.assertEqual(canaries[0], copied[0])
         self.assertGreater(len(copied[1]), 12_000)
         self.assertEqual(json.loads(schema_path.read_text(encoding="utf-8")), json.loads(copied[1]))
-        self.assertNotIn("public_url", copied_url)
-        self.assertNotIn("schema", copied_schema)
+        self.assertEqual(key_canary, copied[2])
+        self.assertEqual(
+            (companion.ROOT / "CUSTOM_GPT_INSTRUCTIONS_V530.txt").read_text(encoding="utf-8"),
+            copied[3],
+        )
+        for result in (copied_url, copied_schema, copied_key, copied_instructions):
+            encoded_result = json.dumps(result, sort_keys=True)
+            self.assertNotIn("public_url", result)
+            self.assertNotIn("schema", result)
+            self.assertNotIn(key_canary, encoded_result)
+            self.assertNotIn(str(companion.ROOT), encoded_result)
         rejected = self.api.connection_setup("copy_api_key")
         self.assertEqual("CONNECTION_ACTION_NOT_ALLOWED", rejected["code"])
+
+    def test_world_engine_key_load_failure_is_generic_and_does_not_reflect_exception(self) -> None:
+        canary = "C:/private/launcher_config.json KEY_CANARY"
+        with mock.patch(
+            "world_engine_permanent_endpoint.load_launcher_api_key",
+            side_effect=RuntimeError(canary),
+        ):
+            result = self.api.connection_setup("copy_world_engine_key")
+        self.assertFalse(result["ok"])
+        self.assertNotIn(canary, json.dumps(result, sort_keys=True))
+
+    def test_gpt_entry_url_persistence_bootstrap_and_open_targets_are_closed(self) -> None:
+        data = Path(self.tmp.name)
+        entry_url = "https://chatgpt.com/g/g-abc123-world-engine"
+        with (
+            mock.patch("world_engine_companion.persistent_data_dir", return_value=data),
+            mock.patch.object(
+                self.api,
+                "_current_endpoint_receipt",
+                return_value={"action_reimport_required": False},
+            ),
+            mock.patch("world_engine_companion.webbrowser.open", return_value=True) as opened,
+        ):
+            saved = self.api.save_gpt_entry_url(entry_url)
+            bootstrap = self.api.bootstrap()
+            played = self.api.open_external("gpt_play")
+            built = self.api.open_external("gpt_builder")
+
+        persisted = json.loads((data / "gpt_setup.json").read_text(encoding="utf-8"))
+        self.assertEqual({"version": 1, "gpt_entry_url": entry_url}, persisted)
+        self.assertEqual(
+            {
+                "has_gpt_entry_url": True,
+                "gpt_setup_complete": True,
+                "action_reimport_required": False,
+            },
+            {
+                key: bootstrap[key]
+                for key in (
+                    "has_gpt_entry_url",
+                    "gpt_setup_complete",
+                    "action_reimport_required",
+                )
+            },
+        )
+        for result in (saved, bootstrap, played, built):
+            encoded = json.dumps(result, sort_keys=True)
+            self.assertNotIn(entry_url, encoded)
+            self.assertNotIn(str(data), encoded)
+        self.assertEqual(
+            [
+                mock.call(entry_url, new=2),
+                mock.call("https://chatgpt.com/gpts/editor", new=2),
+            ],
+            opened.call_args_list,
+        )
+
+    def test_gpt_entry_url_reimport_state_and_invalid_urls_fail_closed(self) -> None:
+        data = Path(self.tmp.name)
+        invalid_urls = (
+            "http://chatgpt.com/g/g-abc",
+            "https://evil.example/g/g-abc",
+            "https://chatgpt.com.evil.example/g/g-abc",
+            "https://user@chatgpt.com/g/g-abc",
+            "https://chatgpt.com:443/g/g-abc",
+            "https://chatgpt.com/g/g-abc?secret=1",
+            "https://chatgpt.com/g/g-abc#fragment",
+            "https://chatgpt.com/gpts/editor",
+            "https://chatgpt.com/g/g-abc/extra",
+            "https://chatgpt.com/g/%2Fescape",
+        )
+        with (
+            mock.patch("world_engine_companion.persistent_data_dir", return_value=data),
+            mock.patch.object(
+                self.api,
+                "_current_endpoint_receipt",
+                return_value={"action_reimport_required": True},
+            ),
+        ):
+            saved = self.api.save_gpt_entry_url("https://chatgpt.com/g/g-valid")
+            bootstrap = self.api.bootstrap()
+            for value in invalid_urls:
+                result = self.api.save_gpt_entry_url(value)
+                self.assertEqual("INVALID_GPT_ENTRY_URL", result["code"])
+                self.assertNotIn(value, json.dumps(result, sort_keys=True))
+
+        self.assertTrue(saved["has_gpt_entry_url"])
+        self.assertFalse(saved["gpt_setup_complete"])
+        self.assertTrue(saved["action_reimport_required"])
+        self.assertTrue(bootstrap["has_gpt_entry_url"])
+        self.assertFalse(bootstrap["gpt_setup_complete"])
+        self.assertTrue(bootstrap["action_reimport_required"])
+
+        (data / "gpt_setup.json").write_text(
+            json.dumps({"version": 1, "gpt_entry_url": "https://evil.example/g/g-canary"}),
+            encoding="utf-8",
+        )
+        with (
+            mock.patch("world_engine_companion.persistent_data_dir", return_value=data),
+            mock.patch("world_engine_companion.webbrowser.open") as opened,
+        ):
+            missing = self.api.open_external("gpt_play")
+            rejected = self.api.open_external("https://chatgpt.com/g/g-canary")
+            rejected_type = self.api.open_external({})  # type: ignore[arg-type]
+            rejected_action_type = self.api.connection_setup([])  # type: ignore[arg-type]
+            rejected_url_type = self.api.save_gpt_entry_url(None)  # type: ignore[arg-type]
+        self.assertEqual("GPT_ENTRY_NOT_CONFIGURED", missing["code"])
+        self.assertEqual("TARGET_NOT_ALLOWED", rejected["code"])
+        self.assertEqual("TARGET_NOT_ALLOWED", rejected_type["code"])
+        self.assertEqual("CONNECTION_ACTION_NOT_ALLOWED", rejected_action_type["code"])
+        self.assertEqual("INVALID_GPT_ENTRY_URL", rejected_url_type["code"])
+        self.assertNotIn("g-canary", json.dumps(rejected, sort_keys=True))
+        opened.assert_not_called()
+
 
 if __name__ == "__main__":  # pragma: no cover
     unittest.main()
