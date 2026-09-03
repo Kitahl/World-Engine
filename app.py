@@ -30,7 +30,7 @@ engine.ensure_campaign("default")
 
 app = FastAPI(
     title="World Engine GPT Actions API",
-    version="5.3.1",
+    version="5.3.2",
     description=(
         "Persistent authoritative world/game-state API for the World Engine GPT, including the World Engine Turn Protocol (WETP-1.0), capability routing, a universal entity/relationship graph, knowledge provenance, a bounded context compiler, deterministic tabletop-RPG rules, WORLD/SCENE spatial layers, off-screen simulation, automatic image cues, persistent visual continuity, and a shadow-safe narrative director/dialogue/prose-quality compiler. "
         "ChatGPT normalizes intent and renders prose; this service owns facts, routing, context selection, mutations, narrative contracts, and audit records."
@@ -49,7 +49,7 @@ app.openapi = _openai_compatible_openapi
 
 bearer = HTTPBearer(auto_error=False)
 
-ENGINE_VERSION = "5.3.1"
+ENGINE_VERSION = "5.3.2"
 _BOOTSTRAP_LOCK = threading.Lock()
 
 _ENFORCE_PUBLIC_TURN_FIELDS = (
@@ -1313,6 +1313,20 @@ def resolve_turn(req: ResolveTurnRequest) -> dict[str, Any]:
             enforce_pbem=True,
         ),
     )
+    if isinstance(result, dict) and req.mode == "capabilities":
+        result["special_public_modes"] = {
+            "bootstrap": {
+                "kind": "resolveTurn_mode",
+                "is_capability": False,
+                "request_field": "campaign_setup",
+                "actor_fields": "omit",
+                "intents": "must_be_empty",
+                "instruction": (
+                    "Call resolveTurn directly with mode=bootstrap and top-level "
+                    "campaign_setup; never send campaign_setup as an intent or capability."
+                ),
+            }
+        }
     capability_ids = [x.get("capability_id", "") for x in result.get("capability_plan", [])] if isinstance(result, dict) else []
     cue, trigger = _infer_turn_image_cue(req, result) if isinstance(result, dict) and req.mode == "execute" else (None, None)
     task = _turn_task(capability_ids, req.mode, req.major_consequence)

@@ -38,13 +38,16 @@ def test_v531_critical_manifest_covers_every_changed_startup_surface() -> None:
     assert set(package_v531.V531_CRITICAL_FILES) <= set(package_v531.CRITICAL_FILES)
 
 
-def test_v531_verifier_binds_current_identity_without_running_live_probe(monkeypatch) -> None:
+def test_v531_verifier_recognizes_current_tree_as_successor_without_live_probe(monkeypatch) -> None:
     identity = release_verify_v531.identity_audit()
-    assert identity["passed"], identity
+    assert identity["passed"] is False
     monkeypatch.setattr(release_verify_v531, "startup_audit", lambda: {"release": "5.3.1", "passed": True})
     audits = release_verify_v531.run_audits()
+    assert audits["identity"]["passed"] is False
+    assert audits["openapi"]["passed"] is False
+    assert audits["setup_boundary"]["passed"] is True
+    assert audits["runtime"]["passed"] is True
     assert audits["startup"]["passed"] is True
-    assert all(result["passed"] for result in audits.values()), audits
 
 
 def test_failed_startup_recovery_evidence_fails_verify_tree(monkeypatch, tmp_path: Path) -> None:

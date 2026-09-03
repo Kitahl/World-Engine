@@ -1,4 +1,4 @@
-"""World Engine 5.3.1 — static companion UI gates.
+"""World Engine 5.3.2 — static companion UI gates.
 
 The companion renders inside WebView2 with ``connect-src 'none'``. These tests
 guard the properties that make that boundary real: no executable DOM sinks, no
@@ -236,7 +236,7 @@ class AccessibilityTests(unittest.TestCase):
 
 class ShellIdentityTests(unittest.TestCase):
     def test_release_identity_is_updated(self) -> None:
-        self.assertIn("World Engine 5.3.1 Companion", HTML)
+        self.assertIn("World Engine 5.3.2 Companion", HTML)
         self.assertIn("WE-DESKTOP-5.1.0", HTML)
         self.assertNotIn("World Engine 5.0.1 Companion", HTML)
 

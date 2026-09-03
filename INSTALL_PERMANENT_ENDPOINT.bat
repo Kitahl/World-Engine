@@ -1,9 +1,9 @@
 @echo off
 setlocal
 cd /d "%~dp0"
-title World Engine 5.3.1 Automatic Permanent Endpoint
+title World Engine 5.3.2 Automatic Permanent Endpoint
 
-echo World Engine 5.3.1 automatic no-admin endpoint setup
+echo World Engine 5.3.2 automatic no-admin endpoint setup
 echo.
 echo No tunnel account, token copy, or paste box is required by default.
 echo An existing configured ngrok endpoint is preserved and reused.

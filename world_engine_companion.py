@@ -1,4 +1,4 @@
-"""Standalone Windows desktop companion for World Engine 5.3.1.
+"""Standalone Windows desktop companion for World Engine 5.3.2.
 
 The UI is a bundled local application hosted on an ephemeral 127.0.0.1 port
 inside a pywebview/EdgeChromium window. The JavaScript bridge is closed: it
@@ -42,7 +42,7 @@ _CONNECTION_SETUP_ACTIONS = frozenset(
 _EXTERNAL_TARGETS = frozenset({"ngrok_dashboard", "gpt_builder", "gpt_play"})
 _GPT_BUILDER_URL = "https://chatgpt.com/gpts/editor"
 _GPT_SETUP_FILE = "gpt_setup.json"
-_GPT_INSTRUCTIONS_FILE = "CUSTOM_GPT_INSTRUCTIONS_V531.txt"
+_GPT_INSTRUCTIONS_FILE = "CUSTOM_GPT_INSTRUCTIONS_V532.txt"
 _GPT_ENTRY_PATH_RE = re.compile(r"^/g/[A-Za-z0-9][A-Za-z0-9_-]{0,255}/?$")
 _CONNECTION_STATUSES = frozenset(
     {"READY", "AUTH_REQUIRED", "INSTALL_REQUIRED", "RECOVERY_REQUIRED", "UNAVAILABLE", "FAILED", "NOT_CONFIGURED"}
@@ -163,6 +163,11 @@ def _endpoint_receipt() -> dict[str, Any]:
     ):
         if key in current:
             endpoint[key] = current[key]
+    schema_state = _bounded_json(data / "action_schema_state.json")
+    endpoint["action_reimport_required"] = bool(
+        endpoint.get("action_reimport_required")
+        or schema_state.get("action_reimport_required")
+    )
     return endpoint
 
 
@@ -233,19 +238,21 @@ def _trusted_gpt_entry_url(value: Any) -> str | None:
     return candidate
 
 
+def _load_gpt_setup() -> dict[str, Any]:
+    return _bounded_json(persistent_data_dir() / _GPT_SETUP_FILE, limit=16_384)
+
+
 def _load_gpt_entry_url() -> str | None:
-    setup = _bounded_json(persistent_data_dir() / _GPT_SETUP_FILE, limit=16_384)
-    return _trusted_gpt_entry_url(setup.get("gpt_entry_url"))
+    return _trusted_gpt_entry_url(_load_gpt_setup().get("gpt_entry_url"))
 
 
 def _write_gpt_entry_url(value: str) -> None:
     trusted = _trusted_gpt_entry_url(value)
     if trusted is None:
         raise ValueError("invalid GPT entry URL")
-    atomic_json(
-        persistent_data_dir() / _GPT_SETUP_FILE,
-        {"version": 1, "gpt_entry_url": trusted},
-    )
+    setup = _load_gpt_setup()
+    setup.update({"version": 2, "gpt_entry_url": trusted})
+    atomic_json(persistent_data_dir() / _GPT_SETUP_FILE, setup)
 
 
 def _bounded_text(path: Path, limit: int = 1_000_000) -> str | None:
@@ -318,7 +325,47 @@ class CompanionApi:
 
     def _current_endpoint_receipt(self) -> dict[str, Any]:
         with self._endpoint_lock:
-            return dict(self._endpoint_receipt_override or _endpoint_receipt())
+            receipt = dict(self._endpoint_receipt_override or {})
+            current = _endpoint_receipt()
+            for key in (
+                "provider", "public_url", "permanent", "stable_hostname",
+                "requires_account", "action_reimport_required",
+            ):
+                if key in current:
+                    receipt[key] = current[key]
+            return receipt or current
+
+    def _refresh_action_schema(self) -> tuple[str, str] | None:
+        """Regenerate and validate the exact current schema before exposing it."""
+        try:
+            from world_engine_permanent_endpoint import (
+                ACTION_SCHEMA_DIGEST_FIELD,
+                VERSION,
+                action_schema_sha256,
+                action_schema_supports_bootstrap,
+                endpoint_operation_lock,
+                write_permanent_schema,
+            )
+
+            data = persistent_data_dir()
+            with endpoint_operation_lock(data):
+                receipt = self._current_endpoint_receipt()
+                public_url = _trusted_public_url(receipt.get("public_url"))
+                if public_url is None:
+                    return None
+                write_permanent_schema(ROOT, public_url, data=data)
+            value = _bounded_text(data / "openapi_actions_PERMANENT.json")
+            schema = json.loads(value) if value is not None else None
+            if not isinstance(schema, dict) or not action_schema_supports_bootstrap(schema):
+                return None
+            if str(schema.get("info", {}).get("version") or "") != VERSION:
+                return None
+            digest = action_schema_sha256(schema)
+            if schema.get(ACTION_SCHEMA_DIGEST_FIELD) != digest:
+                return None
+            return value, digest
+        except (OSError, RuntimeError, TypeError, ValueError, json.JSONDecodeError):
+            return None
 
     def _endpoint_receipt_unlocked(self) -> dict[str, Any]:
         return dict(self._endpoint_receipt_override or _endpoint_receipt())
@@ -326,9 +373,10 @@ class CompanionApi:
     def bootstrap(self) -> dict[str, Any]:
         with self._gpt_setup_lock:
             has_gpt_entry_url = _load_gpt_entry_url() is not None
+        schema_ready = self._refresh_action_schema() is not None
         action_reimport_required = bool(
             self._current_endpoint_receipt().get("action_reimport_required", False)
-        )
+        ) or bool(has_gpt_entry_url and not schema_ready)
         return {
             "ok": True,
             "desktop_version": DESKTOP_PROJECTION_VERSION,
@@ -469,18 +517,17 @@ class CompanionApi:
                     "message": "The public URL is not ready.",
                 }
         elif action == "copy_action_schema":
-            value = _bounded_text(persistent_data_dir() / "openapi_actions_PERMANENT.json")
-            try:
-                schema = json.loads(value) if value is not None else None
-            except (TypeError, ValueError):
-                schema = None
-            if not isinstance(schema, dict) or not isinstance(schema.get("openapi"), str):
+            refreshed = self._refresh_action_schema()
+            if refreshed is None:
                 return {
                     "ok": False,
                     "action": action,
                     **public,
-                    "message": "The Action schema is not ready.",
+                    "message": "The current bootstrap-capable Action schema is not ready.",
                 }
+            value, _digest = refreshed
+            receipt = self._current_endpoint_receipt()
+            public = _safe_endpoint_result(receipt)
         elif action == "copy_world_engine_key":
             try:
                 from world_engine_permanent_endpoint import load_launcher_api_key
@@ -710,7 +757,7 @@ class CompanionApi:
 
 
 class AssetHandler(BaseHTTPRequestHandler):
-    server_version = "WorldEngineCompanion/5.3.1"
+    server_version = "WorldEngineCompanion/5.3.2"
 
     def do_GET(self) -> None:
         route = self.path.split("?", 1)[0]
@@ -745,7 +792,7 @@ class AssetHandler(BaseHTTPRequestHandler):
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="World Engine 5.3.1 standalone desktop companion")
+    parser = argparse.ArgumentParser(description="World Engine 5.3.2 standalone desktop companion")
     parser.add_argument("--campaign", default=os.environ.get("WORLD_ENGINE_CAMPAIGN", "default"))
     parser.add_argument("--character", default=os.environ.get("WORLD_ENGINE_CHARACTER"))
     args = parser.parse_args()

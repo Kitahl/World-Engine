@@ -5,3 +5,6 @@ data/*.sqlite3*
 backups/
 .env
 graphify-out/
+/openapi_actions_PERMANENT.json
+/openapi_actions_live.json
+/artifacts/

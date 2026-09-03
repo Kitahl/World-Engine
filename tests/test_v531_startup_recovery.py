@@ -125,7 +125,7 @@ def test_vbs_has_visible_bootstrap_fallback_and_failure_notice() -> None:
     assert "shell.Run Chr(34) & batch & Chr(34), 1, False" in source
     assert "MsgBox" in source
     assert r'dataRoot = shell.ExpandEnvironmentStrings("%LOCALAPPDATA%\WorldEngine")' in source
-    assert "World Engine 5.3.1 startup failed" in source
+    assert "World Engine 5.3.2 startup failed" in source
 
 
 @pytest.mark.skipif(os.name != "nt" or shutil.which("cscript.exe") is None, reason="Windows Script Host required")
@@ -172,6 +172,6 @@ def test_bat_preserves_python_exit_code_without_stale_block_expansion(tmp_path: 
 
 
 def test_active_startup_surfaces_use_patch_version() -> None:
-    assert startup.VERSION == "5.3.1"
-    assert "5.3.1" in Path("START_WORLD_ENGINE.bat").read_text(encoding="utf-8")
+    assert startup.VERSION == "5.3.2"
+    assert "5.3.2" in Path("START_WORLD_ENGINE.bat").read_text(encoding="utf-8")
     assert "5.1.1" not in Path("START_WORLD_ENGINE.bat").read_text(encoding="utf-8")

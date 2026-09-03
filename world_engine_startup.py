@@ -49,7 +49,7 @@ from world_engine_permanent_endpoint import (
     write_permanent_schema,
 )
 
-VERSION = "5.3.1"
+VERSION = "5.3.2"
 LOCAL_URL = "http://127.0.0.1:8000"
 COMPANION_INSTANCE_LOCK = "world_engine_companion.lock"
 COMPANION_INSTANCE_RECEIPT = "companion_instance.json"

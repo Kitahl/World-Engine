@@ -472,12 +472,12 @@ class BridgeResultConfidentialityTests(unittest.TestCase):
             built = self.api.open_external("gpt_builder")
 
         persisted = json.loads((data / "gpt_setup.json").read_text(encoding="utf-8"))
-        self.assertEqual({"version": 1, "gpt_entry_url": entry_url}, persisted)
+        self.assertEqual({"version": 2, "gpt_entry_url": entry_url}, persisted)
         self.assertEqual(
             {
                 "has_gpt_entry_url": True,
-                "gpt_setup_complete": True,
-                "action_reimport_required": False,
+                "gpt_setup_complete": False,
+                "action_reimport_required": True,
             },
             {
                 key: bootstrap[key]

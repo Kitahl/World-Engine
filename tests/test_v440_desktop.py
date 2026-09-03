@@ -727,7 +727,7 @@ class DesktopAssetTests(unittest.TestCase):
         js = (ASSET_ROOT / "app.js").read_text(encoding="utf-8")
         audio = (ASSET_ROOT / "ambient_audio.js").read_text(encoding="utf-8")
         combined = html + css + js + audio
-        self.assertIn("World Engine 5.3.1 Companion", html)
+        self.assertIn("World Engine 5.3.2 Companion", html)
         for marker in (
             'id="session-feed"',
             'id="combat-context"',

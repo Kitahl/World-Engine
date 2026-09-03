@@ -10,6 +10,8 @@ import shutil
 import stat
 import subprocess
 import sys
+import tempfile
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -28,8 +30,12 @@ from world_engine.process_guard import (
 )
 from world_engine_connection_guard import normalize_install_root
 
-VERSION = "5.3.1"
+VERSION = "5.3.2"
 PERMANENT_CONFIG = "permanent_endpoint.json"
+ACTION_SCHEMA_STATE = "action_schema_state.json"
+ACTION_SCHEMA_DIGEST_FIELD = "x-world-engine-action-schema-sha256"
+ACTION_SCHEMA_LOCK = "action_schema.lock"
+_ACTION_SCHEMA_THREAD_LOCK = threading.RLock()
 TAILSCALE_PORT = 8000
 TAILSCALE_PROVIDER = "tailscale_funnel"
 CLOUDFLARE_PROVIDER = "cloudflare_named"
@@ -86,10 +92,24 @@ def load_json(path: Path, default: dict[str, Any] | None = None) -> dict[str, An
 
 
 def atomic_json(path: Path, payload: dict[str, Any]) -> None:
+    """Atomically write JSON using a unique same-directory temporary file."""
+    path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(path.suffix + ".tmp")
-    tmp.write_text(json.dumps(payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-    os.replace(tmp, path)
+    fd, temporary = tempfile.mkstemp(
+        prefix=f".{path.name}.{os.getpid()}.",
+        suffix=".tmp",
+        dir=path.parent,
+    )
+    tmp = Path(temporary)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
+            json.dump(payload, handle, indent=2, ensure_ascii=False)
+            handle.write("\n")
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)
 
 
 def sha256_file(path: Path) -> str:
@@ -102,6 +122,73 @@ def sha256_file(path: Path) -> str:
 
 def api_key_fingerprint(api_key: str) -> str:
     return hashlib.sha256(api_key.encode("utf-8")).hexdigest()[:12]
+
+
+def action_schema_sha256(schema: dict[str, Any]) -> str:
+    """Fingerprint the imported Action contract without binding it to one URL."""
+    normalized = json.loads(json.dumps(schema))
+    normalized.pop("servers", None)
+    normalized.pop(ACTION_SCHEMA_DIGEST_FIELD, None)
+    encoded = json.dumps(
+        normalized,
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+    ).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def action_schema_supports_bootstrap(schema: dict[str, Any]) -> bool:
+    """Require the exact public first-play surface before offering a schema."""
+    try:
+        schemas = schema["components"]["schemas"]
+        request = schemas["ResolveTurnRequest"]
+        properties = request["properties"]
+        modes = properties["mode"]["enum"]
+        campaign_setup = properties["campaign_setup"]
+        variants = campaign_setup["anyOf"]
+        bootstrap = schemas["CampaignBootstrapRequest"]
+        operation = schema["paths"]["/api/turn"]["post"]["operationId"]
+    except (KeyError, TypeError):
+        return False
+    expected_ref = "#/components/schemas/CampaignBootstrapRequest"
+    bootstrap_properties = bootstrap.get("properties")
+    required_fields = {
+        "seed", "namespace", "title", "premise", "tone", "magic",
+        "player_name", "player_concept", "config",
+    }
+    return (
+        schema.get("openapi") == "3.1.0"
+        and schema.get("info", {}).get("version") == VERSION
+        and operation == "resolveTurn"
+        and isinstance(modes, list)
+        and all(isinstance(mode, str) for mode in modes)
+        and "bootstrap" in modes
+        and isinstance(variants, list)
+        and any(isinstance(item, dict) and item.get("$ref") == expected_ref for item in variants)
+        and any(isinstance(item, dict) and item.get("type") == "null" for item in variants)
+        and bootstrap.get("type") == "object"
+        and bootstrap.get("additionalProperties") is False
+        and isinstance(bootstrap_properties, dict)
+        and required_fields <= set(bootstrap_properties)
+    )
+
+
+def _schema_server_url(schema: dict[str, Any]) -> str | None:
+    servers = schema.get("servers")
+    if not isinstance(servers, list) or len(servers) != 1 or not isinstance(servers[0], dict):
+        return None
+    try:
+        return normalize_https_url(str(servers[0].get("url") or ""))
+    except ValueError:
+        return None
+
+def _saved_gpt_setup(data: Path) -> dict[str, Any]:
+    return load_json(Path(data) / "gpt_setup.json")
+
+
+def _schema_state(data: Path) -> dict[str, Any]:
+    return load_json(Path(data) / ACTION_SCHEMA_STATE)
 
 
 def normalize_https_url(value: str) -> str:
@@ -634,7 +721,7 @@ def find_ngrok() -> str | None:
     cleanup = _remove_legacy_portable_ngrok()
     if cleanup["failed"] or cleanup["refused"]:
         print(
-            "[5.3.1-SAFE] Obsolete portable ngrok cache could not be fully removed; "
+            "[5.3.2-SAFE] Obsolete portable ngrok cache could not be fully removed; "
             "it remains disabled and will not be executed.",
             file=sys.stderr,
         )
@@ -667,7 +754,7 @@ def download_portable_ngrok_windows() -> str:
             "Engine will not download a standalone ngrok.exe."
         )
     command = [str(winget), *NGROK_WINDOWS_INSTALL_COMMAND[1:]]
-    print("[5.3.1-SAFE] Installing the pinned ngrok package from Microsoft Store via WinGet...")
+    print("[5.3.2-SAFE] Installing the pinned ngrok package from Microsoft Store via WinGet...")
     try:
         cp = _run_packaged(command, WINGET_WINDOWS_STORE_PACKAGE_FAMILY, timeout=600)
     except subprocess.TimeoutExpired as exc:
@@ -1235,6 +1322,58 @@ def endpoint_operation_lock(data: Path, *, timeout_seconds: float = 60.0):
                 path.unlink(missing_ok=True)
         except OSError:
             pass
+@contextmanager
+def action_schema_lock(data: Path, *, timeout_seconds: float = 60.0):
+    with _ACTION_SCHEMA_THREAD_LOCK:
+        with _action_schema_process_lock(data, timeout_seconds=timeout_seconds):
+            yield
+
+
+@contextmanager
+def _action_schema_process_lock(data: Path, *, timeout_seconds: float = 60.0):
+    """Serialize schema refresh, config persistence, and acknowledgement."""
+    data = Path(data)
+    data.mkdir(parents=True, exist_ok=True)
+    path = data / ACTION_SCHEMA_LOCK
+    nonce = os.urandom(16).hex()
+    payload = {"pid": os.getpid(), "nonce": nonce, "created_unix": time.time()}
+    encoded = (json.dumps(payload, sort_keys=True) + "\n").encode("utf-8")
+    deadline = time.monotonic() + max(1.0, float(timeout_seconds))
+    while True:
+        try:
+            fd = os.open(str(path), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+            try:
+                os.write(fd, encoded)
+            finally:
+                os.close(fd)
+            break
+        except FileExistsError:
+            existing_bytes = b""
+            try:
+                existing_bytes = path.read_bytes()
+                owner = json.loads(existing_bytes.decode("utf-8"))
+                owner_pid = int(owner.get("pid") or 0)
+            except (OSError, ValueError, TypeError):
+                owner_pid = 0
+            if owner_pid > 0 and _endpoint_lock_owner_state(owner_pid) == "DEAD":
+                try:
+                    if path.read_bytes() == existing_bytes:
+                        path.unlink()
+                        continue
+                except OSError:
+                    pass
+            if time.monotonic() >= deadline:
+                raise RuntimeError("timed out waiting for the Action schema lock")
+            time.sleep(0.05)
+    try:
+        yield
+    finally:
+        try:
+            current = load_json(path)
+            if current.get("nonce") == nonce and int(current.get("pid") or 0) == os.getpid():
+                path.unlink(missing_ok=True)
+        except OSError:
+            pass
 
 def start_cloudflare_quick_endpoint(
     cloudflared: str,
@@ -1374,6 +1513,12 @@ def verify_endpoint(url: str, api_key: str, *, attempts: int = 30, delay: float 
 
 
 def write_permanent_schema(root: Path, public_url: str, *, data: Path | None = None) -> Path:
+    data = data or persistent_data_dir()
+    with action_schema_lock(data):
+        return _write_permanent_schema_locked(root, public_url, data=data)
+
+
+def _write_permanent_schema_locked(root: Path, public_url: str, *, data: Path) -> Path:
     root = normalize_install_root(root)
     data = data or persistent_data_dir()
     candidates = [root / "openapi_actions.json", root / "openapi_actions_live.json"]
@@ -1381,26 +1526,94 @@ def write_permanent_schema(root: Path, public_url: str, *, data: Path | None = N
     if source is None:
         raise FileNotFoundError("openapi_actions.json not found in World Engine installation")
     schema = json.loads(source.read_text(encoding="utf-8"))
-    schema["servers"] = [{"url": normalize_https_url(public_url)}]
+    if not action_schema_supports_bootstrap(schema):
+        raise ValueError("current Action schema does not expose bootstrap and campaign_setup")
+    digest = action_schema_sha256(schema)
+    normalized_url = normalize_https_url(public_url)
+    schema["servers"] = [{"url": normalized_url}]
+    schema[ACTION_SCHEMA_DIGEST_FIELD] = digest
     out = root / "openapi_actions_PERMANENT.json"
-    out.write_text(json.dumps(schema, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     data.mkdir(parents=True, exist_ok=True)
     persistent_copy = data / "openapi_actions_PERMANENT.json"
-    persistent_copy.write_bytes(out.read_bytes())
+    previous = load_json(persistent_copy)
+    previous_digest = action_schema_sha256(previous) if previous else None
+    atomic_json(out, schema)
+    atomic_json(persistent_copy, schema)
+
+    config = load_json(data / PERMANENT_CONFIG)
+    setup = _saved_gpt_setup(data)
+    acknowledged = str(
+        config.get("action_schema_acknowledged_sha256")
+        or setup.get("action_schema_acknowledged_sha256")
+        or ""
+    )
+    acknowledged_url = str(
+        config.get("action_schema_acknowledged_public_url")
+        or setup.get("action_schema_acknowledged_public_url")
+        or ""
+    )
+    previous_url = _schema_server_url(previous)
+    has_saved_gpt = bool(str(setup.get("gpt_entry_url") or "").strip())
+    changed = previous_digest is not None and previous_digest != digest
+    server_changed = previous_url is not None and previous_url != normalized_url
+    acknowledgement_mismatch = has_saved_gpt and (
+        acknowledged != digest or acknowledged_url != normalized_url
+    )
+    pending = bool(config.get("action_reimport_required")) or changed or server_changed or acknowledgement_mismatch
+    atomic_json(
+        data / ACTION_SCHEMA_STATE,
+        {
+            "version": 1,
+            "schema_version": str(schema.get("info", {}).get("version") or ""),
+            "action_schema_sha256": digest,
+            "previous_action_schema_sha256": previous_digest,
+            "public_url": normalized_url,
+            "previous_public_url": previous_url,
+            "schema_changed": changed,
+            "server_changed": server_changed,
+            "action_reimport_required": pending,
+        },
+    )
     return out
-
-
 def save_permanent_config(provider: str, url: str, api_key: str, *, data: Path | None = None, extra: dict[str, Any] | None = None) -> Path:
     data = data or persistent_data_dir()
+    with action_schema_lock(data):
+        return _save_permanent_config_locked(provider, url, api_key, data=data, extra=extra)
+
+
+def _save_permanent_config_locked(provider: str, url: str, api_key: str, *, data: Path, extra: dict[str, Any] | None = None) -> Path:
+    data = data or persistent_data_dir()
+    existing = load_json(data / PERMANENT_CONFIG)
+    schema_state = _schema_state(data)
+    setup = _saved_gpt_setup(data)
+    acknowledged = str(
+        existing.get("action_schema_acknowledged_sha256")
+        or setup.get("action_schema_acknowledged_sha256")
+        or ""
+    )
+    acknowledged_url = str(
+        existing.get("action_schema_acknowledged_public_url")
+        or setup.get("action_schema_acknowledged_public_url")
+        or ""
+    )
+    prior_url = str(existing.get("public_url") or "").strip()
+    normalized_url = normalize_https_url(url)
+    pending = bool(existing.get("action_reimport_required")) or bool(
+        schema_state.get("action_reimport_required")
+    ) or bool(prior_url and prior_url != normalized_url)
     payload = {
         "version": VERSION,
         "provider": provider,
-        "public_url": normalize_https_url(url),
+        "public_url": normalized_url,
         "origin": "http://127.0.0.1:8000",
         "api_key_fingerprint": api_key_fingerprint(api_key),
         "installed_at_unix": int(time.time()),
         "permanent": True,
         "quick_tunnel_required": False,
+        "action_schema_sha256": schema_state.get("action_schema_sha256"),
+        "action_schema_acknowledged_sha256": acknowledged or None,
+        "action_schema_acknowledged_public_url": acknowledged_url or None,
+        "action_reimport_required": pending,
     }
     if extra:
         payload.update(extra)
@@ -1413,17 +1626,39 @@ def save_permanent_config(provider: str, url: str, api_key: str, *, data: Path |
         "version": max(2, int(guard.get("version", 1) or 1)),
         "mode": "permanent",
         "stable_public_url": payload["public_url"],
-        "require_action_reimport_ack": False,
+        "require_action_reimport_ack": pending,
     })
     atomic_json(guard_path, guard)
-    try:
-        (data / "ACTION_REIMPORT_REQUIRED.txt").unlink()
-    except FileNotFoundError:
-        pass
+    notice = data / "ACTION_REIMPORT_REQUIRED.txt"
+    if pending:
+        notice.write_text(
+            "The World Engine Action contract or server address changed. Copy the current "
+            "Action schema from Companion, replace the schema in GPT Builder, and click Update.\n",
+            encoding="utf-8",
+        )
+    else:
+        notice.unlink(missing_ok=True)
     return path
 
-
 def save_quick_tunnel_config(
+    url: str,
+    api_key: str,
+    *,
+    data: Path,
+    pid: int,
+    previous_url: str | None = None,
+) -> Path:
+    with action_schema_lock(data):
+        return _save_quick_tunnel_config_locked(
+            url,
+            api_key,
+            data=data,
+            pid=pid,
+            previous_url=previous_url,
+        )
+
+
+def _save_quick_tunnel_config_locked(
     url: str,
     api_key: str,
     *,
@@ -1435,7 +1670,21 @@ def save_quick_tunnel_config(
     prior = normalize_https_url(previous_url) if previous_url else None
     changed = bool(prior and prior != normalized)
     existing = load_json(data / PERMANENT_CONFIG)
-    pending = changed or bool(existing.get("action_reimport_required"))
+    schema_state = _schema_state(data)
+    setup = _saved_gpt_setup(data)
+    acknowledged = str(
+        existing.get("action_schema_acknowledged_sha256")
+        or setup.get("action_schema_acknowledged_sha256")
+        or ""
+    )
+    acknowledged_url = str(
+        existing.get("action_schema_acknowledged_public_url")
+        or setup.get("action_schema_acknowledged_public_url")
+        or ""
+    )
+    pending = changed or bool(existing.get("action_reimport_required")) or bool(
+        schema_state.get("action_reimport_required")
+    )
     payload = {
         "version": VERSION,
         "provider": CLOUDFLARE_QUICK_PROVIDER,
@@ -1450,6 +1699,9 @@ def save_quick_tunnel_config(
         "automatic_startup": True,
         "runtime_pid": int(pid),
         "action_reimport_required": pending,
+        "action_schema_sha256": schema_state.get("action_schema_sha256"),
+        "action_schema_acknowledged_sha256": acknowledged or None,
+        "action_schema_acknowledged_public_url": acknowledged_url or None,
     }
     path = data / PERMANENT_CONFIG
     atomic_json(path, payload)
@@ -1468,7 +1720,7 @@ def save_quick_tunnel_config(
     notice = data / "ACTION_REIMPORT_REQUIRED.txt"
     if pending:
         notice.write_text(
-            "The account-free Cloudflare Quick Tunnel URL changed. Re-import "
+            "The World Engine Action contract or server address changed. Re-import "
             "openapi_actions_PERMANENT.json in the GPT Builder before using Actions.\n",
             encoding="utf-8",
         )
@@ -1476,18 +1728,51 @@ def save_quick_tunnel_config(
 
 
 def acknowledge_action_reimport(*, data: Path) -> None:
-    """Clear the sticky Quick Tunnel reimport warning after an explicit UI action."""
-    config_path = Path(data) / PERMANENT_CONFIG
+    with action_schema_lock(data):
+        _acknowledge_action_reimport_locked(data=Path(data))
+
+
+def _acknowledge_action_reimport_locked(*, data: Path) -> None:
+    """Acknowledge the exact current schema after the user confirms GPT Update."""
+    data = Path(data)
+    state_path = data / ACTION_SCHEMA_STATE
+    state = load_json(state_path)
+    digest = str(state.get("action_schema_sha256") or "")
+    public_url = str(state.get("public_url") or "")
+    if not re.fullmatch(r"[0-9a-f]{64}", digest) or not public_url:
+        persisted = load_json(data / "openapi_actions_PERMANENT.json")
+        if action_schema_supports_bootstrap(persisted):
+            digest = action_schema_sha256(persisted)
+            public_url = _schema_server_url(persisted) or ""
+    config_path = data / PERMANENT_CONFIG
     config = load_json(config_path)
-    if config.get("provider") == CLOUDFLARE_QUICK_PROVIDER:
-        config["action_reimport_required"] = False
-        atomic_json(config_path, config)
-    guard_path = Path(data) / "connection_guard.json"
+    if digest:
+        config["action_schema_sha256"] = digest
+        config["action_schema_acknowledged_sha256"] = digest
+    if public_url:
+        config["action_schema_acknowledged_public_url"] = public_url
+    config["action_reimport_required"] = False
+    atomic_json(config_path, config)
+    setup_path = data / "gpt_setup.json"
+    setup = load_json(setup_path)
+    if setup and digest:
+        setup["version"] = 2
+        setup["action_schema_acknowledged_sha256"] = digest
+        if public_url:
+            setup["action_schema_acknowledged_public_url"] = public_url
+        atomic_json(setup_path, setup)
+    if state:
+        state["action_reimport_required"] = False
+        if digest:
+            state["acknowledged_action_schema_sha256"] = digest
+        if public_url:
+            state["acknowledged_public_url"] = public_url
+        atomic_json(state_path, state)
+    guard_path = data / "connection_guard.json"
     guard = load_json(guard_path)
     guard["require_action_reimport_ack"] = False
     atomic_json(guard_path, guard)
-    (Path(data) / "ACTION_REIMPORT_REQUIRED.txt").unlink(missing_ok=True)
-
+    (data / "ACTION_REIMPORT_REQUIRED.txt").unlink(missing_ok=True)
 
 def load_permanent_config(data: Path | None = None) -> dict[str, Any]:
     data = data or persistent_data_dir()

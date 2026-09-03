@@ -1,14 +1,14 @@
-# World Engine 5.3.1 — ChatGPT First Play
+# World Engine 5.3.2 — ChatGPT First Play
 
 World Engine is a persistent, deterministic tabletop-RPG backend with a standalone Windows Companion and an optional five-operation ChatGPT GPT Actions bridge. The engine owns canon, rules, random outcomes, player knowledge, progression, environment, economy, population, politics, actor agency, incidents, executable quests, and consequences. ChatGPT interprets intent and renders only authorized results.
 
-Version 5.3.1 preserves SQLite schema 24, the five-Action boundary, `WEGEN-2.0`, and the `WE-DESKTOP-5.1.0` projection. It adds a guided `Play in ChatGPT` setup screen and first-turn campaign creation through `resolveTurn`, while retaining the account-free Cloudflare Quick tunnel and bundled offline background music.
+Version 5.3.2 preserves SQLite schema 24, the five-Action boundary, `WEGEN-2.0`, and the `WE-DESKTOP-5.1.0` projection. It fixes stale GPT Action exports by regenerating and fingerprinting the current bootstrap-capable schema, detecting saved-GPT mismatches, and keeping the update warning sticky until the exact schema is acknowledged.
 
 ## Release contract
 
 | Component | Contract |
 | --- | --- |
-| Release | **5.3.1** |
+| Release | **5.3.2** |
 | SQLite schema | **24** |
 | Procedural generator | **WEGEN-2.0**; staged WEGEN-1.0/1.1/1.2 remain validatable |
 | PBEM boundary | **PBEM-2.2**, enforced on public turns |
@@ -34,7 +34,7 @@ START_WORLD_ENGINE.vbs
 
 Startup creates or reuses the private `.venv`, starts the loopback API, opens **one** standalone Companion window, and then prepares the optional HTTPS connection. The backend, tunnel, and supervisor run as hidden helpers; normal play does not open a separate launcher, music, or console window. `launcher.py` remains a diagnostic/manual compatibility tool if it is needed. A local game and Companion do **not** need a tunnel and remain usable if external connectivity is unavailable.
 
-Use `CUSTOM_GPT_INSTRUCTIONS_V531.txt` and the generated GPT Actions schema in GPT Builder. First play stays inside `resolveTurn`: `mode="bootstrap"` accepts a bounded creative brief, runs validated WEGEN-2.0 generation, and returns the real starting actor.
+Use `CUSTOM_GPT_INSTRUCTIONS_V532.txt` and the generated GPT Actions schema in GPT Builder. First play stays inside `resolveTurn`: `mode="bootstrap"` accepts a bounded creative brief, runs validated WEGEN-2.0 generation, and returns the real starting actor.
 
 ## Automatic external connection
 
@@ -42,7 +42,7 @@ A tunnel only matters if you want ChatGPT GPT Actions to reach the game running 
 
 On first use, World Engine automatically creates an account-free **Cloudflare Quick Tunnel**. It uses a World-Engine-owned isolated configuration area, does not read or alter a personal Cloudflare configuration, and owns the process it starts so it can stop or replace only that process. No ngrok token needs to be copied, pasted, or stored for this default path.
 
-A Quick Tunnel URL is random and temporary. If the engine restarts or creates a different URL, re-import the generated GPT Actions schema into the GPT Builder. The Companion shows that the endpoint is temporary and keeps the re-import warning visible until you acknowledge it.
+A Quick Tunnel URL is random and temporary. If the engine creates a different URL or the Action contract changes, re-import the generated GPT Actions schema into GPT Builder. The Companion shows that the endpoint is temporary and keeps the re-import warning visible until you acknowledge it.
 
 Ngrok, a named Cloudflare Tunnel, and Tailscale remain optional stable routes. They require their own account or device setup, and World Engine reuses an already configured provider rather than silently changing it. Ngrok cannot safely obtain an account authtoken automatically: that credential is issued to the user account. This release therefore uses the no-account Quick Tunnel for automatic first-run access rather than asking you to copy a key.
 
@@ -81,18 +81,18 @@ Expansion batches are additive, revision-bound, namespace-isolated, and connecte
 
 ## Important files
 
-- `CUSTOM_GPT_INSTRUCTIONS_V531.txt` — active five-Action GPT behavior and first-play contract
+- `CUSTOM_GPT_INSTRUCTIONS_V532.txt` — active five-Action GPT behavior and first-play contract
 - `CUSTOM_GPT_INSTRUCTIONS_V510.txt` — retained historical behavior contract
 - `openapi_actions.json` — five-operation portable schema
 - `world_engine_companion.py` and `companion_ui/` — standalone desktop
 - `world_engine/procedural.py` — deterministic scaffold generator
 - `world_engine_permanent_endpoint.py` — optional stable providers and automatic temporary endpoint lifecycle
 - `music_player.py` and `world_engine/music.py` — offline procedural music player and catalog fallback
-- `scripts/release_verify_v531.py` — active release verifier, including the real pip-less-venv startup probe
-- `scripts/package_v531.py` — full source and clean-extracted package verifier
-- `V5_3_1_CHANGELOG.md` — release changes
-- `BUGFIX_REPORT_V531.md` — startup defect, safety, and verification report
-- `WORLD_ENGINE_V531_HANDOFF.json` — generated package hashes and source/extracted verification evidence
+- `scripts/release_verify_v532.py` — active release verifier, including the real pip-less-venv startup and stale-schema refresh probes
+- `scripts/package_v532.py` — full source and clean-extracted package verifier
+- `V5_3_2_CHANGELOG.md` — release changes
+- `BUGFIX_REPORT_V532.md` — schema-refresh defect, safety, and verification report
+- `WORLD_ENGINE_V532_HANDOFF.json` — generated package hashes and source/extracted verification evidence
 
 ## Verification boundaries
 
