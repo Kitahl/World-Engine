@@ -22,8 +22,9 @@ Predeclared workloads and pass criteria
   wall time below 60 s, peak traced memory below 512 MiB, and DB size below
   64 MiB.
 * Actor/reopen pressure: 270 active agency actors exceed the configured 256
-  actor scheduler cap and the environment's 200-NPC auto-binding cap.  Pass
-  means exactly those bounded counts are processed/materialized, six fresh
+  actor scheduler window and the environment's 200-NPC per-boundary binding
+  window. Pass means the agency step stays bounded while rotating fairly and
+  all environment actors are eventually materialized, and six fresh
   reopen cycles retain stable counts, the current schema version, clean integrity/FKs,
   wall time below 60 s, peak traced memory below 512 MiB, and DB size below
   64 MiB.
@@ -585,6 +586,63 @@ class WorldEngineV500StressQualification(unittest.TestCase):
         self._assert_sqlite_clean(whole_path)
         self._assert_sqlite_clean(chunked_path)
 
+    def test_week_and_month_full_stack_are_chunk_invariant(self) -> None:
+        """Seven- and thirty-day catch-up preserve every durable cascade result."""
+        observation_only = {"agency_actors", "quest_events_processed"}
+        for days in (7, 30):
+            whole_path = self.root / f"whole-{days}.sqlite3"
+            daily_path = self.root / f"daily-{days}.sqlite3"
+            whole = self._build_populated_world(whole_path)
+            daily = self._build_populated_world(daily_path)
+
+            whole_results = self._measured(
+                f"full-stack-whole-{days}d",
+                whole_path,
+                lambda: [whole.advance_world("c", days * 24 * 60, f"{days}-day stress")],
+                max_seconds=60,
+                max_peak_mib=512,
+                max_db_mib=64,
+            )
+            daily_results = self._measured(
+                f"full-stack-daily-{days}d",
+                daily_path,
+                lambda: [
+                    daily.advance_world("c", 24 * 60, f"{days}-day stress day {day}")
+                    for day in range(1, days + 1)
+                ],
+                max_seconds=60,
+                max_peak_mib=512,
+                max_db_mib=64,
+            )
+            whole_tally = self._sum_tallies(whole_results)
+            daily_tally = self._sum_tallies(daily_results)
+            self.assertEqual(
+                {k: v for k, v in whole_tally.items() if k not in observation_only},
+                {k: v for k, v in daily_tally.items() if k not in observation_only},
+            )
+            self.assertEqual(self._normalized_state(whole), self._normalized_state(daily))
+            for engine in (whole, daily):
+                with engine._db() as db:
+                    self.assertEqual(
+                        0,
+                        int(
+                            db.execute(
+                                "SELECT COUNT(*) FROM inventories "
+                                "WHERE campaign_id='c' AND (qty < 0 OR qty IS NULL OR abs(qty) > 1.0e100)"
+                            ).fetchone()[0]
+                        ),
+                    )
+                    self.assertEqual(
+                        0,
+                        int(
+                            db.execute(
+                                "SELECT COUNT(*) FROM population_cohorts "
+                                "WHERE campaign_id='c' AND (count < 0 OR count IS NULL OR abs(count) > 1.0e100)"
+                            ).fetchone()[0]
+                        ),
+                    )
+                self._assert_sqlite_clean(engine.db_path)
+
     def test_quest_transition_and_event_caps_are_bounded_and_idempotent(self) -> None:
         path = self.root / "quest-pressure.sqlite3"
         engine = WorldEngine(path)
@@ -746,9 +804,9 @@ class WorldEngineV500StressQualification(unittest.TestCase):
             max_db_mib=64,
         )
         self.assertEqual(MAX_ACTIVE_ACTORS, result["simulation"]["agency_actors"])
-        self.assertEqual((MAX_ACTIVE_ACTORS, ENVIRONMENT_NPCS_PER_LOCATION_CAP), counts)
+        self.assertEqual((MAX_ACTIVE_ACTORS, 270), counts)
 
-        expected = (270, MAX_ACTIVE_ACTORS, ENVIRONMENT_NPCS_PER_LOCATION_CAP)
+        expected = (270, MAX_ACTIVE_ACTORS, 270)
         for _ in range(6):
             reopened = WorldEngine(path)
             with reopened._db() as db:

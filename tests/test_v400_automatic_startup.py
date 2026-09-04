@@ -384,7 +384,7 @@ class AutomaticStartupTests(unittest.TestCase):
     def test_release_verifier_audits_active_release_instructions(self):
         result = release_verify.identity_audit()
         self.assertTrue(result["passed"])
-        self.assertEqual("5.5.1", result["release"])
+        self.assertEqual("5.5.2", result["release"])
         self.assertEqual([], result["missing_files"])
         self.assertTrue(result["checks"]["active_instruction"])
         self.assertEqual(64, len(result["instruction_sha256"]))
@@ -412,7 +412,7 @@ class AutomaticStartupTests(unittest.TestCase):
         self.assertTrue((root / "INSTALL_PERMANENT_ENDPOINT_V399.py").is_file())
         self.assertIn(r".venv\Scripts\python.exe", companion)
         self.assertNotRegex(companion, r"(?mi)^python\s+scripts\\companion_worker\.py")
-        self.assertIn("World Engine 5.5.1", default_endpoint)
+        self.assertIn("World Engine 5.5.2", default_endpoint)
         self.assertIn("World Engine 5.3.2 permanent endpoint installer", legacy_installer)
 
 

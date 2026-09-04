@@ -2008,13 +2008,29 @@ class AgencyKernel:
 
     def _actor_rows_db(self, db: sqlite3.Connection, campaign_id: str) -> list[tuple[str, str]]:
         rows = db.execute(
-            """SELECT actor_kind,actor_id FROM agency_actor_state WHERE campaign_id=?
-               UNION SELECT actor_kind,actor_id FROM agency_goals WHERE campaign_id=? AND status='active'
-               UNION SELECT actor_kind,actor_id FROM agency_plans WHERE campaign_id=? AND status='active'
-               UNION SELECT actor_kind,actor_id FROM agency_emotions WHERE campaign_id=? AND active=1
-               UNION SELECT actor_kind,actor_id FROM agency_personality_values WHERE campaign_id=?
-               ORDER BY actor_kind,actor_id LIMIT ?""",
-            (campaign_id, campaign_id, campaign_id, campaign_id, campaign_id, MAX_ACTIVE_ACTORS),
+            """WITH eligible(actor_kind,actor_id) AS (
+                   SELECT actor_kind,actor_id FROM agency_actor_state WHERE campaign_id=?
+                   UNION SELECT actor_kind,actor_id FROM agency_goals WHERE campaign_id=? AND status='active'
+                   UNION SELECT actor_kind,actor_id FROM agency_plans WHERE campaign_id=? AND status='active'
+                   UNION SELECT actor_kind,actor_id FROM agency_emotions WHERE campaign_id=? AND active=1
+                   UNION SELECT actor_kind,actor_id FROM agency_personality_values WHERE campaign_id=?
+               )
+               SELECT e.actor_kind,e.actor_id
+               FROM eligible e
+               LEFT JOIN agency_actor_state s
+                 ON s.campaign_id=? AND s.actor_kind=e.actor_kind AND s.actor_id=e.actor_id
+               ORDER BY CASE WHEN s.last_step_world_time IS NULL THEN 0 ELSE 1 END,
+                        s.last_step_world_time,e.actor_kind,e.actor_id
+               LIMIT ?""",
+            (
+                campaign_id,
+                campaign_id,
+                campaign_id,
+                campaign_id,
+                campaign_id,
+                campaign_id,
+                MAX_ACTIVE_ACTORS,
+            ),
         ).fetchall()
         return [(str(row["actor_kind"]), str(row["actor_id"])) for row in rows]
 

@@ -1,4 +1,4 @@
-"""Standalone Windows desktop companion for World Engine 5.5.1.
+"""Standalone Windows desktop companion for World Engine 5.5.2.
 
 The UI is a bundled local application hosted on an ephemeral 127.0.0.1 port
 inside a pywebview/EdgeChromium window. The JavaScript bridge is closed: it
@@ -43,7 +43,7 @@ _CONNECTION_SETUP_ACTIONS = frozenset(
 _EXTERNAL_TARGETS = frozenset({"ngrok_dashboard", "gpt_builder", "gpt_play"})
 _GPT_BUILDER_URL = "https://chatgpt.com/gpts/editor"
 _GPT_SETUP_FILE = "gpt_setup.json"
-_GPT_INSTRUCTIONS_FILE = "CUSTOM_GPT_INSTRUCTIONS_V551.txt"
+_GPT_INSTRUCTIONS_FILE = "CUSTOM_GPT_INSTRUCTIONS_V552.txt"
 _GPT_ENTRY_PATH_RE = re.compile(r"^/g/[A-Za-z0-9][A-Za-z0-9_-]{0,255}/?$")
 _CONNECTION_STATUSES = frozenset(
     {"READY", "AUTH_REQUIRED", "INSTALL_REQUIRED", "RECOVERY_REQUIRED", "UNAVAILABLE", "FAILED", "NOT_CONFIGURED"}
@@ -965,7 +965,7 @@ class CompanionApi:
 
 
 class AssetHandler(BaseHTTPRequestHandler):
-    server_version = "WorldEngineCompanion/5.5.1"
+    server_version = "WorldEngineCompanion/5.5.2"
 
     def do_GET(self) -> None:
         route = self.path.split("?", 1)[0]
@@ -1000,7 +1000,7 @@ class AssetHandler(BaseHTTPRequestHandler):
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="World Engine 5.5.1 standalone desktop companion")
+    parser = argparse.ArgumentParser(description="World Engine 5.5.2 standalone desktop companion")
     parser.add_argument("--campaign", default=os.environ.get("WORLD_ENGINE_CAMPAIGN", "default"))
     parser.add_argument("--character", default=os.environ.get("WORLD_ENGINE_CHARACTER"))
     args = parser.parse_args()

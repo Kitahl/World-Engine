@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build and independently verify the full World Engine 5.5.1 Windows ZIP."""
+"""Build and independently verify the full World Engine 5.5.2 Windows ZIP."""
 
 from __future__ import annotations
 
@@ -21,10 +21,10 @@ if str(ROOT) not in sys.path:
 from scripts import package_v470 as package_core
 from scripts import package_v540 as inherited
 
-RELEASE = "5.5.1"
-PACKAGE_ROOT = "world_engine_v5_5_1_CHATGPT_CONTRACT_HANDOFF_WINDOWS_FULL"
+RELEASE = "5.5.2"
+PACKAGE_ROOT = "world_engine_v5_5_2_RELEASE_QA_HARDENED_WINDOWS_FULL"
 PACKAGE_NAME = PACKAGE_ROOT + ".zip"
-HANDOFF_NAME = "WORLD_ENGINE_V551_HANDOFF.json"
+HANDOFF_NAME = "WORLD_ENGINE_V552_HANDOFF.json"
 FULL_SUITE_TIMEOUT_SECONDS = max(3_600, inherited.FULL_SUITE_TIMEOUT_SECONDS)
 ACCEPTED_BASE_COMMIT = "328114612138a6d044fa6fdb3793bde6781f3a56"
 IMPORT_PROVENANCE_CODE = (
@@ -50,7 +50,7 @@ V550_CRITICAL_FILES = (
     "openapi_actions.json",
     "requirements.txt",
     "CUSTOM_GPT_INSTRUCTIONS_V550.txt",
-    "CUSTOM_GPT_INSTRUCTIONS_V551.txt",
+    "CUSTOM_GPT_INSTRUCTIONS_V552.txt",
     "world_engine/spatial.py",
     "world_engine/procedural.py",
     "world_engine/engine.py",
@@ -61,6 +61,9 @@ V550_CRITICAL_FILES = (
     "tests/test_v550_spatial_ui.py",
     "tests/test_v550_release_package.py",
     "tests/test_v551_chatgpt_contract_handoff.py",
+    "tests/test_v551_headless_quest_policy.py",
+    "tests/test_v552_scheduler_fairness.py",
+    "tests/test_release_lifecycle_stress.py",
     "scripts/release_verify_v550.py",
     "scripts/package_v550.py",
     "SPATIAL_CARTOGRAPHY_V550.md",
@@ -70,6 +73,10 @@ V550_CRITICAL_FILES = (
     "BUGFIX_REPORT_V550.md",
     "V5_5_1_CHANGELOG.md",
     "BUGFIX_REPORT_V551.md",
+    "V5_5_2_CHANGELOG.md",
+    "BUGFIX_REPORT_V552.md",
+    "RELEASE_QA_REPORT_V552.md",
+    "RESEARCH_4X_REVIEW_V552.md",
     "README.md",
     "ONE_CLICK_README.txt",
 )
@@ -142,7 +149,7 @@ def verify_tree(tree: Path) -> dict[str, Any]:
                 sys.executable,
                 "scripts/narrative_release_audit.py",
                 "--output",
-                str(audit_dir / "WORLD_ENGINE_V551_NARRATIVE_AUDIT.json"),
+                str(audit_dir / "WORLD_ENGINE_V552_NARRATIVE_AUDIT.json"),
                 "--release",
                 RELEASE,
             ],
@@ -156,7 +163,7 @@ def verify_tree(tree: Path) -> dict[str, Any]:
                 "--output-dir",
                 str(audit_dir / "headless"),
                 "--seed",
-                "v551-package-month-gate",
+                "v552-package-month-gate",
                 "--horizon-days",
                 "30",
             ],
@@ -249,7 +256,7 @@ def main() -> int:
         raise SystemExit("Source changed during packaging; incomplete ZIP removed.")
 
     handoff = {
-        "handoff_version": "WE551-HANDOFF-1.0",
+        "handoff_version": "WE552-HANDOFF-1.0",
         "release": RELEASE,
         "package": zip_path.name,
         "package_root": PACKAGE_ROOT,

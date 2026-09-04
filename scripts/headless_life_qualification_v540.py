@@ -80,6 +80,52 @@ def _write_json(path: Path, value: Any) -> None:
     path.write_text(json.dumps(_json_safe(value), ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
+def _select_playable_generated_quest(
+    engine: Any,
+    campaign_id: str,
+    start_location: str,
+    npc_rows: list[Any],
+    quest_rows: list[Any],
+) -> dict[str, Any] | None:
+    """Choose one coherent generated contact -> destination quest.
+
+    The qualification driver must follow a quest's own objective pair. Choosing
+    the first local NPC and the first outgoing edge independently can combine
+    objectives from different quests and report a false runtime failure.
+    """
+    npcs = {str(row["id"]): row for row in npc_rows}
+    for quest in quest_rows:
+        objectives = json.loads(str(quest["objectives_json"] or "[]"))
+        contact = next(
+            (
+                str(item["target_id"])
+                for item in objectives
+                if item.get("target_kind") == "npc" and item.get("target_id")
+            ),
+            None,
+        )
+        destination = next(
+            (
+                str(item["target_id"])
+                for item in objectives
+                if item.get("target_kind") == "location" and item.get("target_id")
+            ),
+            None,
+        )
+        npc = npcs.get(contact or "")
+        if not npc or str(npc["location"]) != start_location or not destination:
+            continue
+        route = engine.route_locations(campaign_id, start_location, destination)
+        if route.get("reachable"):
+            return {
+                "quest_id": str(quest["id"]),
+                "npc": npc,
+                "destination": destination,
+                "route": route,
+            }
+    return None
+
+
 def _configure(db_path: Path) -> None:
     data_dir = db_path.parent.resolve()
     os.environ["WORLD_ENGINE_DATA_DIR"] = str(data_dir)
@@ -335,7 +381,7 @@ class Qualification:
                     "SELECT id,name,location FROM npcs WHERE campaign_id=? ORDER BY id", (campaign_id,)
                 ).fetchall()
                 quest_rows = db.execute(
-                    "SELECT id,title,status FROM quests WHERE campaign_id=? ORDER BY id", (campaign_id,)
+                    "SELECT id,title,status,objectives_json FROM quests WHERE campaign_id=? ORDER BY id", (campaign_id,)
                 ).fetchall()
                 market_row = db.execute(
                     """SELECT m.id AS market_id,mi.item_id
@@ -344,11 +390,44 @@ class Qualification:
                        WHERE m.campaign_id=? AND m.location_id=? AND m.visibility='public'
                        ORDER BY m.id,mi.item_id LIMIT 1""", (campaign_id, start_location)
                 ).fetchone()
-            local_npc = next(row for row in npc_rows if str(row["location"]) == start_location)
             links = api.engine.get_location_links(campaign_id, start_location)
             self.check("generated world has a route", bool(links), links)
-            destination = str(links[0]["to_id"])
             self.check("generated world has quests", bool(quest_rows), [dict(row) for row in quest_rows])
+            quest_plan = _select_playable_generated_quest(
+                api.engine, campaign_id, start_location, list(npc_rows), list(quest_rows)
+            )
+            self.check(
+                "generated world has a coherent playable quest route",
+                quest_plan is not None,
+                {"start_location": start_location, "npcs": [dict(row) for row in npc_rows],
+                 "quests": [dict(row) for row in quest_rows], "links": links},
+            )
+            assert quest_plan is not None
+            local_npc = quest_plan["npc"]
+            destination = str(quest_plan["destination"])
+            quest_route = dict(quest_plan["route"])
+            with api.engine._db() as db:
+                runtime = db.execute(
+                    "SELECT bindings_json FROM quest_runtime_instances "
+                    "WHERE campaign_id=? AND quest_id=?",
+                    (campaign_id, quest_plan["quest_id"]),
+                ).fetchone()
+                contact_node = db.execute(
+                    "SELECT status FROM quest_nodes WHERE campaign_id=? "
+                    "AND quest_id=? AND id='contact'",
+                    (campaign_id, quest_plan["quest_id"]),
+                ).fetchone()
+            bindings = json.loads(str(runtime["bindings_json"])) if runtime else {}
+            self.check(
+                "quest display objectives match the active executable graph",
+                runtime is not None
+                and contact_node is not None
+                and str(contact_node["status"]) == "active"
+                and str((bindings.get("contact") or {}).get("id")) == str(local_npc["id"])
+                and str((bindings.get("place") or {}).get("id")) == destination,
+                {"quest_plan": quest_plan, "bindings": bindings,
+                 "contact_status": contact_node["status"] if contact_node else None},
+            )
             self.check("generated start has a public market", market_row is not None, dict(market_row) if market_row else None)
 
             secret = "V540_PRIVATE_CANARY_" + hashlib.sha256(self.seed.encode()).hexdigest()[:12]
@@ -477,7 +556,7 @@ class Qualification:
             )
             # Match the action-time contract exactly: partial minutes are
             # conservative elapsed time, so canonical route duration rounds up.
-            expected_travel_minutes = math.ceil(float(links[0]["travel_hours"]) * 60)
+            expected_travel_minutes = math.ceil(float(quest_route["travel_hours"]) * 60)
             self.check_minutes("travel used the generated route duration", travel, expected_travel_minutes)
 
             remote_dialogue = self.turn(
@@ -597,6 +676,17 @@ class Qualification:
                 ended["steps"][0]["result"],
             )
 
+            with api.engine._db() as db:
+                weather_before_rest = {
+                    f"{row['scope_type']}:{row['scope_id']}": str(
+                        row["generated_world_time"]
+                    )
+                    for row in db.execute(
+                        "SELECT scope_type,scope_id,generated_world_time "
+                        "FROM environment_weather WHERE campaign_id=?",
+                        (campaign_id,),
+                    ).fetchall()
+                }
             rest = self.turn(
                 client, "long-rest", campaign_id, actor_id, "I sleep for the night.",
                 [{"intent_id": "rest", "type": "rules", "parameters": {"operation": "rest", "payload": {"rest_type": "long"}}}],
@@ -606,10 +696,28 @@ class Qualification:
             rest_simulation = (
                 rest["steps"][0]["result"].get("world", {}).get("simulation", {})
             )
+            with api.engine._db() as db:
+                weather_after_rest = {
+                    f"{row['scope_type']}:{row['scope_id']}": str(
+                        row["generated_world_time"]
+                    )
+                    for row in db.execute(
+                        "SELECT scope_type,scope_id,generated_world_time "
+                        "FROM environment_weather WHERE campaign_id=?",
+                        (campaign_id,),
+                    ).fetchall()
+                }
             self.check(
                 "time advancement executed the environment weather worker",
-                int(rest_simulation.get("environment_weather", 0)) > 0,
-                rest_simulation,
+                any(
+                    weather_before_rest.get(key) != value
+                    for key, value in weather_after_rest.items()
+                ),
+                {
+                    "simulation": rest_simulation,
+                    "weather_before": weather_before_rest,
+                    "weather_after": weather_after_rest,
+                },
             )
 
             second = self.request(client, "new-second-save", {
@@ -685,10 +793,13 @@ class Qualification:
 
         actor_after = api.engine.get_character(campaign_id, actor_id)
         quests_after = [api.engine.get_quest(campaign_id, str(row["id"])) for row in quest_rows]
+        selected_quest_after = next(
+            quest for quest in quests_after if quest["id"] == quest_plan["quest_id"]
+        )
         self.check(
             "generated dialogue-and-travel quest completed",
-            any(quest.get("status") == "completed" for quest in quests_after),
-            quests_after,
+            selected_quest_after.get("status") == "completed",
+            {"selected": selected_quest_after, "all": quests_after},
         )
 
         source_campaign_before = api.engine.get_campaign(campaign_id)
@@ -853,8 +964,8 @@ def main() -> int:
         return _resume_probe(args.resume_probe, args.slot_id)
     if args.output_dir is None:
         parser.error("--output-dir is required")
-    if not 30 <= args.horizon_days <= 365:
-        parser.error("--horizon-days must be 30..365")
+    if not 7 <= args.horizon_days <= 365:
+        parser.error("--horizon-days must be 7..365")
 
     seed = args.seed or ("life-" + os.urandom(8).hex())
     args.output_dir.mkdir(parents=True, exist_ok=True)

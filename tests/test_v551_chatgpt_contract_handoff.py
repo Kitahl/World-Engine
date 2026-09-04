@@ -1,4 +1,4 @@
-"""World Engine 5.5.1 ChatGPT contract-drift and first-scene regressions."""
+"""World Engine 5.5.2 ChatGPT contract-drift and first-scene regressions."""
 
 from __future__ import annotations
 
@@ -148,7 +148,7 @@ def test_schema_catches_bad_namespace_and_backend_rejects_invented_opening_alias
 
 
 def test_active_instructions_and_setup_ui_define_contract_preflight() -> None:
-    instructions = (ROOT / "CUSTOM_GPT_INSTRUCTIONS_V551.txt").read_text(
+    instructions = (ROOT / "CUSTOM_GPT_INSTRUCTIONS_V552.txt").read_text(
         encoding="utf-8"
     )
     ui = (ROOT / "companion_ui" / "index.html").read_text(encoding="utf-8")

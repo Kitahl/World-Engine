@@ -832,7 +832,14 @@ class EnvironmentKernel:
             damage += 1 if self._actor_exposure_db(db,campaign_id,revision,target,et,intensity,dt)>0 else 0
             if target["location_id"] and target["target_type"] in {"location","zone"} and intensity>0.12:
                 for table,kind in (("characters","character"),("npcs","npc")):
-                    for actor in db.execute(f"SELECT id FROM {table} WHERE campaign_id=? AND location=? AND status='alive' ORDER BY id LIMIT 200",(campaign_id,target["location_id"])).fetchall():
+                    for actor in self._fair_actor_rows_db(
+                        db,
+                        campaign_id,
+                        table,
+                        kind,
+                        str(target["location_id"]),
+                        when,
+                    ):
                         at=self._bind_target_db(db,campaign_id,{"type":"actor","actor_kind":kind,"actor_id":actor["id"]}); raw=self._actor_exposure_db(db,campaign_id,revision,at,et,intensity,dt)
                         if raw>0: damage+=1
             if is_hour_boundary and intensity>0.10:
@@ -874,7 +881,15 @@ class EnvironmentKernel:
                 damage += 1 if self._actor_exposure_db(db,campaign_id,revision,target,"disease",intensity,dt)>0 else 0
             elif target["location_id"] and is_hour_boundary and when.hour==0 and intensity>0.08:
                 for table,kind in (("characters","character"),("npcs","npc")):
-                    for actor in db.execute(f"SELECT id FROM {table} WHERE campaign_id=? AND location=? AND status='alive' ORDER BY id LIMIT 200",(campaign_id,target["location_id"])).fetchall():
+                    for actor in self._fair_actor_rows_db(
+                        db,
+                        campaign_id,
+                        table,
+                        kind,
+                        str(target["location_id"]),
+                        when,
+                        cadence_seconds=24 * 60 * 60,
+                    ):
                         if self._rand_keyed(db,campaign_id,"environment-disease-exposure",f"{when.date().isoformat()}:{target['target_key']}:{kind}:{actor['id']}") < intensity*0.32:
                             at=self._bind_target_db(db,campaign_id,{"type":"actor","actor_kind":kind,"actor_id":actor["id"]});self._apply_effect_db(db,campaign_id,"disease",at,intensity=max(0.06,intensity*0.45),source_key=effect["id"],world_time=when.isoformat());spread+=1
         elif et=="electricity":
@@ -954,7 +969,115 @@ class EnvironmentKernel:
             target=db.execute("SELECT * FROM environment_targets WHERE campaign_id=? AND target_key=?",(campaign_id,target["target_key"])).fetchone()
         return target
 
-    def _ensure_weather_actor_targets_db(self, db: sqlite3.Connection, campaign_id: str) -> int:
+    def _sync_actor_target_state_db(
+        self, db: sqlite3.Connection, campaign_id: str
+    ) -> None:
+        """Synchronize cheap actor identity state without applying weather.
+
+        Actor movement can originate in rules and off-screen simulation as well
+        as the public movement method. Set-based maintenance keeps persisted
+        environment locators truthful without sending every actor through the
+        hourly weather pipeline.
+        """
+        now = self.e._now()
+        for table, kind in (("characters", "character"), ("npcs", "npc")):
+            db.execute(
+                f"""UPDATE environment_targets AS target
+                    SET location_id=actor.location,updated_at=?
+                    FROM {table} AS actor
+                    WHERE target.campaign_id=? AND target.target_type='actor'
+                      AND actor.campaign_id=target.campaign_id
+                      AND target.target_id=? || ':' || actor.id
+                      AND target.location_id IS NOT actor.location""",
+                (now, campaign_id, kind),
+            )
+            db.execute(
+                f"""UPDATE environment_targets AS target
+                    SET active=0,updated_at=?
+                    WHERE target.campaign_id=? AND target.target_type='actor'
+                      AND target.target_id LIKE ?
+                      AND target.active=1
+                      AND NOT EXISTS (
+                          SELECT 1 FROM {table} AS actor
+                          WHERE actor.campaign_id=target.campaign_id
+                            AND target.target_id=? || ':' || actor.id
+                            AND actor.status='alive'
+                      )""",
+                (now, campaign_id, f"{kind}:%", kind),
+            )
+
+    def _fair_actor_rows_db(
+        self,
+        db: sqlite3.Connection,
+        campaign_id: str,
+        table: str,
+        kind: str,
+        location_id: str,
+        when: datetime,
+        *,
+        limit: int = 200,
+        cadence_seconds: int = 3600,
+    ) -> list[sqlite3.Row]:
+        """Return a deterministic circular actor window for one physical boundary.
+
+        The old fixed `ORDER BY id LIMIT` permanently excluded every actor after
+        the prefix. An absolute-time window keeps the same per-boundary work cap,
+        is identical for one-shot and chunked catch-up, and eventually admits every
+        actor without adding schema or wall-clock-dependent cursors.
+        """
+        if table not in {"characters", "npcs"}:
+            raise ValueError("unsupported environment actor table")
+        count = int(
+            db.execute(
+                f"SELECT COUNT(*) FROM {table} WHERE campaign_id=? AND location=? AND status='alive'",
+                (campaign_id, location_id),
+            ).fetchone()[0]
+        )
+        if count <= 0:
+            return []
+        window = min(max(1, int(limit)), count)
+        boundary = when if when.tzinfo else when.replace(tzinfo=timezone.utc)
+        boundary = boundary.astimezone(timezone.utc)
+        absolute_seconds = (
+            (boundary.toordinal() - 1) * 24 * 60 * 60
+            + boundary.hour * 60 * 60
+            + boundary.minute * 60
+            + boundary.second
+        )
+        ordinal = absolute_seconds // max(1, int(cadence_seconds))
+        phase = int.from_bytes(
+            hashlib.sha256(
+                f"{campaign_id}:{location_id}:{kind}".encode("utf-8")
+            ).digest()[:8],
+            "big",
+        )
+        offset = ((ordinal * window) + phase) % count
+        rows = list(
+            db.execute(
+                f"""SELECT id FROM {table}
+                    WHERE campaign_id=? AND location=? AND status='alive'
+                    ORDER BY id LIMIT ? OFFSET ?""",
+                (campaign_id, location_id, window, offset),
+            ).fetchall()
+        )
+        remaining = window - len(rows)
+        if remaining:
+            rows.extend(
+                db.execute(
+                    f"""SELECT id FROM {table}
+                        WHERE campaign_id=? AND location=? AND status='alive'
+                        ORDER BY id LIMIT ?""",
+                    (campaign_id, location_id, remaining),
+                ).fetchall()
+            )
+        return rows
+
+    def _ensure_weather_actor_targets_db(
+        self,
+        db: sqlite3.Connection,
+        campaign_id: str,
+        when: datetime,
+    ) -> tuple[int, list[sqlite3.Row]]:
         """Bind actors only where local climate explicitly permits exposure.
 
         A location can opt out with regional_climate.state.actor_exposure=false or
@@ -963,21 +1086,38 @@ class EnvironmentKernel:
         mechanically consequential without authoring actor targets by hand.
         """
         added=0
+        selected: dict[str, sqlite3.Row] = {}
         for climate in db.execute("SELECT scope_id,state_json FROM regional_climate WHERE campaign_id=? AND scope_type='location' ORDER BY scope_id",(campaign_id,)).fetchall():
             location_id=str(climate["scope_id"]); state=self.e._loads(climate["state_json"] or "{}")
             if state.get("actor_exposure") is False or self._location_is_sheltered_db(db,campaign_id,location_id): continue
             for table,kind in (("characters","character"),("npcs","npc")):
-                for actor in db.execute(f"SELECT id FROM {table} WHERE campaign_id=? AND location=? AND status='alive' ORDER BY id LIMIT 200",(campaign_id,location_id)).fetchall():
+                for actor in self._fair_actor_rows_db(
+                    db, campaign_id, table, kind, location_id, when
+                ):
                     key=self._target_key("actor",f"{kind}:{actor['id']}",None,None,None,None)
                     existed=db.execute("SELECT 1 FROM environment_targets WHERE campaign_id=? AND target_key=?",(campaign_id,key)).fetchone() is not None
-                    self._bind_target_db(db,campaign_id,{"type":"actor","actor_kind":kind,"actor_id":actor["id"]})
+                    target = self._bind_target_db(db,campaign_id,{"type":"actor","actor_kind":kind,"actor_id":actor["id"]})
+                    selected[str(target["target_key"])] = target
                     if not existed: added+=1
-        return added
+        return added, [selected[key] for key in sorted(selected)]
 
     def _weather_targets_db(self, db: sqlite3.Connection, campaign_id: str, revision: int, when: datetime, emit: Callable[..., None] | None) -> int:
-        changed=self._ensure_weather_actor_targets_db(db,campaign_id)
+        self._sync_actor_target_state_db(db, campaign_id)
+        changed, actor_targets = self._ensure_weather_actor_targets_db(db,campaign_id,when)
         # Ambient weather is a per-target phase, independent of effect count.
-        targets=db.execute("SELECT * FROM environment_targets WHERE campaign_id=? AND active=1 ORDER BY target_key",(campaign_id,)).fetchall()
+        # Non-actor physical targets are always processed. Actor targets are the
+        # current fair windows only; scanning every previously materialized actor
+        # would silently turn the bounded scheduler back into O(all actors).
+        targets = list(
+            db.execute(
+                "SELECT * FROM environment_targets "
+                "WHERE campaign_id=? AND active=1 AND target_type<>'actor' "
+                "ORDER BY target_key",
+                (campaign_id,),
+            ).fetchall()
+        )
+        targets.extend(actor_targets)
+        targets.sort(key=lambda row: str(row["target_key"]))
         for target in targets:
             if target["target_type"]=="actor":
                 target=self._refresh_actor_target_db(db,campaign_id,target)
