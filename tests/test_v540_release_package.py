@@ -90,13 +90,48 @@ def test_v540_packager_executes_isolated_local_import_provenance() -> None:
     assert values == {"PYTHONPATH": None, "PYTHONHOME": None, "PYTHONNOUSERSITE": "1"}
 
 
-def test_v540_packager_requires_git_base_and_executable_headless_gate() -> None:
+def test_v540_packager_requires_git_base_when_checkout_is_available_and_executable_headless_gate() -> None:
     provenance = package_v540.git_base_provenance()
-    assert provenance["passed"] is True, provenance
+    if (package_v540.ROOT / ".git").exists():
+        assert provenance["passed"] is True, provenance
+    else:
+        # A release ZIP deliberately contains no Git metadata. Its ancestry was
+        # verified in the source checkout before packaging and is recorded in
+        # the external handoff; do not pretend it can be re-derived here.
+        assert provenance["available"] is False, provenance
+        assert provenance["is_ancestor"] is False, provenance
+        assert provenance["passed"] is False, provenance
     source = Path(package_v540.__file__).read_text(encoding="utf-8")
     assert "headless_life_qualification_v540.py" in source
     assert '"--horizon-days"' in source
     assert "headless_result.returncode == 0" in source
+
+
+@pytest.mark.parametrize(
+    "provenance",
+    [
+        {"available": False, "is_ancestor": False, "passed": False},
+        {"available": True, "is_ancestor": False, "passed": False},
+    ],
+)
+def test_v540_packager_aborts_before_output_when_git_base_is_unverified(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    provenance: dict[str, bool],
+) -> None:
+    output = tmp_path / "must-not-exist"
+    monkeypatch.setattr(package_v540.sys, "argv", ["package_v540.py", "--output-dir", str(output)])
+    monkeypatch.setattr(
+        package_v540.package_core,
+        "git_text",
+        lambda command, *_args: "" if command == "status" else "test-head",
+    )
+    monkeypatch.setattr(package_v540, "git_base_provenance", lambda: provenance)
+
+    with pytest.raises(SystemExit, match="Git ancestry could not be verified"):
+        package_v540.main()
+
+    assert not output.exists()
 
 
 def test_v540_packager_rejects_dirty_source(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
