@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate isolated World Engine 5.5.0 spatial-release audits."""
+"""Generate isolated World Engine 5.5.1 contract-handoff release audits."""
 
 from __future__ import annotations
 
@@ -27,9 +27,9 @@ from world_engine import WorldEngine
 from world_engine.desktop import DesktopProjectionKernel
 from world_engine.spatial import MAPWRIGHT_VERSION, WESPACE_VERSION
 
-RELEASE = "5.5.0"
+RELEASE = "5.5.1"
 REQUIRED_FILES = (
-    "CUSTOM_GPT_INSTRUCTIONS_V550.txt",
+    "CUSTOM_GPT_INSTRUCTIONS_V551.txt",
     "SPATIAL_CARTOGRAPHY_V550.md",
     "THIRD_PARTY_NOTICES_V550.md",
     "scripts/release_verify_v550.py",
@@ -38,9 +38,9 @@ REQUIRED_FILES = (
     "tests/test_v550_spatial_integration.py",
     "tests/test_v550_spatial_ui.py",
     "tests/test_v550_release_package.py",
-    "V5_5_0_CHANGELOG.md",
-    "BUILD_REPORT_V550.md",
-    "BUGFIX_REPORT_V550.md",
+    "tests/test_v551_chatgpt_contract_handoff.py",
+    "V5_5_1_CHANGELOG.md",
+    "BUGFIX_REPORT_V551.md",
 )
 SMALL_CONFIG = {
     "location_count": 3,
@@ -61,17 +61,17 @@ def identity_audit() -> dict[str, Any]:
         "companion": (ROOT / "world_engine_companion.py").read_text(encoding="utf-8"),
         "ui": (ROOT / "companion_ui/index.html").read_text(encoding="utf-8"),
         "startup": (ROOT / "world_engine_startup.py").read_text(encoding="utf-8"),
-        "instructions": (ROOT / "CUSTOM_GPT_INSTRUCTIONS_V550.txt").read_text(encoding="utf-8"),
+        "instructions": (ROOT / "CUSTOM_GPT_INSTRUCTIONS_V551.txt").read_text(encoding="utf-8"),
     }
     missing = [item for item in REQUIRED_FILES if not (ROOT / item).is_file()]
     checks = {
-        "app_version": 'version="5.5.0"' in sources["app"],
-        "receipt_version": 'ENGINE_VERSION = "5.5.0"' in sources["app"],
-        "companion_version": "World Engine 5.5.0" in sources["companion"],
-        "ui_version": "World Engine 5.5.0 Companion" in sources["ui"],
-        "startup_version": 'VERSION = "5.5.0"' in sources["startup"],
-        "active_instruction": "CUSTOM_GPT_INSTRUCTIONS_V550.txt" in sources["companion"],
-        "instruction_version": "v5.5.0" in sources["instructions"],
+        "app_version": 'version="5.5.1"' in sources["app"],
+        "receipt_version": 'ENGINE_VERSION = "5.5.1"' in sources["app"],
+        "companion_version": "World Engine 5.5.1" in sources["companion"],
+        "ui_version": "World Engine 5.5.1 Companion" in sources["ui"],
+        "startup_version": 'VERSION = "5.5.1"' in sources["startup"],
+        "active_instruction": "CUSTOM_GPT_INSTRUCTIONS_V551.txt" in sources["companion"],
+        "instruction_version": "v5.5.1" in sources["instructions"],
         "instruction_limit": len(sources["instructions"].encode("utf-8")) <= 16_000,
         "required_files": not missing,
     }
@@ -220,7 +220,7 @@ def main() -> int:
     args.output_dir.mkdir(parents=True, exist_ok=True)
     audits = run_audits()
     for name, result in audits.items():
-        _write(args.output_dir / f"WORLD_ENGINE_V550_{name.upper()}_AUDIT.json", result)
+        _write(args.output_dir / f"WORLD_ENGINE_V551_{name.upper()}_AUDIT.json", result)
     summary = {
         "release": RELEASE,
         "scope": "identity, GPT Action contract, WESPACE generation/persistence/projection, and isolation",
@@ -229,7 +229,7 @@ def main() -> int:
         "clean_extract_executed": False,
     }
     summary["passed"] = all(summary["audits"].values())
-    _write(args.output_dir / "WORLD_ENGINE_V550_RELEASE_AUDIT.json", summary)
+    _write(args.output_dir / "WORLD_ENGINE_V551_RELEASE_AUDIT.json", summary)
     print(json.dumps(summary, ensure_ascii=False, indent=2))
     return 0 if summary["passed"] else 1
 

@@ -3,7 +3,7 @@
   "info": {
     "title": "World Engine GPT Actions API",
     "description": "Persistent authoritative world/game-state API for the World Engine GPT, including the World Engine Turn Protocol (WETP-1.0), capability routing, a universal entity/relationship graph, knowledge provenance, a bounded context compiler, deterministic tabletop-RPG rules, WORLD/SCENE spatial layers, off-screen simulation, automatic image cues, persistent visual continuity, and a shadow-safe narrative director/dialogue/prose-quality compiler. ChatGPT normalizes intent and renders prose; this service owns facts, routing, context selection, mutations, narrative contracts, and audit records.",
-    "version": "5.5.0"
+    "version": "5.5.1"
   },
   "paths": {
     "/api/turn": {
@@ -806,6 +806,7 @@
               "bootstrap"
             ],
             "title": "Mode",
+            "description": "Use campaigns/new_game/resume/bootstrap for the save lifecycle. After a ready resume or bootstrap, send its returned next_request exactly. Use context_only with empty intents to open or refresh a playable scene; never invent a scene-opening capability.",
             "default": "execute"
           },
           "save_slot_id": {
@@ -983,7 +984,7 @@
               }
             ],
             "title": "Type",
-            "description": "Friendly intent alias such as move, check, attack, interact, relation, fact, or advance_time."
+            "description": "Friendly alias from the live public contract, such as move, travel, route, check, attack, interact, talk, dialogue, relationship, quest, environment, economy, population, advance_time, combat_start, combat_next, combat_end, progression, or image. Do not invent scene, inspect, narrative, or setup aliases; opening or refreshing a scene uses mode=context_only with an empty intents list."
           },
           "capability": {
             "anyOf": [
@@ -995,7 +996,7 @@
               }
             ],
             "title": "Capability",
-            "description": "Explicit capability ID; takes precedence over type when supplied."
+            "description": "Exact capability ID advertised by mode=capabilities; it takes precedence over type. Never infer or invent a capability ID."
           },
           "estimated_minutes": {
             "anyOf": [

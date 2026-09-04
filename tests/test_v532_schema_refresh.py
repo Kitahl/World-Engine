@@ -76,7 +76,7 @@ def test_source_schema_exposes_exact_bootstrap_shape() -> None:
     assert request.mode == "bootstrap"
     assert request.actor_kind is None and request.actor_id is None and request.intents == []
     assert endpoint.action_schema_supports_bootstrap(CURRENT_SCHEMA)
-    assert CURRENT_SCHEMA["info"]["version"] == endpoint.VERSION == "5.5.0"
+    assert CURRENT_SCHEMA["info"]["version"] == endpoint.VERSION == "5.5.1"
     assert len((ROOT / "CUSTOM_GPT_INSTRUCTIONS_V532.txt").read_bytes()) <= 8_000
 
 
@@ -106,7 +106,7 @@ def test_stale_520_schema_is_replaced_and_same_url_requires_reimport(tmp_path: P
     state = json.loads((data / endpoint.ACTION_SCHEMA_STATE).read_text(encoding="utf-8"))
 
     assert generated == persistent
-    assert generated["info"]["version"] == endpoint.VERSION == "5.5.0"
+    assert generated["info"]["version"] == endpoint.VERSION == "5.5.1"
     assert generated["servers"] == [{"url": PUBLIC_URL}]
     assert endpoint.action_schema_supports_bootstrap(generated)
     digest = endpoint.action_schema_sha256(generated)
@@ -181,7 +181,7 @@ def test_companion_copy_regenerates_current_schema_before_clipboard(monkeypatch,
     assert "schema" not in result and "public_url" not in result
     assert len(copied) == 1
     schema = json.loads(copied[0])
-    assert schema["info"]["version"] == endpoint.VERSION == "5.5.0"
+    assert schema["info"]["version"] == endpoint.VERSION == "5.5.1"
     assert endpoint.action_schema_supports_bootstrap(schema)
     assert result["action_reimport_required"] is True
 

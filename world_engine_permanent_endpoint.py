@@ -30,7 +30,7 @@ from world_engine.process_guard import (
 )
 from world_engine_connection_guard import normalize_install_root
 
-VERSION = "5.5.0"
+VERSION = "5.5.1"
 PERMANENT_CONFIG = "permanent_endpoint.json"
 ACTION_SCHEMA_STATE = "action_schema_state.json"
 ACTION_SCHEMA_DIGEST_FIELD = "x-world-engine-action-schema-sha256"
@@ -139,7 +139,7 @@ def action_schema_sha256(schema: dict[str, Any]) -> str:
 
 
 def action_schema_supports_bootstrap(schema: dict[str, Any]) -> bool:
-    """Require the exact public first-play surface before offering a schema."""
+    """Require the complete current play/save contract before offering a schema."""
     try:
         schemas = schema["components"]["schemas"]
         request = schemas["ResolveTurnRequest"]
@@ -163,7 +163,17 @@ def action_schema_supports_bootstrap(schema: dict[str, Any]) -> bool:
         and operation == "resolveTurn"
         and isinstance(modes, list)
         and all(isinstance(mode, str) for mode in modes)
-        and "bootstrap" in modes
+        and len(modes) == 8
+        and set(modes) == {
+            "execute",
+            "plan",
+            "context_only",
+            "capabilities",
+            "campaigns",
+            "new_game",
+            "resume",
+            "bootstrap",
+        }
         and isinstance(variants, list)
         and any(isinstance(item, dict) and item.get("$ref") == expected_ref for item in variants)
         and any(isinstance(item, dict) and item.get("type") == "null" for item in variants)
@@ -721,7 +731,7 @@ def find_ngrok() -> str | None:
     cleanup = _remove_legacy_portable_ngrok()
     if cleanup["failed"] or cleanup["refused"]:
         print(
-            "[5.5.0-SAFE] Obsolete portable ngrok cache could not be fully removed; "
+            "[5.5.1-SAFE] Obsolete portable ngrok cache could not be fully removed; "
             "it remains disabled and will not be executed.",
             file=sys.stderr,
         )
@@ -754,7 +764,7 @@ def download_portable_ngrok_windows() -> str:
             "Engine will not download a standalone ngrok.exe."
         )
     command = [str(winget), *NGROK_WINDOWS_INSTALL_COMMAND[1:]]
-    print("[5.5.0-SAFE] Installing the pinned ngrok package from Microsoft Store via WinGet...")
+    print("[5.5.1-SAFE] Installing the pinned ngrok package from Microsoft Store via WinGet...")
     try:
         cp = _run_packaged(command, WINGET_WINDOWS_STORE_PACKAGE_FAMILY, timeout=600)
     except subprocess.TimeoutExpired as exc:

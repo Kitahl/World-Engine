@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build and independently verify the full World Engine 5.5.0 Windows ZIP."""
+"""Build and independently verify the full World Engine 5.5.1 Windows ZIP."""
 
 from __future__ import annotations
 
@@ -21,12 +21,12 @@ if str(ROOT) not in sys.path:
 from scripts import package_v470 as package_core
 from scripts import package_v540 as inherited
 
-RELEASE = "5.5.0"
-PACKAGE_ROOT = "world_engine_v5_5_0_AUTHORITATIVE_SPATIAL_CARTOGRAPHY_WINDOWS_FULL"
+RELEASE = "5.5.1"
+PACKAGE_ROOT = "world_engine_v5_5_1_CHATGPT_CONTRACT_HANDOFF_WINDOWS_FULL"
 PACKAGE_NAME = PACKAGE_ROOT + ".zip"
-HANDOFF_NAME = "WORLD_ENGINE_V550_HANDOFF.json"
+HANDOFF_NAME = "WORLD_ENGINE_V551_HANDOFF.json"
 FULL_SUITE_TIMEOUT_SECONDS = max(3_600, inherited.FULL_SUITE_TIMEOUT_SECONDS)
-ACCEPTED_BASE_COMMIT = "c7ea79f"
+ACCEPTED_BASE_COMMIT = "328114612138a6d044fa6fdb3793bde6781f3a56"
 IMPORT_PROVENANCE_CODE = (
     "import json,pathlib,app,world_engine,mapwright,scripts.release_verify_v550 as r;"
     "root=pathlib.Path.cwd().resolve();"
@@ -50,6 +50,7 @@ V550_CRITICAL_FILES = (
     "openapi_actions.json",
     "requirements.txt",
     "CUSTOM_GPT_INSTRUCTIONS_V550.txt",
+    "CUSTOM_GPT_INSTRUCTIONS_V551.txt",
     "world_engine/spatial.py",
     "world_engine/procedural.py",
     "world_engine/engine.py",
@@ -59,6 +60,7 @@ V550_CRITICAL_FILES = (
     "tests/test_v550_spatial_integration.py",
     "tests/test_v550_spatial_ui.py",
     "tests/test_v550_release_package.py",
+    "tests/test_v551_chatgpt_contract_handoff.py",
     "scripts/release_verify_v550.py",
     "scripts/package_v550.py",
     "SPATIAL_CARTOGRAPHY_V550.md",
@@ -66,6 +68,8 @@ V550_CRITICAL_FILES = (
     "V5_5_0_CHANGELOG.md",
     "BUILD_REPORT_V550.md",
     "BUGFIX_REPORT_V550.md",
+    "V5_5_1_CHANGELOG.md",
+    "BUGFIX_REPORT_V551.md",
     "README.md",
     "ONE_CLICK_README.txt",
 )
@@ -100,12 +104,12 @@ def git_base_provenance() -> dict[str, Any]:
     subject = package_core.git_text("show", "-s", "--format=%s", ACCEPTED_BASE_COMMIT) if available else None
     return {
         "kind": "required_git_ancestry",
-        "release": "5.4.0-base",
+        "release": "5.5.0-base",
         "commit": ACCEPTED_BASE_COMMIT,
         "subject": subject,
         "available": available,
         "is_ancestor": is_ancestor,
-        "passed": bool(available and is_ancestor and subject == "Fix clean-extract provenance verification"),
+        "passed": bool(available and is_ancestor and subject == "Add authoritative spatial cartography in 5.5.0"),
     }
 
 
@@ -138,7 +142,7 @@ def verify_tree(tree: Path) -> dict[str, Any]:
                 sys.executable,
                 "scripts/narrative_release_audit.py",
                 "--output",
-                str(audit_dir / "WORLD_ENGINE_V550_NARRATIVE_AUDIT.json"),
+                str(audit_dir / "WORLD_ENGINE_V551_NARRATIVE_AUDIT.json"),
                 "--release",
                 RELEASE,
             ],
@@ -152,7 +156,7 @@ def verify_tree(tree: Path) -> dict[str, Any]:
                 "--output-dir",
                 str(audit_dir / "headless"),
                 "--seed",
-                "v550-package-month-gate",
+                "v551-package-month-gate",
                 "--horizon-days",
                 "30",
             ],
@@ -209,7 +213,7 @@ def main() -> int:
     source_commit = package_core.git_text("rev-parse", "HEAD")
     base_provenance = git_base_provenance()
     if not base_provenance["passed"]:
-        raise SystemExit("Required World Engine 5.4.0 Git ancestry could not be verified.")
+        raise SystemExit("Required World Engine 5.5.0 Git ancestry could not be verified.")
 
     files = package_core.tracked_files()
     tracked_names = {path.as_posix() for path in files}
@@ -245,7 +249,7 @@ def main() -> int:
         raise SystemExit("Source changed during packaging; incomplete ZIP removed.")
 
     handoff = {
-        "handoff_version": "WE550-HANDOFF-1.0",
+        "handoff_version": "WE551-HANDOFF-1.0",
         "release": RELEASE,
         "package": zip_path.name,
         "package_root": PACKAGE_ROOT,

@@ -288,7 +288,7 @@ def connection_diagnostics(public_url: str | None, api_key: str, schema_path: Pa
 class Launcher(tk.Tk):
     def __init__(self) -> None:
         super().__init__()
-        self.title("World Engine v5.5.0 — Action Connection Diagnostics")
+        self.title("World Engine v5.5.1 — Action Connection Diagnostics")
         self.geometry("860x720")
         self.minsize(720, 560)
         self.protocol("WM_DELETE_WINDOW", self.on_close)
@@ -316,7 +316,7 @@ class Launcher(tk.Tk):
 
     def _build_ui(self) -> None:
         pad = {"padx": 10, "pady": 6}
-        title = ttk.Label(self, text="World Engine v5.5.0", font=("Segoe UI", 18, "bold"))
+        title = ttk.Label(self, text="World Engine v5.5.1", font=("Segoe UI", 18, "bold"))
         title.pack(anchor="w", padx=16, pady=(16, 2))
         ttk.Label(self, text="Persistent world runtime + stable permanent HTTPS endpoint for GPT Actions").pack(anchor="w", padx=16, pady=(0, 10))
 

@@ -1,4 +1,4 @@
-"""Release verifier and full-package contract for World Engine 5.5.0."""
+"""Release verifier and full-package contract for World Engine 5.5.1."""
 
 from __future__ import annotations
 
@@ -11,9 +11,9 @@ from scripts import package_v550, release_verify_v550
 
 
 def test_v550_package_identity_and_manifest_are_exact() -> None:
-    assert package_v550.RELEASE == "5.5.0"
+    assert package_v550.RELEASE == "5.5.1"
     assert package_v550.PACKAGE_NAME == package_v550.PACKAGE_ROOT + ".zip"
-    assert package_v550.HANDOFF_NAME == "WORLD_ENGINE_V550_HANDOFF.json"
+    assert package_v550.HANDOFF_NAME == "WORLD_ENGINE_V551_HANDOFF.json"
     required = {
         "world_engine/spatial.py",
         "tests/test_v550_spatial.py",
@@ -23,6 +23,10 @@ def test_v550_package_identity_and_manifest_are_exact() -> None:
         "scripts/package_v550.py",
         "SPATIAL_CARTOGRAPHY_V550.md",
         "THIRD_PARTY_NOTICES_V550.md",
+        "CUSTOM_GPT_INSTRUCTIONS_V551.txt",
+        "tests/test_v551_chatgpt_contract_handoff.py",
+        "V5_5_1_CHANGELOG.md",
+        "BUGFIX_REPORT_V551.md",
     }
     assert required <= set(package_v550.V550_CRITICAL_FILES)
     assert all((package_v550.ROOT / item).is_file() for item in required)

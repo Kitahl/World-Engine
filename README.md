@@ -1,14 +1,14 @@
-# World Engine 5.5.0 — Authoritative Worlds in ChatGPT
+# World Engine 5.5.1 — Authoritative Worlds in ChatGPT
 
 World Engine is a persistent, deterministic tabletop-RPG backend with a standalone Windows Companion and an optional five-operation ChatGPT GPT Actions bridge. The engine owns canon, rules, random outcomes, player knowledge, progression, environment, economy, population, politics, actor agency, incidents, executable quests, and consequences. ChatGPT interprets intent and renders only authorized results.
 
-Version 5.5.0 keeps the ordinary game-style save lifecycle and adds `WESPACE-1.0`: new original worlds receive deterministic, persisted terrain, coasts, lakes, rivers, biomes, named natural features, up to 20 simulation-backed settlements, terrain-routed roads, distance-derived travel, and terrain-linked local settlement plans. The Companion renders those server-authoritative maps while old campaigns retain the compatible node view. The five-Action boundary, `WEGEN-2.0`, and `WE-DESKTOP-5.1.0` remain intact.
+Version 5.5.1 preserves the 5.5.0 spatial release and hardens the ChatGPT handoff. Ready bootstrap and resume responses now return an exact actor-scoped `context_only` `next_request`; the Companion rejects generated Action schemas missing any save-lifecycle mode; and the GPT instructions require schema preflight, valid namespace normalization, and advertised capabilities instead of guessed opening intents.
 
 ## Release contract
 
 | Component | Contract |
 | --- | --- |
-| Release | **5.5.0** |
+| Release | **5.5.1** |
 | SQLite schema | **26** |
 | Procedural generator | **WEGEN-2.0**; staged WEGEN-1.0/1.1/1.2 remain validatable |
 | PBEM boundary | **PBEM-2.2**, enforced on public turns |
@@ -34,7 +34,7 @@ START_WORLD_ENGINE.vbs
 
 Startup creates or reuses the private `.venv`, starts the loopback API, opens **one** standalone Companion window, and then prepares the optional HTTPS connection. The backend, tunnel, and supervisor run as hidden helpers; normal play does not open a separate launcher, music, or console window. `launcher.py` remains a diagnostic/manual compatibility tool if it is needed. A local game and Companion do **not** need a tunnel and remain usable if external connectivity is unavailable.
 
-Use `CUSTOM_GPT_INSTRUCTIONS_V550.txt` and the generated GPT Actions schema in GPT Builder. ChatGPT first calls `resolveTurn` with `mode="campaigns"`; Continue uses `mode="resume"`, while New Game uses `mode="new_game"` and then `mode="bootstrap"`. Bootstrap accepts a bounded creative brief, runs validated WEGEN-2.0 plus original WESPACE-1.0 generation, and returns the real starting actor.
+Use `CUSTOM_GPT_INSTRUCTIONS_V551.txt` and the generated GPT Actions schema in GPT Builder. Replace the old Action schema and click Update; its `resolveTurn.mode` enum must include `campaigns`, `new_game`, `resume`, and `bootstrap`. ChatGPT first lists saves; Continue resumes one, while New Game allocates and bootstraps one. A ready resume/bootstrap supplies the exact non-mutating request that opens the current scene.
 
 ## Maps and geography
 
@@ -90,7 +90,7 @@ Expansion batches are additive, revision-bound, namespace-isolated, and connecte
 
 ## Important files
 
-- `CUSTOM_GPT_INSTRUCTIONS_V550.txt` — active five-Action GPT behavior, save lifecycle, geography authority, and first-play contract
+- `CUSTOM_GPT_INSTRUCTIONS_V551.txt` — active five-Action GPT behavior, executable-schema preflight, save lifecycle, and first-scene handoff
 - `CUSTOM_GPT_INSTRUCTIONS_V510.txt` — retained historical behavior contract
 - `openapi_actions.json` — five-operation portable schema
 - `world_engine_companion.py` and `companion_ui/` — standalone desktop
@@ -104,7 +104,7 @@ Expansion batches are additive, revision-bound, namespace-isolated, and connecte
 - `SPATIAL_CARTOGRAPHY_V550.md` — spatial design, travel/scale contract, confidentiality, and canonical-import boundary
 - `THIRD_PARTY_NOTICES_V550.md` — adopted/rejected project and licensing record
 - `V5_5_0_CHANGELOG.md` — release changes
-- `WORLD_ENGINE_V550_HANDOFF.json` — generated package hashes and source/extracted verification evidence
+- `WORLD_ENGINE_V551_HANDOFF.json` — generated package hashes and source/extracted verification evidence
 
 ## Verification boundaries
 

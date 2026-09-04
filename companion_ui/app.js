@@ -1207,7 +1207,7 @@
   var CONNECTION_SUCCESS = {
     copy_gpt_instructions: "GPT instructions copied. Paste them into the GPT Instructions field.",
     copy_public_url: "Public URL copied.",
-    copy_action_schema: "Current Action schema copied. Replace the old schema in GPT Builder and click Update.",
+    copy_action_schema: "Current Action schema copied. Replace the old schema in GPT Builder, confirm its mode list includes resume, and click Update.",
     copy_world_engine_key: "World Engine access key copied. Paste it into the Bearer field.",
     diagnose: "The World Engine link is ready. Companion cannot inspect your private GPT Builder settings."
   };

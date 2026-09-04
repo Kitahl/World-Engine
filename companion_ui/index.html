@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="color-scheme" content="dark">
-  <title>World Engine 5.5.0 Companion</title>
+  <title>World Engine 5.5.1 Companion</title>
   <link rel="stylesheet" href="/app.css">
 </head>
 <body>
@@ -157,7 +157,7 @@
         <div class="settings-heading"><div><h3 id="gpt-settings-title">ChatGPT play</h3><p>Use your ChatGPT account and a Custom GPT. This is not a local chat client.</p></div><span class="settings-state" id="settings-gpt-status">Not set up</span></div>
         <button class="quiet-button" id="settings-gpt-setup" type="button">Set up</button>
       </section>
-      <section class="settings-section" aria-labelledby="about-settings-title"><h3 id="about-settings-title">About</h3><p><strong>World Engine 5.5.0 Companion</strong></p><p class="fine-print">The renderer accepts the player-safe WE-DESKTOP-5.1.0 projection plus optional WESPACE-1.0 maps. It never receives hidden facts, raw NPC cognition, credentials, or arbitrary files.</p></section>
+      <section class="settings-section" aria-labelledby="about-settings-title"><h3 id="about-settings-title">About</h3><p><strong>World Engine 5.5.1 Companion</strong></p><p class="fine-print">The renderer accepts the player-safe WE-DESKTOP-5.1.0 projection plus optional WESPACE-1.0 maps. It never receives hidden facts, raw NPC cognition, credentials, or arbitrary files.</p></section>
     </div>
   </dialog>
 
@@ -185,7 +185,7 @@
             <ol class="builder-checklist">
               <li><strong>Name</strong><span>World Engine</span></li>
               <li><strong>A. GPT Builder → Configure → Instructions</strong><span>Click this button, return to GPT Builder, click its Instructions box, and paste.</span><button class="quiet-button" data-connection-action="copy_gpt_instructions" type="button">A. Copy → paste in Instructions</button><small>The copied instructions tell ChatGPT to list your campaigns first, resume the selected game for Continue, bootstrap the empty save chosen by New Game, use the returned actor_id, and let World Engine own canon.</small></li>
-              <li><strong>B. GPT Builder → Configure → Actions → select the World Engine Action → Schema</strong><span>Click this button, return to the Action, click its Schema box, select all existing text, and paste. The server URL is already included.</span><button class="quiet-button" data-connection-action="copy_action_schema" type="button">B. Copy → paste in Action Schema</button></li>
+              <li><strong>B. GPT Builder → Configure → Actions → select the World Engine Action → Schema</strong><span>Click this button, return to the Action, click its Schema box, select all existing text, and paste. Click Update. The mode list must include campaigns, new_game, resume, and bootstrap; if resume is absent, the old schema is still installed. The server URL is already included.</span><button class="quiet-button" data-connection-action="copy_action_schema" type="button">B. Copy → paste in Action Schema</button></li>
               <li><strong>C. GPT Builder → Action → Authentication</strong><span>Click Authentication, choose API Key, choose Bearer, then click this button and paste into the API Key field.</span><button class="quiet-button" data-connection-action="copy_world_engine_key" type="button">C. Copy → paste in Bearer API Key</button><small>This is the World Engine player key—not an OpenAI API key. It is never displayed in Companion.</small></li>
             </ol>
             <output id="connection-output" class="result-box" aria-live="polite">Copy status appears here.</output>

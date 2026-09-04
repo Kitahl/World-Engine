@@ -31,7 +31,7 @@ engine = WorldEngine(DB_PATH)
 
 app = FastAPI(
     title="World Engine GPT Actions API",
-    version="5.5.0",
+    version="5.5.1",
     description=(
         "Persistent authoritative world/game-state API for the World Engine GPT, including the World Engine Turn Protocol (WETP-1.0), capability routing, a universal entity/relationship graph, knowledge provenance, a bounded context compiler, deterministic tabletop-RPG rules, WORLD/SCENE spatial layers, off-screen simulation, automatic image cues, persistent visual continuity, and a shadow-safe narrative director/dialogue/prose-quality compiler. "
         "ChatGPT normalizes intent and renders prose; this service owns facts, routing, context selection, mutations, narrative contracts, and audit records."
@@ -50,7 +50,7 @@ app.openapi = _openai_compatible_openapi
 
 bearer = HTTPBearer(auto_error=False)
 
-ENGINE_VERSION = "5.5.0"
+ENGINE_VERSION = "5.5.1"
 _BOOTSTRAP_LOCK = threading.Lock()
 
 _ENFORCE_PUBLIC_TURN_FIELDS = (
@@ -548,8 +548,24 @@ class AuthoringRequest(BaseModel):
 
 class TurnIntentRequest(BaseModel):
     intent_id: str | None = Field(default=None, description="Stable identifier within this turn; defaults to intent_1, intent_2, etc.")
-    type: str | None = Field(default=None, description="Friendly intent alias such as move, check, attack, interact, relation, fact, or advance_time.")
-    capability: str | None = Field(default=None, description="Explicit capability ID; takes precedence over type when supplied.")
+    type: str | None = Field(
+        default=None,
+        description=(
+            "Friendly alias from the live public contract, such as move, travel, "
+            "route, check, attack, interact, talk, dialogue, relationship, quest, "
+            "environment, economy, population, advance_time, combat_start, "
+            "combat_next, combat_end, progression, or image. Do not invent scene, "
+            "inspect, narrative, or setup aliases; opening or refreshing a scene "
+            "uses mode=context_only with an empty intents list."
+        ),
+    )
+    capability: str | None = Field(
+        default=None,
+        description=(
+            "Exact capability ID advertised by mode=capabilities; it takes precedence "
+            "over type. Never infer or invent a capability ID."
+        ),
+    )
     estimated_minutes: int | None = Field(
         default=None,
         strict=True,
@@ -616,7 +632,15 @@ class ResolveTurnRequest(BaseModel):
         "new_game",
         "resume",
         "bootstrap",
-    ] = "execute"
+    ] = Field(
+        default="execute",
+        description=(
+            "Use campaigns/new_game/resume/bootstrap for the save lifecycle. After "
+            "a ready resume or bootstrap, send its returned next_request exactly. "
+            "Use context_only with empty intents to open or refresh a playable scene; "
+            "never invent a scene-opening capability."
+        ),
+    )
     save_slot_id: str | None = Field(
         default=None,
         pattern=r"^[A-Za-z0-9_.:-]{1,100}$",
@@ -1169,6 +1193,19 @@ def _bootstrap_profile(setup: CampaignBootstrapRequest) -> dict[str, str]:
 _SAVE_LIFECYCLE_MODES = frozenset({"campaigns", "new_game", "resume"})
 
 
+def _context_only_next_request(campaign_id: str, actor_id: str) -> dict[str, Any]:
+    """Return an exact schema-valid, non-mutating handoff into playable context."""
+
+    return {
+        "mode": "context_only",
+        "campaign_id": campaign_id,
+        "actor_kind": "character",
+        "actor_id": actor_id,
+        "player_text": "",
+        "intents": [],
+    }
+
+
 def _save_slot_error(exc: Exception) -> HTTPException:
     """Translate local slot errors without exposing database implementation."""
 
@@ -1241,13 +1278,17 @@ def _resume_response(req: ResolveTurnRequest) -> dict[str, Any]:
         "next_mode": "context_only" if ready else "bootstrap",
     }
     if ready:
+        actor_id = str(character["id"])
         response.update(
             {
                 "actor_kind": "character",
-                "actor_id": character["id"],
+                "actor_id": actor_id,
                 "player_name": character.get("name"),
                 "location_id": character.get("location"),
                 "revision": slot["revision"],
+                "next_request": _context_only_next_request(
+                    str(slot["campaign_id"]), actor_id
+                ),
             }
         )
     return response
@@ -1340,6 +1381,7 @@ def _existing_bootstrap_result(req: ResolveTurnRequest) -> dict[str, Any] | None
         "location_id": actor.get("location"),
         "revision": int(campaign.get("revision", 0)),
         "next_mode": "context_only",
+        "next_request": _context_only_next_request(req.campaign_id, actor_id),
     }
 
 
@@ -1434,6 +1476,7 @@ def _bootstrap_campaign_locked(req: ResolveTurnRequest) -> dict[str, Any]:
             },
         },
         "next_mode": "context_only",
+        "next_request": _context_only_next_request(req.campaign_id, actor_id),
     }
 
 def _bootstrap_campaign(req: ResolveTurnRequest) -> dict[str, Any]:
