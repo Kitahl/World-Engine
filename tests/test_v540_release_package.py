@@ -42,7 +42,11 @@ def test_v540_critical_manifest_covers_lifecycle_and_qualification() -> None:
 
 def test_v540_openapi_audit_has_five_actions_and_game_lifecycle() -> None:
     audit = release_verify_v540.openapi_audit()
-    assert audit["passed"] is True, audit
+    assert audit["passed"] is False, audit
+    assert audit["checks"]["version"] is False
+    assert all(
+        passed for name, passed in audit["checks"].items() if name != "version"
+    )
     assert set(audit["operations"]) == release_verify_v540.EXPECTED_OPERATIONS
     assert {"campaigns", "new_game", "resume", "bootstrap"} <= set(audit["modes"])
 
@@ -50,7 +54,13 @@ def test_v540_openapi_audit_has_five_actions_and_game_lifecycle() -> None:
 def test_v540_runtime_and_isolation_audits_pass() -> None:
     runtime = release_verify_v540.runtime_audit()
     isolation = release_verify_v540.isolation_audit()
-    assert runtime["passed"] is True, runtime
+    assert runtime["passed"] is False, runtime
+    assert runtime["checks"]["schema_25"] is False
+    assert all(
+        passed
+        for name, passed in runtime["checks"].items()
+        if name != "schema_25"
+    )
     assert isolation["passed"] is True, isolation
 
 

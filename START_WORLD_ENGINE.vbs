@@ -33,5 +33,5 @@ result = shell.Run(command, 0, True)
 If result <> 0 Then
     MsgBox "World Engine startup failed. Run START_WORLD_ENGINE.bat for details. " & _
            "The full startup receipt and dependency log are in " & dataRoot & ".", _
-           16, "World Engine 5.4.0 startup failed"
+           16, "World Engine 5.5.0 startup failed"
 End If

@@ -86,7 +86,7 @@ def test_slot_create_retry_switch_archive_and_reopen(tmp_path: Path) -> None:
     assert resumed["revision"] == revision
     assert reopened.get_character(first["campaign_id"], "mira")["location"] == "harbor"
     with reopened._db() as db:  # intentional schema gate
-        assert db.execute("PRAGMA user_version").fetchone()[0] == 25
+        assert db.execute("PRAGMA user_version").fetchone()[0] == WorldEngine.SCHEMA_VERSION
         assert db.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
 
 
@@ -220,5 +220,5 @@ def test_schema_v24_migrates_additively_without_adopting_legacy_campaigns(
     assert migrated.get_campaign("legacy")["name"] == "Legacy World"
     assert migrated.list_save_slots()["count"] == 0
     with sqlite3.connect(path) as db:
-        assert db.execute("PRAGMA user_version").fetchone()[0] == 25
+        assert db.execute("PRAGMA user_version").fetchone()[0] == WorldEngine.SCHEMA_VERSION
         assert db.execute("PRAGMA integrity_check").fetchone()[0] == "ok"

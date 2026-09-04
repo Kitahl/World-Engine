@@ -1,15 +1,15 @@
-# World Engine 5.4.0 — ChatGPT First Play
+# World Engine 5.5.0 — Authoritative Worlds in ChatGPT
 
 World Engine is a persistent, deterministic tabletop-RPG backend with a standalone Windows Companion and an optional five-operation ChatGPT GPT Actions bridge. The engine owns canon, rules, random outcomes, player knowledge, progression, environment, economy, population, politics, actor agency, incidents, executable quests, and consequences. ChatGPT interprets intent and renders only authorized results.
 
-Version 5.4.0 adds ordinary game-style save slots and a public New Game/Continue lifecycle while preserving the five-Action boundary, `WEGEN-2.0`, and the `WE-DESKTOP-5.1.0` projection. New games allocate isolated campaign timelines, bootstrap a generated level-1 character, bind it to the selected save, and resume it after a process restart. Tests and schema exports are forced into disposable stores so they cannot create stale worlds in the player's live database.
+Version 5.5.0 keeps the ordinary game-style save lifecycle and adds `WESPACE-1.0`: new original worlds receive deterministic, persisted terrain, coasts, lakes, rivers, biomes, named natural features, up to 20 simulation-backed settlements, terrain-routed roads, distance-derived travel, and terrain-linked local settlement plans. The Companion renders those server-authoritative maps while old campaigns retain the compatible node view. The five-Action boundary, `WEGEN-2.0`, and `WE-DESKTOP-5.1.0` remain intact.
 
 ## Release contract
 
 | Component | Contract |
 | --- | --- |
-| Release | **5.4.0** |
-| SQLite schema | **25** |
+| Release | **5.5.0** |
+| SQLite schema | **26** |
 | Procedural generator | **WEGEN-2.0**; staged WEGEN-1.0/1.1/1.2 remain validatable |
 | PBEM boundary | **PBEM-2.2**, enforced on public turns |
 | Narrative packet/receipt | **NRP-1.2 / NQR-1.2** |
@@ -34,7 +34,13 @@ START_WORLD_ENGINE.vbs
 
 Startup creates or reuses the private `.venv`, starts the loopback API, opens **one** standalone Companion window, and then prepares the optional HTTPS connection. The backend, tunnel, and supervisor run as hidden helpers; normal play does not open a separate launcher, music, or console window. `launcher.py` remains a diagnostic/manual compatibility tool if it is needed. A local game and Companion do **not** need a tunnel and remain usable if external connectivity is unavailable.
 
-Use `CUSTOM_GPT_INSTRUCTIONS_V540.txt` and the generated GPT Actions schema in GPT Builder. ChatGPT first calls `resolveTurn` with `mode="campaigns"`; Continue uses `mode="resume"`, while New Game uses `mode="new_game"` and then `mode="bootstrap"`. Bootstrap accepts a bounded creative brief, runs validated WEGEN-2.0 generation, and returns the real starting actor.
+Use `CUSTOM_GPT_INSTRUCTIONS_V550.txt` and the generated GPT Actions schema in GPT Builder. ChatGPT first calls `resolveTurn` with `mode="campaigns"`; Continue uses `mode="resume"`, while New Game uses `mode="new_game"` and then `mode="bootstrap"`. Bootstrap accepts a bounded creative brief, runs validated WEGEN-2.0 plus original WESPACE-1.0 generation, and returns the real starting actor.
+
+## Maps and geography
+
+Open **Map** in the Companion during a new v5.5 game. The Regional view is generated from persisted terrain, named natural features, and route geometry; when the current settlement has a local plan, **Current local map** shows its terrain-linked footprint, streets, wards, lots, walls, water edge, and landmarks. Scale and generator provenance are displayed under the map.
+
+Published settings require an authorized canonical map pack. World Engine does not bundle Forgotten Realms/Sword Coast artwork or scraped coordinates, and it does not mislabel an original generated coast as an official Sword Coast map. See `SPATIAL_CARTOGRAPHY_V550.md` for the coordinate, travel, confidentiality, and import contract.
 
 ## Automatic external connection
 
@@ -84,7 +90,7 @@ Expansion batches are additive, revision-bound, namespace-isolated, and connecte
 
 ## Important files
 
-- `CUSTOM_GPT_INSTRUCTIONS_V540.txt` — active five-Action GPT behavior, save lifecycle, and first-play contract
+- `CUSTOM_GPT_INSTRUCTIONS_V550.txt` — active five-Action GPT behavior, save lifecycle, geography authority, and first-play contract
 - `CUSTOM_GPT_INSTRUCTIONS_V510.txt` — retained historical behavior contract
 - `openapi_actions.json` — five-operation portable schema
 - `world_engine_companion.py` and `companion_ui/` — standalone desktop
@@ -95,8 +101,10 @@ Expansion batches are additive, revision-bound, namespace-isolated, and connecte
 - `scripts/release_verify_v540.py` — active release verifier
 - `scripts/package_v540.py` — full source and clean-extracted package verifier
 - `V5_4_0_CHANGELOG.md` — release changes
-- `BUGFIX_REPORT_V540.md` — defects, safety, and verification report
-- `WORLD_ENGINE_V540_HANDOFF.json` — generated package hashes and source/extracted verification evidence
+- `SPATIAL_CARTOGRAPHY_V550.md` — spatial design, travel/scale contract, confidentiality, and canonical-import boundary
+- `THIRD_PARTY_NOTICES_V550.md` — adopted/rejected project and licensing record
+- `V5_5_0_CHANGELOG.md` — release changes
+- `WORLD_ENGINE_V550_HANDOFF.json` — generated package hashes and source/extracted verification evidence
 
 ## Verification boundaries
 

@@ -261,16 +261,21 @@ def main() -> int:
     if dirty:
         raise SystemExit("Refusing to package a dirty worktree. Commit and verify first.")
     source_commit = package_core.git_text("rev-parse", "HEAD")
+
+    # Prove source authority before asking Git for the package inventory. A
+    # cleanly extracted release deliberately has no .git directory; packager
+    # fail-closed tests must therefore exercise the ancestry gate without
+    # first dying in ``git ls-files``.
+    base_provenance = git_base_provenance()
+    if not base_provenance["passed"]:
+        raise SystemExit("Required World Engine 5.3.2 Git ancestry could not be verified.")
+
     files = package_core.tracked_files()
     tracked_names = {path.as_posix() for path in files}
     missing = sorted(set(CRITICAL_FILES) - tracked_names)
     if missing:
         raise SystemExit(f"Critical package inputs are not tracked: {missing}")
     hashes = {name: package_core.sha256_file(ROOT / name) for name in CRITICAL_FILES}
-
-    base_provenance = git_base_provenance()
-    if not base_provenance["passed"]:
-        raise SystemExit("Required World Engine 5.3.2 Git ancestry could not be verified.")
 
     source_verification = verify_tree(ROOT)
     if not source_verification["passed"]:

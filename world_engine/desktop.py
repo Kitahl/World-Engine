@@ -19,6 +19,7 @@ from .environment import EnvironmentKernel
 from .incidents import IncidentKernel
 from .population import PopulationKernel
 from .quests import QuestRuntimeKernel
+from .spatial import project_spatial_map_db
 
 try:
     from .politics import PoliticsKernel
@@ -882,6 +883,50 @@ class DesktopProjectionKernel:
             )
             location = self._safe_location(location_row)
             world_map = self._safe_map(db, location_id)
+            spatial_map = project_spatial_map_db(
+                db,
+                self.campaign_id,
+                known_location_ids={
+                    str(row["id"])
+                    for row in world_map["locations"]
+                    if isinstance(row, Mapping) and row.get("id")
+                },
+                current_location_id=location_id,
+            )
+            if spatial_map.get("available"):
+                # Adapt the backend's flat, already-declassified render result
+                # to the Companion's WESPACE image-only contract. SVG remains
+                # text until the UI assigns it to an isolated <img> data URL.
+                regional = {
+                    "svg_text": spatial_map["regional_svg"],
+                    "locations": list(spatial_map.get("locations") or []),
+                    "routes": list(spatial_map.get("routes") or []),
+                    **dict(spatial_map.get("regional_metadata") or {}),
+                }
+                spatial_ui: dict[str, Any] = {
+                    "contract": spatial_map["contract"],
+                    "available": True,
+                    "atlas_id": spatial_map.get("atlas_id"),
+                    "regional": regional,
+                    "locations": regional["locations"],
+                    "current_location_id": spatial_map.get("current_location_id"),
+                }
+                if spatial_map.get("local_svg") and spatial_map.get("current_location_id"):
+                    current_name = next(
+                        (
+                            item.get("name")
+                            for item in regional["locations"]
+                            if item.get("id") == spatial_map["current_location_id"]
+                        ),
+                        None,
+                    )
+                    spatial_ui["selected_local"] = {
+                        "svg_text": spatial_map["local_svg"],
+                        "location_id": spatial_map["current_location_id"],
+                        "name": current_name,
+                        **dict(spatial_map.get("local_metadata") or {}),
+                    }
+                world_map["spatial"] = spatial_ui
             local_npcs = self._safe_local_npcs(db, location_id)
             factions = self._safe_factions(db, local_npcs)
             quests = self._safe_quests(db, player_id)

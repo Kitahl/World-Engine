@@ -73,6 +73,21 @@ _BIOME_NEIGHBORS = {
     "desert": ("plains", "coast", "desert"),
     "tundra": ("forest", "highlands", "tundra"),
 }
+_SPATIAL_BIOME_TO_WORLD = {
+    "ocean": "coast",
+    "coast": "coast",
+    "beach": "coast",
+    "desert": "desert",
+    "plains": "plains",
+    "forest": "forest",
+    "swamp": "wetlands",
+    "hills": "highlands",
+    "mountain": "highlands",
+    "tundra": "tundra",
+    "snow": "tundra",
+    "river": "wetlands",
+    "lake": "wetlands",
+}
 
 
 def _canonical_bytes(value: Any) -> bytes:
@@ -177,6 +192,7 @@ class ProceduralWorldGenerator:
         mode: str = "bootstrap",
         anchor_location_id: str | None = None,
         profile: Mapping[str, Any] | None = None,
+        spatial_spec: Mapping[str, Any] | None = None,
     ) -> dict[str, Any]:
         if mode not in {"bootstrap", "expansion"}:
             raise ValueError("mode must be bootstrap or expansion")
@@ -193,6 +209,12 @@ class ProceduralWorldGenerator:
             raise ValueError("bootstrap generation cannot use an existing-world anchor")
         if mode == "expansion" and normalized_anchor is None:
             raise ValueError("expansion generation requires an existing-world anchor")
+        if mode != "bootstrap" and spatial_spec is not None:
+            # WESPACE-1.0 promotion replaces one complete atlas atomically. An
+            # expansion-only atlas would otherwise discard the established map,
+            # so partial spatial expansion remains closed until an explicit
+            # atlas-merge contract exists.
+            raise ValueError("spatial generation currently requires bootstrap mode")
         prefix = normalized_namespace + "__"
 
         locations: list[dict[str, Any]] = []
@@ -1016,6 +1038,140 @@ class ProceduralWorldGenerator:
                 **({"player_concept": normalized_profile["player_concept"]} if "player_concept" in normalized_profile else {}),
             }
 
+        # WESPACE is deliberately opt-in at this low-level seam. Existing code
+        # which calls ``generate`` without a spatial spec therefore receives the
+        # byte-for-byte WEGEN-2.0 payload it received before v5.5. Public New
+        # Game opts in explicitly in app.py.
+        if spatial_spec is not None:
+            if not isinstance(spatial_spec, Mapping):
+                raise TypeError("spatial_spec must be an object")
+            spec = dict(spatial_spec)
+            spatial_mode = str(spec.get("mode", "original")).strip().lower()
+            from .spatial import build_original_world, import_canonical_pack
+
+            if spatial_mode == "original":
+                unknown = sorted(
+                    set(spec)
+                    - {"mode", "width", "height", "miles_per_unit", "config"}
+                )
+                if unknown:
+                    raise ValueError(
+                        "unknown original spatial spec keys: " + ", ".join(unknown)
+                    )
+                built = build_original_world(
+                    payload["locations"],
+                    seed=normalized_seed,
+                    namespace=normalized_namespace,
+                    width=int(spec.get("width", 96)),
+                    height=int(spec.get("height", 64)),
+                    miles_per_unit=float(spec.get("miles_per_unit", 5.0)),
+                    config=spec.get("config"),
+                )
+                payload["locations"] = built["locations"]
+                payload["location_links"] = built["location_links"]
+                spatial_package = built["spatial"]
+            elif spatial_mode == "canonical":
+                unknown = sorted(set(spec) - {"mode", "pack", "trusted_sha256"})
+                if unknown:
+                    raise ValueError(
+                        "unknown canonical spatial spec keys: " + ", ".join(unknown)
+                    )
+                pack = spec.get("pack")
+                trusted_sha256 = spec.get("trusted_sha256")
+                if not isinstance(pack, Mapping) or not isinstance(trusted_sha256, str) or not trusted_sha256.strip():
+                    raise ValueError(
+                        "canonical spatial generation requires a trusted pack and trusted_sha256"
+                    )
+                spatial_package = import_canonical_pack(
+                    pack, trusted_sha256=trusted_sha256.strip().lower()
+                )
+                generated_ids = {str(row["id"]) for row in payload["locations"]}
+                spatial_ids = {
+                    str(place["location_id"])
+                    for place in spatial_package["places"]
+                }
+                if spatial_ids != generated_ids:
+                    raise ValueError(
+                        "canonical spatial pack must cover exactly the generated location IDs"
+                    )
+                place_by_id = {
+                    str(place["location_id"]): place
+                    for place in spatial_package["places"]
+                }
+                for location in payload["locations"]:
+                    place = place_by_id[str(location["id"])]
+                    location["name"] = place["name"]
+                    location["description"] = place["description"]
+                    location["region"] = place["region"]
+                    location["x"] = place["x_miles"]
+                    location["y"] = place["y_miles"]
+                payload["location_links"] = [
+                    {
+                        "from_id": route["from_id"],
+                        "to_id": route["to_id"],
+                        "travel_hours": route["travel_hours"],
+                        "road_quality": route["road_quality"],
+                        "bidirectional": route["bidirectional"],
+                        "metadata": {
+                            "spatial_contract": spatial_package["contract"],
+                            "spatial_route_id": route["id"],
+                            "distance_miles": route["distance_miles"],
+                            "crossings": route["crossings"],
+                            "transport_mode": (
+                                "mixed" if route["crossings"] else "road"
+                            ),
+                        },
+                    }
+                    for route in spatial_package["routes"]
+                ]
+            else:
+                raise ValueError("spatial_spec.mode must be original or canonical")
+
+            map_biomes = {
+                str(place["location_id"]): str(place["biome"]).lower()
+                for place in spatial_package["places"]
+            }
+            for location in payload["locations"]:
+                location_id = str(location["id"])
+                terrain_biome = map_biomes[location_id]
+                if terrain_biome not in _SPATIAL_BIOME_TO_WORLD:
+                    raise ValueError(
+                        f"unsupported spatial terrain biome: {terrain_biome}"
+                    )
+                world_biome = _SPATIAL_BIOME_TO_WORLD[terrain_biome]
+                state = dict(location.get("state") or {})
+                state["biome"] = world_biome
+                state["terrain_biome"] = terrain_biome
+                location["state"] = state
+                if spatial_mode == "original":
+                    location["region"] = _BIOME_REGION[world_biome]
+                    location["description"] = (
+                        f"{location['name']} is a generated {world_biome} "
+                        "settlement and travel anchor."
+                    )
+                tags = [
+                    str(tag)
+                    for tag in location.get("tags") or []
+                    if str(tag) not in _BIOMES
+                    and str(tag) not in _SPATIAL_BIOME_TO_WORLD
+                ]
+                tags.extend((world_biome, f"terrain:{terrain_biome}"))
+                location["tags"] = list(dict.fromkeys(tags))
+            for climate in payload["climates"]:
+                terrain_biome = map_biomes[str(climate["scope_id"])]
+                world_biome = _SPATIAL_BIOME_TO_WORLD[terrain_biome]
+                climate["climate"] = _BIOME_CLIMATE[world_biome]
+                climate_state = dict(climate.get("state") or {})
+                climate_state["biome"] = world_biome
+                climate_state["terrain_biome"] = terrain_biome
+                climate["state"] = climate_state
+            payload["spatial"] = spatial_package
+            if mode == "bootstrap":
+                payload["world_bible"]["spatial_contract"] = str(
+                    spatial_package.get("contract", "")
+                )
+                payload["world_bible"]["spatial_mode"] = spatial_mode
+
         generation_core = {
             "contract_version": self.contract_version,
             "seed": normalized_seed,
@@ -1040,6 +1196,12 @@ class ProceduralWorldGenerator:
             "payload_digest": _digest(payload),
             "content_digest": content_digest,
         }
+        if spatial_spec is not None:
+            manifest["spatial"] = {
+                "contract": str(payload["spatial"].get("contract", "")),
+                "mode": str(payload["spatial"].get("mode", "")),
+                "digest": str(payload["spatial"].get("digest", "")),
+            }
         payload["_generation"] = {
             "contract_version": self.contract_version,
             "seed": normalized_seed,

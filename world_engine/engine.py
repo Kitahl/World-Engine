@@ -43,6 +43,11 @@ from .quests import QUEST_SCHEMA, QuestRuntimeKernel
 from .rules import RULES_SCHEMA, RulesKernel
 from .save_slots import SaveSlotKernel, install_save_slot_schema_db
 from .simulation import SIM_SCHEMA, SimulationKernel, record_relationship_event
+from .spatial import (
+    SPATIAL_SCHEMA_STAGE,
+    WESPACE_VERSION,
+    install_spatial_schema_db,
+)
 from .turn_router import TURN_ROUTER_SCHEMA, TurnRouter
 from .world_layers import LAYER_SCHEMA, WorldLayerKernel, apply_succession
 from .world_systems import WORLD_SYSTEMS_SCHEMA, WorldSystemsKernel
@@ -191,9 +196,10 @@ class WorldEngine:
     # economy, and population donors into ordered schema stages 18..20.
     # Stages 21..24 converge the event/incident spine, politics, agency, and
     # executable quest runtime. Stage 25 adds user-facing save-slot lifecycle
-    # metadata without duplicating authoritative campaign state. Additive schemas are always installed, so a
+    # metadata without duplicating authoritative campaign state. Stage 26 adds
+    # authoritative, multi-scale spatial/cartographic state. Additive schemas are always installed, so a
     # partially upgraded database cannot skip a domain merely due to user_version.
-    SCHEMA_VERSION = 25
+    SCHEMA_VERSION = 26
 
     def __init__(self, db_path: str | Path, rng: random.Random | None = None):
         self.db_path = Path(db_path)
@@ -605,6 +611,7 @@ class WorldEngine:
             self._execute_script_db(db, NARRATIVE_SCHEMA)
             install_companion_schema_db(db, int(datetime.now(timezone.utc).timestamp()))
             install_save_slot_schema_db(db)
+            install_spatial_schema_db(db)
             self._execute_script_db(
                 db,
                 """
@@ -904,6 +911,28 @@ class WorldEngine:
                        applied_at=excluded.applied_at,
                        details_json=excluded.details_json""",
                 (now,),
+            )
+            db.execute(
+                """INSERT INTO we42_schema_features(feature_id,feature_version,applied_at,details_json)
+                   VALUES('authoritative_spatial_cartography',?,?,?)
+                   ON CONFLICT(feature_id) DO UPDATE SET
+                       feature_version=excluded.feature_version,
+                       applied_at=excluded.applied_at,
+                       details_json=excluded.details_json""",
+                (
+                    WESPACE_VERSION,
+                    now,
+                    self._dumps(
+                        {
+                            "schema_stage": SPATIAL_SCHEMA_STAGE,
+                            "contract": WESPACE_VERSION,
+                            "multi_scale": True,
+                            "deterministic_original_worlds": True,
+                            "trusted_canonical_import": True,
+                            "fog_safe_projection": True,
+                        }
+                    ),
+                ),
             )
             db.execute(f"PRAGMA user_version = {self.SCHEMA_VERSION}")
 
@@ -3855,6 +3884,7 @@ class WorldEngine:
         mode: str = "bootstrap",
         anchor_location_id: str | None = None,
         profile: dict[str, Any] | None = None,
+        spatial_spec: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """Generate a deterministic authoring payload without touching the database."""
         return ProceduralWorldGenerator().generate(
@@ -3864,6 +3894,7 @@ class WorldEngine:
             mode=mode,
             anchor_location_id=anchor_location_id,
             profile=profile,
+            spatial_spec=spatial_spec,
         )
 
     def stage_generated_world(
@@ -3878,6 +3909,7 @@ class WorldEngine:
         anchor_location_id: str | None = None,
         expected_revision: int | None = None,
         profile: dict[str, Any] | None = None,
+        spatial_spec: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """Generate and stage only; validation, dry-run, and promotion stay explicit."""
         if mode == "expansion" and anchor_location_id is None:
@@ -3896,6 +3928,7 @@ class WorldEngine:
             mode=mode,
             anchor_location_id=anchor_location_id,
             profile=profile,
+            spatial_spec=spatial_spec,
         )
         batch = AuthoringKernel(self).stage_generated(
             campaign_id,

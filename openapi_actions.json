@@ -3,7 +3,7 @@
   "info": {
     "title": "World Engine GPT Actions API",
     "description": "Persistent authoritative world/game-state API for the World Engine GPT, including the World Engine Turn Protocol (WETP-1.0), capability routing, a universal entity/relationship graph, knowledge provenance, a bounded context compiler, deterministic tabletop-RPG rules, WORLD/SCENE spatial layers, off-screen simulation, automatic image cues, persistent visual continuity, and a shadow-safe narrative director/dialogue/prose-quality compiler. ChatGPT normalizes intent and renders prose; this service owns facts, routing, context selection, mutations, narrative contracts, and audit records.",
-    "version": "5.4.0"
+    "version": "5.5.0"
   },
   "paths": {
     "/api/turn": {
@@ -253,7 +253,7 @@
         "properties": {
           "location_count": {
             "type": "integer",
-            "maximum": 8.0,
+            "maximum": 20.0,
             "minimum": 3.0,
             "title": "Location Count",
             "default": 6
@@ -383,6 +383,16 @@
               }
             ],
             "title": "Player Concept"
+          },
+          "spatial_mode": {
+            "type": "string",
+            "enum": [
+              "original",
+              "canonical"
+            ],
+            "title": "Spatial Mode",
+            "description": "Generate a new deterministic authoritative atlas by default. Canonical mode is reserved for a separately trusted, hash-pinned data pack and fails closed through this public bootstrap surface.",
+            "default": "original"
           },
           "config": {
             "$ref": "#/components/schemas/CampaignBootstrapConfig"

@@ -6,7 +6,7 @@
   var initialized = false;
   var activeOverlay = null;
   var overlayOpener = null;
-  var mapView = { scale: 1, x: 0, y: 0, selectedId: null };
+  var mapView = { scale: 1, x: 0, y: 0, selectedId: null, authoritativeLevel: "regional" };
   var requestGeneration = 0;
   var appliedGeneration = -1;
   var appliedSequence = -1;
@@ -662,10 +662,148 @@
     g.fillRect(0, 0, W, H);
   }
 
+  /* WESPACE-1.0 is deliberately an image-only boundary. SVG is supplied by
+     the engine as an already-projected, player-safe artifact. It is never
+     parsed or injected into the Companion DOM; an <img> gives it no DOM
+     privileges and prevents a map pack from becoming executable UI. */
+  function spatialSvgSource(value) {
+    var map = safeObject(value);
+    var supplied = String(map.svg_data_url || "").trim();
+    if (/^data:image\/svg\+xml(?:;[^,]*)?,/i.test(supplied)) { return supplied; }
+    var text = String(map.svg_text || "");
+    if (!text) { return ""; }
+    return "data:image/svg+xml;charset=utf-8," + encodeURIComponent(text);
+  }
+
+  function spatialMapPayload(data) {
+    var world = safeObject(safeObject(data).world_map);
+    var candidates = [safeObject(world.spatial), safeObject(safeObject(data).spatial_map)];
+    for (var index = 0; index < candidates.length; index += 1) {
+      var candidate = candidates[index];
+      var contract = String(candidate.contract || candidate.schema || "");
+      if (contract === "WESPACE-1.0" && spatialSvgSource(candidate.regional)) { return candidate; }
+    }
+    return null;
+  }
+
+  function spatialLocations(spatial, world) {
+    var regional = safeObject(spatial.regional);
+    var candidates = [regional.locations, regional.places, spatial.locations, safeObject(world).locations];
+    for (var index = 0; index < candidates.length; index += 1) {
+      var values = safeArray(candidates[index]).filter(function (place) {
+        return safeObject(place).id !== undefined && safeObject(place).id !== null;
+      });
+      if (values.length) { return values; }
+    }
+    return [];
+  }
+
+  function spatialLocalForSelection(spatial, selectedId) {
+    var local = safeObject(spatial.selected_local);
+    if (!spatialSvgSource(local)) { return null; }
+    if (local.location_id !== undefined && String(local.location_id) !== String(selectedId)) { return null; }
+    return local;
+  }
+
+  function spatialMapDetails(map, level) {
+    var details = [];
+    if (level === "local") {
+      if (Number.isFinite(Number(map.width_m)) && Number.isFinite(Number(map.height_m))) {
+        details.push("Extent: " + numberText(map.width_m) + " m × " + numberText(map.height_m) + " m");
+      }
+      if (Number.isFinite(Number(map.meters_per_unit))) {
+        details.push("Scale: " + numberText(map.meters_per_unit) + " m/unit");
+      }
+    } else {
+      if (map.extent !== undefined && map.extent !== null && String(map.extent).trim()) {
+        details.push("Extent: " + String(map.extent));
+      }
+      if (map.unit !== undefined && map.unit !== null && String(map.unit).trim()) {
+        details.push("Scale unit: " + String(map.unit));
+      }
+      if (Number.isFinite(Number(map.width)) && Number.isFinite(Number(map.height))) {
+        details.push("Canvas: " + numberText(map.width) + " × " + numberText(map.height));
+      }
+    }
+    if (map.provenance !== undefined && map.provenance !== null && String(map.provenance).trim()) {
+      details.push("Provenance: " + String(map.provenance));
+    }
+    return details;
+  }
+
+  function renderAuthoritativeMap(data, spatial) {
+    var root = byId("map-dialog-content");
+    var world = safeObject(data.world_map);
+    var locations = spatialLocations(spatial, world);
+    var knownIds = locations.map(function (place) { return String(place.id); });
+    if (knownIds.indexOf(String(mapView.selectedId)) === -1) {
+      mapView.selectedId = String(world.current_location_id || locations[0] && locations[0].id || "");
+    }
+    var regional = safeObject(spatial.regional);
+    var selectedLocal = spatialLocalForSelection(spatial, mapView.selectedId);
+    if (mapView.authoritativeLevel === "local" && !selectedLocal) { mapView.authoritativeLevel = "regional"; }
+
+    var controls = node("div", "spatial-map-controls");
+    controls.setAttribute("role", "group");
+    controls.setAttribute("aria-label", "Authoritative map scale");
+    function mapLevelButton(level, label) {
+      var button = node("button", "map-location-button", label);
+      button.type = "button";
+      button.setAttribute("aria-pressed", String(mapView.authoritativeLevel === level));
+      button.addEventListener("click", function () {
+        mapView.authoritativeLevel = level;
+        renderMap(data);
+      });
+      return button;
+    }
+    controls.appendChild(mapLevelButton("regional", "Regional map"));
+    if (selectedLocal) { controls.appendChild(mapLevelButton("local", "Current local map")); }
+    root.appendChild(controls);
+
+    var activeMap = mapView.authoritativeLevel === "local" ? selectedLocal : regional;
+    var level = mapView.authoritativeLevel;
+    var frame = node("figure", "authoritative-map-frame");
+    var image = node("img", "authoritative-map-image");
+    image.src = spatialSvgSource(activeMap);
+    image.alt = level === "local"
+      ? "Authoritative local map of " + String(activeMap.name || "the current location")
+      : "Authoritative regional map";
+    image.setAttribute("data-map-contract", "WESPACE-1.0");
+    frame.appendChild(image);
+    var caption = node("figcaption", "fine-print");
+    caption.textContent = spatialMapDetails(activeMap, level).join(" · ") || "Authoritative map supplied by the World Engine.";
+    frame.appendChild(caption);
+    root.appendChild(frame);
+
+    var locationList = node("div", "map-location-list");
+    locationList.setAttribute("aria-label", "Player-known locations");
+    locations.forEach(function (place) {
+      var button = node("button", "map-location-button", String(place.name || "Known location"));
+      button.type = "button";
+      button.setAttribute("aria-pressed", String(place.id) === mapView.selectedId ? "true" : "false");
+      button.addEventListener("click", function () {
+        mapView.selectedId = String(place.id);
+        mapView.authoritativeLevel = "regional";
+        renderMap(data);
+      });
+      locationList.appendChild(button);
+    });
+    if (locations.length) {
+      root.appendChild(locationList);
+    } else {
+      root.appendChild(node("p", "fine-print", "No player-known location list was supplied with this map."));
+    }
+  }
+
   function renderMap(data) {
     var root = byId("map-dialog-content");
     clear(root);
     var world = safeObject(data.world_map);
+    var spatial = spatialMapPayload(data);
+    if (spatial) {
+      renderAuthoritativeMap(data, spatial);
+      return;
+    }
     var locations = safeArray(world.locations);
     if (!locations.length) {
       root.appendChild(emptyState("No player-known map", "Only current and explicitly public-map locations can appear."));

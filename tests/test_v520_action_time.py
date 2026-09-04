@@ -111,6 +111,19 @@ def test_canonical_route_default_and_idempotent_replay(engine: WorldEngine) -> N
         }], idempotency_key="route-once")
 
 
+def test_fractional_canonical_route_rounds_elapsed_time_up(engine: WorldEngine) -> None:
+    engine.save_location_link("c", "a", "b", 72.88748206)
+    before = engine.get_campaign("c")["world_time"]
+
+    result = _resolve(engine, [{"type": "move", "parameters": {"destination": "b"}}])
+
+    after = engine.get_campaign("c")["world_time"]
+    entry = result["action_time"]["entries"][0]
+    assert entry["default_minutes"] == 4_374
+    assert entry["planned_minutes"] == entry["applied_minutes"] == 4_374
+    assert _minutes_between(before, after) == 4_374
+
+
 def test_llm_estimate_within_route_band_is_authorized(engine: WorldEngine) -> None:
     before = engine.get_campaign("c")["world_time"]
     result = _resolve(engine, [{

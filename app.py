@@ -20,6 +20,7 @@ from world_engine.action_time import MAX_PLAYER_TIME_ADVANCE_MINUTES
 from world_engine.turn_router import PUBLIC_RULES_GENERIC_OPERATIONS
 from world_engine.openapi_compat import ensure_object_properties, mark_actions_non_consequential
 from world_engine.public_projection import attach_turn_directives as _attach_turn_directives
+from world_engine.spatial import WESPACE_VERSION
 
 ROOT = Path(__file__).resolve().parent
 PERSISTENT_DATA_DIR = persistent_data_dir()
@@ -30,7 +31,7 @@ engine = WorldEngine(DB_PATH)
 
 app = FastAPI(
     title="World Engine GPT Actions API",
-    version="5.4.0",
+    version="5.5.0",
     description=(
         "Persistent authoritative world/game-state API for the World Engine GPT, including the World Engine Turn Protocol (WETP-1.0), capability routing, a universal entity/relationship graph, knowledge provenance, a bounded context compiler, deterministic tabletop-RPG rules, WORLD/SCENE spatial layers, off-screen simulation, automatic image cues, persistent visual continuity, and a shadow-safe narrative director/dialogue/prose-quality compiler. "
         "ChatGPT normalizes intent and renders prose; this service owns facts, routing, context selection, mutations, narrative contracts, and audit records."
@@ -49,7 +50,7 @@ app.openapi = _openai_compatible_openapi
 
 bearer = HTTPBearer(auto_error=False)
 
-ENGINE_VERSION = "5.4.0"
+ENGINE_VERSION = "5.5.0"
 _BOOTSTRAP_LOCK = threading.Lock()
 
 _ENFORCE_PUBLIC_TURN_FIELDS = (
@@ -565,7 +566,7 @@ class TurnIntentRequest(BaseModel):
 class CampaignBootstrapConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    location_count: int = Field(default=6, ge=3, le=8)
+    location_count: int = Field(default=6, ge=3, le=20)
     faction_count: int = Field(default=3, ge=2, le=4)
     npcs_per_faction: int = Field(default=2, ge=1, le=3)
     resource_count: int = Field(default=6, ge=1, le=10)
@@ -585,6 +586,14 @@ class CampaignBootstrapRequest(BaseModel):
     magic: str | None = Field(default=None, min_length=1, max_length=120)
     player_name: str | None = Field(default=None, min_length=1, max_length=120)
     player_concept: str | None = Field(default=None, min_length=1, max_length=500)
+    spatial_mode: Literal["original", "canonical"] = Field(
+        default="original",
+        description=(
+            "Generate a new deterministic authoritative atlas by default. "
+            "Canonical mode is reserved for a separately trusted, hash-pinned "
+            "data pack and fails closed through this public bootstrap surface."
+        ),
+    )
     config: CampaignBootstrapConfig = Field(default_factory=CampaignBootstrapConfig)
 
 
@@ -1306,6 +1315,8 @@ def _existing_bootstrap_result(req: ResolveTurnRequest) -> dict[str, Any] | None
     expected = {
         "generation_seed": setup.seed,
         "generation_namespace": setup.namespace,
+        "spatial_contract": WESPACE_VERSION,
+        "spatial_mode": setup.spatial_mode,
         **{key: value for key, value in profile.items() if key != "player_name"},
     }
     if any(str(bible.get(key, "")) != str(value) for key, value in expected.items()):
@@ -1336,6 +1347,11 @@ def _bootstrap_campaign_locked(req: ResolveTurnRequest) -> dict[str, Any]:
     setup = req.campaign_setup
     if setup is None:
         raise HTTPException(status_code=422, detail="CAMPAIGN_SETUP_REQUIRED")
+    if setup.spatial_mode == "canonical":
+        # Official/canonical setting geometry must come through the trusted
+        # authoring import seam with a verified digest. The public bootstrap
+        # request deliberately cannot smuggle an arbitrary map pack into the DB.
+        raise HTTPException(status_code=422, detail="TRUSTED_CANONICAL_PACK_REQUIRED")
     engine.ensure_campaign(req.campaign_id, setup.title or "World Engine Campaign")
     existing = _existing_bootstrap_result(req)
     if existing is not None:
@@ -1354,6 +1370,7 @@ def _bootstrap_campaign_locked(req: ResolveTurnRequest) -> dict[str, Any]:
                 "namespace": setup.namespace,
                 "config": config,
                 "profile": profile,
+                "spatial_mode": setup.spatial_mode,
             },
             sort_keys=True,
             separators=(",", ":"),
@@ -1371,6 +1388,7 @@ def _bootstrap_campaign_locked(req: ResolveTurnRequest) -> dict[str, Any]:
             mode="bootstrap",
             expected_revision=current_revision,
             profile=profile,
+            spatial_spec={"mode": setup.spatial_mode},
         )
     except (KeyError, TypeError, ValueError) as exc:
         ready = _existing_bootstrap_result(req)

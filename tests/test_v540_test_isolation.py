@@ -8,6 +8,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+from world_engine import WorldEngine
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -76,7 +77,7 @@ def test_plain_app_import_does_not_create_default_campaign(tmp_path: Path) -> No
     )
     assert completed.returncode == 0, completed.stdout + completed.stderr
     evidence = json.loads(completed.stdout.strip().splitlines()[-1])
-    assert evidence == {"campaigns": 0, "schema": 25}
+    assert evidence == {"campaigns": 0, "schema": WorldEngine.SCHEMA_VERSION}
 
 
 def test_openapi_export_binds_app_to_disposable_state_before_import() -> None:
@@ -85,4 +86,3 @@ def test_openapi_export_binds_app_to_disposable_state_before_import() -> None:
     import_index = source.index("from app import app")
     assert temp_index < import_index
     assert 'os.environ["WORLD_ENGINE_DB"]' in source[temp_index:import_index]
-

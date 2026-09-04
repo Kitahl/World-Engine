@@ -475,7 +475,9 @@ class Qualification:
                 "travel persisted location",
                 api.engine.get_character(campaign_id, actor_id)["location"] == destination,
             )
-            expected_travel_minutes = round(float(links[0]["travel_hours"]) * 60)
+            # Match the action-time contract exactly: partial minutes are
+            # conservative elapsed time, so canonical route duration rounds up.
+            expected_travel_minutes = math.ceil(float(links[0]["travel_hours"]) * 60)
             self.check_minutes("travel used the generated route duration", travel, expected_travel_minutes)
 
             remote_dialogue = self.turn(

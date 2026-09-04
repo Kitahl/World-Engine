@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 import world_engine_permanent_endpoint as endpoint
 import world_engine_startup as startup
-from scripts import release_verify_v510 as release_verify
+from scripts import release_verify_v550 as release_verify
 
 VALID_TOKEN_A = "2abcdefghijk_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
 VALID_TOKEN_B = "3abcdefghijk_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
@@ -382,11 +382,12 @@ class AutomaticStartupTests(unittest.TestCase):
         self.assertIn("rejected", instructions)
 
     def test_release_verifier_audits_active_release_instructions(self):
-        result = release_verify.source_audit()
+        result = release_verify.identity_audit()
         self.assertTrue(result["passed"])
-        self.assertEqual("CUSTOM_GPT_INSTRUCTIONS_V510.txt", result["active_instruction_file"])
-        self.assertEqual([], result["missing_active_instruction_markers"])
-        self.assertEqual(64, len(result["active_instruction_sha256"]))
+        self.assertEqual("5.5.0", result["release"])
+        self.assertEqual([], result["missing_files"])
+        self.assertTrue(result["checks"]["active_instruction"])
+        self.assertEqual(64, len(result["instruction_sha256"]))
 
     def test_ngrok_uses_pinned_microsoft_store_distribution(self):
         command = endpoint.NGROK_WINDOWS_INSTALL_COMMAND
@@ -411,7 +412,7 @@ class AutomaticStartupTests(unittest.TestCase):
         self.assertTrue((root / "INSTALL_PERMANENT_ENDPOINT_V399.py").is_file())
         self.assertIn(r".venv\Scripts\python.exe", companion)
         self.assertNotRegex(companion, r"(?mi)^python\s+scripts\\companion_worker\.py")
-        self.assertIn("World Engine 5.4.0", default_endpoint)
+        self.assertIn("World Engine 5.5.0", default_endpoint)
         self.assertIn("World Engine 5.3.2 permanent endpoint installer", legacy_installer)
 
 

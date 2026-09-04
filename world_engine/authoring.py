@@ -23,6 +23,7 @@ from .procedural import (
 from .quests import QuestRuntimeKernel
 from .rules import RulesKernel
 from .simulation import CADENCE_SECONDS, TARGETS
+from .spatial import promote_spatial_package_db, validate_spatial_package
 from .world_systems import weather_weight_validation_errors
 
 if TYPE_CHECKING:
@@ -135,7 +136,10 @@ _ALLOWED_RECIPE_KINDS = {"craft", "alchemy", "smith", "cook", "trap", "harvest",
 _ALLOWED_CLIMATES = {"temperate", "coastal", "arid", "tropical", "arctic", "alpine"}
 _ALLOWED_SEASONS = {"spring", "summer", "autumn", "fall", "winter"}
 _GENERATED_CLIMATE_FIELDS = {"scope_type", "scope_id", "climate", "season", "weather_weights", "state"}
-_GENERATED_CLIMATE_STATE_FIELDS = {"auto_weather", "auto_season", "actor_exposure", "generated_namespace", "biome"}
+_GENERATED_CLIMATE_STATE_FIELDS = {
+    "auto_weather", "auto_season", "actor_exposure", "generated_namespace",
+    "biome", "terrain_biome",
+}
 _GENERATED_SECTIONS = {
     "_generation", "world_bible", "items", "locations", "location_links",
     "factions", "archetypes", "npcs", "characters", "resource_nodes",
@@ -145,6 +149,7 @@ _GENERATED_SECTIONS = {
     "economy_inventories", "economy_balances", "settlement_profiles",
     "population_cohorts",
     "operators",
+    "spatial",
 }
 _GENERATED_ROW_CAPS = {
     "items": 16, "locations": 20, "location_links": 40, "factions": 8,
@@ -318,6 +323,7 @@ class AuthoringKernel:
             "agency_goals", "agency_personality_values", "politics_claims",
             "politics_grievances", "politics_territorial_control",
             "incident_definitions",
+            "spatial_atlases",
         )
         available = {
             str(row["name"])
@@ -565,6 +571,11 @@ class AuthoringKernel:
             err("world_bible", "must be an object")
         if "world_bible" in payload and ("world_bible", "global") in locked:
             err("world_bible", "canon-locked world_bible cannot be overwritten")
+        if "spatial" in payload:
+            try:
+                validate_spatial_package(payload["spatial"])
+            except (KeyError, TypeError, ValueError) as exc:
+                err("spatial", str(exc)[:500])
 
         if generation is not None:
             existing_by_section = {
@@ -1317,7 +1328,7 @@ class AuthoringKernel:
             "valid": not errors,
             "errors": errors,
             "warnings": warnings,
-            "counts": {k: len(authored_rows(k)) if isinstance(authored_rows(k), list) else (1 if k in payload else 0) for k in ("archetypes", "rule_templates", "rules", "reactions", "recipes", "items", "locations", "climates", "location_links", "factions", "npcs", "characters", "resource_nodes", "quests", "faction_relations", *_RUNTIME_AUTHORING_SECTIONS, *_ECONOMY_AUTHORING_SECTIONS, *_POPULATION_AUTHORING_SECTIONS, "world_bible")},
+            "counts": {k: len(authored_rows(k)) if isinstance(authored_rows(k), list) else (1 if k in payload else 0) for k in ("archetypes", "rule_templates", "rules", "reactions", "recipes", "items", "locations", "climates", "location_links", "factions", "npcs", "characters", "resource_nodes", "quests", "faction_relations", *_RUNTIME_AUTHORING_SECTIONS, *_ECONOMY_AUTHORING_SECTIONS, *_POPULATION_AUTHORING_SECTIONS, "world_bible", "spatial")},
         }
 
     def _validate_action(self, action: dict[str, Any], path: str, locations: set[str], err) -> None:
@@ -1751,6 +1762,14 @@ class AuthoringKernel:
         }
         if population_records:
             PopulationKernel(self.e).promote_records_db(db, campaign_id, population_records)
+
+        if "spatial" in payload:
+            # The validator and this DB-only promoter are the same closed
+            # WESPACE boundary used by dry-run and live promotion. The caller's
+            # transaction owns commit/rollback, so a late spatial failure cannot
+            # leave legacy locations promoted without their authoritative map.
+            validate_spatial_package(payload["spatial"])
+            promote_spatial_package_db(db, campaign_id, payload["spatial"])
 
         self._promote_runtime_records_db(
             db, campaign_id, payload, allow_locked=allow_locked
