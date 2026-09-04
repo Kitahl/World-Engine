@@ -47,19 +47,49 @@ def test_v532_critical_manifest_covers_schema_refresh_and_startup_surfaces() -> 
     assert all((package_v532.ROOT / item).is_file() for item in required)
 
 
-def test_v532_identity_and_openapi_audits_pass() -> None:
-    assert release_verify_v532.identity_audit()["passed"] is True
+def test_v532_audits_recognize_the_current_tree_as_a_successor() -> None:
+    identity = release_verify_v532.identity_audit()
+    assert identity["passed"] is False
+    assert all(
+        identity["checks"][name] is False
+        for name in (
+            "app_version", "receipt_version", "companion_version", "ui_version",
+            "startup_version", "active_instruction_file",
+        )
+    )
+    assert all(
+        identity["checks"][name] is True
+        for name in ("instruction_version", "instruction_limit", "required_files")
+    )
     release_verify_v532.inherited.RELEASE = "5.3.2"
     audit = release_verify_v532.inherited.openapi_audit()
-    assert audit["passed"] is True
-    assert audit["checks"]["bootstrap_inside_resolve_turn"] is True
-    assert audit["checks"]["closed_campaign_setup"] is True
+    assert audit["passed"] is False
+    assert audit["checks"]["schema_version"] is False
+    assert all(
+        audit["checks"][name] is True
+        for name in (
+            "exact_public_actions", "five_public_actions",
+            "bootstrap_inside_resolve_turn", "closed_campaign_setup",
+            "openai_object_compatibility", "all_non_consequential",
+        )
+    )
 
 
-def test_v532_real_schema_refresh_probe_passes() -> None:
+def test_v532_schema_refresh_probe_preserves_behavior_as_a_successor() -> None:
     audit = release_verify_v532.schema_refresh_audit()
-    assert audit["passed"] is True, audit
+    assert audit["passed"] is False, audit
     checks = audit["evidence"]["checks"]
+    assert checks["release_identity"] is False
+    assert all(
+        checks[name] is True
+        for name in (
+            "server_current", "bootstrap_contract", "fingerprint_embedded",
+            "persistent_matches", "stale_detected", "reimport_sticky",
+            "ack_exact_digest", "ack_clears_pending",
+            "legacy_stale_schema_detected", "server_url_drift_detected",
+            "concurrent_refreshes",
+        )
+    )
     assert checks["stale_detected"] is True
     assert checks["legacy_stale_schema_detected"] is True
     assert checks["server_url_drift_detected"] is True

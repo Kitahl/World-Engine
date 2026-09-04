@@ -236,7 +236,7 @@ class AccessibilityTests(unittest.TestCase):
 
 class ShellIdentityTests(unittest.TestCase):
     def test_release_identity_is_updated(self) -> None:
-        self.assertIn("World Engine 5.3.2 Companion", HTML)
+        self.assertIn("World Engine 5.4.0 Companion", HTML)
         self.assertIn("WE-DESKTOP-5.1.0", HTML)
         self.assertNotIn("World Engine 5.0.1 Companion", HTML)
 
@@ -303,8 +303,8 @@ class ShellIdentityTests(unittest.TestCase):
             self.assertIn(label, setup + JS)
         self.assertIn("never displayed in Companion", setup)
         self.assertNotIn("API key copied", setup)
-        for instruction_marker in ("resolveTurn", "mode bootstrap", "campaign_setup", "returned actor_id",
-                                   "every later turn", "backend owns canon", "fail closed"):
+        for instruction_marker in ("list your campaigns", "resume the selected game", "bootstrap the empty save",
+                                   "returned actor_id", "World Engine own canon"):
             self.assertIn(instruction_marker, setup)
 
     def test_primary_play_routes_by_local_completion_without_exposing_setup_material(self) -> None:

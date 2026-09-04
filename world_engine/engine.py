@@ -41,6 +41,7 @@ from .population import POPULATION_SCHEMA, PopulationKernel
 from .procedural import ProceduralWorldGenerator
 from .quests import QUEST_SCHEMA, QuestRuntimeKernel
 from .rules import RULES_SCHEMA, RulesKernel
+from .save_slots import SaveSlotKernel, install_save_slot_schema_db
 from .simulation import SIM_SCHEMA, SimulationKernel, record_relationship_event
 from .turn_router import TURN_ROUTER_SCHEMA, TurnRouter
 from .world_layers import LAYER_SCHEMA, WorldLayerKernel, apply_succession
@@ -189,9 +190,10 @@ class WorldEngine:
     # records schema 17. v4.7 rebases the independently numbered mechanism,
     # economy, and population donors into ordered schema stages 18..20.
     # Stages 21..24 converge the event/incident spine, politics, agency, and
-    # executable quest runtime. Additive schemas are always installed, so a
+    # executable quest runtime. Stage 25 adds user-facing save-slot lifecycle
+    # metadata without duplicating authoritative campaign state. Additive schemas are always installed, so a
     # partially upgraded database cannot skip a domain merely due to user_version.
-    SCHEMA_VERSION = 24
+    SCHEMA_VERSION = 25
 
     def __init__(self, db_path: str | Path, rng: random.Random | None = None):
         self.db_path = Path(db_path)
@@ -602,6 +604,7 @@ class WorldEngine:
             self._execute_script_db(db, TURN_ROUTER_SCHEMA)
             self._execute_script_db(db, NARRATIVE_SCHEMA)
             install_companion_schema_db(db, int(datetime.now(timezone.utc).timestamp()))
+            install_save_slot_schema_db(db)
             self._execute_script_db(
                 db,
                 """
@@ -893,6 +896,15 @@ class WorldEngine:
                        details_json=excluded.details_json""",
                 (now,),
             )
+            db.execute(
+                """INSERT INTO we42_schema_features(feature_id,feature_version,applied_at,details_json)
+                   VALUES('save_slot_lifecycle','5.4.0',?,'{"schema_stage":25,"contract":"WESAVE-1.0","campaign_isolation":true,"server_slugging":true,"active_selection":true,"reversible_archive":true,"destructive_public_delete":false}')
+                   ON CONFLICT(feature_id) DO UPDATE SET
+                       feature_version=excluded.feature_version,
+                       applied_at=excluded.applied_at,
+                       details_json=excluded.details_json""",
+                (now,),
+            )
             db.execute(f"PRAGMA user_version = {self.SCHEMA_VERSION}")
 
     def _default_visual_preferences(self) -> dict[str, Any]:
@@ -909,6 +921,29 @@ class WorldEngine:
             "negative_instructions": "UI overlays, text blocks, watermarks, or anachronistic elements not established by the World Bible.",
         }
 
+    def _ensure_campaign_db(
+        self,
+        db: sqlite3.Connection,
+        campaign_id: str,
+        *,
+        name: str,
+        world_time: str,
+        now: str,
+    ) -> None:
+        """Create and seed a campaign inside the caller's write transaction."""
+
+        db.execute(
+            """INSERT INTO campaigns(id,name,world_time,weather,revision,settings_json,created_at,updated_at)
+               VALUES(?,?,?,?,0,'{}',?,?)
+               ON CONFLICT(id) DO NOTHING""",
+            (campaign_id, name[:200], world_time, "clear", now, now),
+        )
+        TurnRouter(self).seed_defaults_db(db, campaign_id)
+        EnvironmentKernel(self).seed_defaults_db(db, campaign_id)
+        EconomyKernel(self).seed_defaults_db(db, campaign_id)
+        PopulationKernel(self).seed_defaults_db(db, campaign_id)
+        PoliticsKernel(self).seed_defaults_db(db, campaign_id)
+
     def ensure_campaign(
         self,
         campaign_id: str = "default",
@@ -920,17 +955,13 @@ class WorldEngine:
         world_time = world_time or datetime(1492, 1, 1, 8, 0, tzinfo=timezone.utc).isoformat()
         datetime.fromisoformat(world_time)
         with self._write_db() as db:
-            db.execute(
-                """INSERT INTO campaigns(id,name,world_time,weather,revision,settings_json,created_at,updated_at)
-                   VALUES(?,?,?,?,0,'{}',?,?)
-                   ON CONFLICT(id) DO NOTHING""",
-                (campaign_id, name[:200], world_time, "clear", now, now),
+            self._ensure_campaign_db(
+                db,
+                campaign_id,
+                name=name,
+                world_time=world_time,
+                now=now,
             )
-            TurnRouter(self).seed_defaults_db(db, campaign_id)
-            EnvironmentKernel(self).seed_defaults_db(db, campaign_id)
-            EconomyKernel(self).seed_defaults_db(db, campaign_id)
-            PopulationKernel(self).seed_defaults_db(db, campaign_id)
-            PoliticsKernel(self).seed_defaults_db(db, campaign_id)
         return self.get_campaign(campaign_id)
 
     def get_campaign(self, campaign_id: str = "default") -> dict[str, Any]:
@@ -942,6 +973,74 @@ class WorldEngine:
         data = dict(row)
         data["settings"] = self._loads(data.pop("settings_json"))
         return data
+
+    # Save-slot lifecycle -------------------------------------------------
+    # Slots are metadata around campaigns; the campaign database remains the
+    # one authoritative save. These thin wrappers keep public callers from
+    # depending on a kernel implementation detail.
+
+    def create_save_slot(
+        self,
+        display_name: str,
+        *,
+        campaign_id_hint: str | None = None,
+        world_time: str | None = None,
+        activate: bool = True,
+        idempotency_key: str | None = None,
+    ) -> dict[str, Any]:
+        return SaveSlotKernel(self).create_slot(
+            display_name,
+            campaign_id_hint=campaign_id_hint,
+            world_time=world_time,
+            activate=activate,
+            idempotency_key=idempotency_key,
+        )
+
+    def ensure_save_slot_for_campaign(
+        self,
+        campaign_id: str,
+        *,
+        display_name: str | None = None,
+        active_character_id: str | None = None,
+        activate: bool = False,
+    ) -> dict[str, Any]:
+        return SaveSlotKernel(self).ensure_slot_for_campaign(
+            campaign_id,
+            display_name=display_name,
+            active_character_id=active_character_id,
+            activate=activate,
+        )
+
+    def list_save_slots(
+        self, *, include_archived: bool = False, limit: int = 50
+    ) -> dict[str, Any]:
+        return SaveSlotKernel(self).list_slots(
+            include_archived=include_archived, limit=limit
+        )
+
+    def get_active_save_slot(self) -> dict[str, Any] | None:
+        return SaveSlotKernel(self).get_active_slot()
+
+    def select_save_slot(self, slot_id: str) -> dict[str, Any]:
+        return SaveSlotKernel(self).select_slot(slot_id)
+
+    def resume_save_slot(
+        self, slot_id: str | None = None, *, touch: bool = True
+    ) -> dict[str, Any]:
+        return SaveSlotKernel(self).resume_metadata(slot_id, touch=touch)
+
+    def bind_save_slot_character(
+        self, slot_id: str, character_id: str
+    ) -> dict[str, Any]:
+        return SaveSlotKernel(self).bind_character(slot_id, character_id)
+
+    def touch_save_slot(self, slot_id: str) -> dict[str, Any]:
+        return SaveSlotKernel(self).touch(slot_id)
+
+    def set_save_slot_archived(
+        self, slot_id: str, *, archived: bool = True
+    ) -> dict[str, Any]:
+        return SaveSlotKernel(self).set_archived(slot_id, archived=archived)
 
     def _ensure_campaign_exists(self, campaign_id: str) -> None:
         try:

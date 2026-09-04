@@ -1,4 +1,4 @@
-"""World Engine 5.1.0 — pywebview bridge export-surface and confidentiality gates.
+"""World Engine 5.4.0 — pywebview bridge export-surface and confidentiality gates.
 
 Why this file exists
 --------------------
@@ -39,6 +39,7 @@ ALLOWED_EXPORTS = frozenset(
         "acknowledge_action_reimport",
         "authoring",
         "bootstrap",
+        "campaigns",
         "connection_setup",
         "configure_ngrok",
         "open_external",
@@ -213,6 +214,7 @@ class BridgeResultConfidentialityTests(unittest.TestCase):
     def _results(self) -> dict[str, object]:
         return {
             "bootstrap": self.api.bootstrap(),
+            "campaigns": self.api.campaigns("list", {"include_archived": True}),
             "snapshot": self.api.snapshot(),
             "select_character": self.api.select_character("pc"),
             "retry_endpoint": self.api.retry_endpoint(),
@@ -254,6 +256,72 @@ class BridgeResultConfidentialityTests(unittest.TestCase):
     def test_invalid_campaign_id_is_rejected(self) -> None:
         with self.assertRaises(ValueError):
             companion.CompanionApi(Path(self.tmp.name) / "bad.sqlite3", "../escape")
+
+    def test_campaign_bridge_is_finite_and_archive_is_reversible(self) -> None:
+        create_request = {
+            "display_name": "My New Adventure",
+            "request_id": "new:12345678-1234-1234-1234-123456789abc",
+        }
+        created = self.api.campaigns("create", create_request)
+        self.assertTrue(created["ok"])
+        slot_id = created["slot"]["slot_id"]
+        self.assertFalse(created["slot"]["started"])
+        self.assertEqual("NEW_GAME", self.api.snapshot()["mode"])
+        replayed = self.api.campaigns("create", create_request)
+        self.assertEqual(slot_id, replayed["slot"]["slot_id"])
+
+        listed = self.api.campaigns("list", {"include_archived": False})
+        self.assertEqual(slot_id, listed["active_slot_id"])
+        self.assertEqual([slot_id], [row["slot_id"] for row in listed["slots"]])
+
+        archived = self.api.campaigns("archive", {"slot_id": slot_id})
+        self.assertTrue(archived["ok"])
+        self.assertEqual("archived", archived["slot"]["status"])
+        self.assertEqual([], self.api.campaigns("list", {})["slots"])
+
+        restored = self.api.campaigns("restore", {"slot_id": slot_id})
+        self.assertTrue(restored["ok"])
+        self.assertEqual("active", restored["slot"]["status"])
+        selected = self.api.campaigns("select", {"slot_id": slot_id})
+        self.assertTrue(selected["ok"])
+        self.assertEqual(slot_id, selected["slot"]["slot_id"])
+
+        for action, payload in (
+            ("delete", {"slot_id": slot_id}),
+            ("select", {"slot_id": "../escape"}),
+            ("create", {"display_name": "x", "sql": "DROP TABLE campaigns"}),
+            ("list", {"include_archived": "yes"}),
+        ):
+            rejected = self.api.campaigns(action, payload)
+            self.assertFalse(rejected["ok"])
+            self.assertNotIn("DROP TABLE", json.dumps(rejected))
+
+    def test_projection_follows_selected_save_and_empty_slot_is_not_an_error(self) -> None:
+        first = self.api.campaigns("create", {"display_name": "First Life"})["slot"]
+        first_campaign = first["campaign_id"]
+        engine = self.api._engine  # type: ignore[attr-defined]
+        engine.upsert_location(
+            first_campaign, "home", "Lantern Home", region="Vale", x=0.0, y=0.0
+        )
+        engine.upsert_character(
+            first_campaign, "hero", "Mara", level=1, hp=9, max_hp=9, location="home"
+        )
+        engine.bind_save_slot_character(first["slot_id"], "hero")
+        ready = self.api.snapshot()
+        self.assertEqual("READY", ready["states"]["engine"])
+        self.assertEqual("Mara", ready["player"]["name"])
+
+        second = self.api.campaigns("create", {"display_name": "Second Life"})["slot"]
+        empty = self.api.snapshot()
+        self.assertEqual("NEW_GAME", empty["mode"])
+        self.assertEqual("READY", empty["states"]["engine"])
+        self.assertIsNone(empty["campaign"])
+
+        self.assertTrue(self.api.campaigns("select", {"slot_id": first["slot_id"]})["ok"])
+        resumed = self.api.snapshot()
+        self.assertEqual(first_campaign, resumed["campaign_id"])
+        self.assertEqual("Mara", resumed["player"]["name"])
+        self.assertNotEqual(second["campaign_id"], resumed["campaign_id"])
 
     def test_authoring_stage_returns_only_allowlisted_counts(self) -> None:
         canary = "AUTHORING_MANIFEST_SECRET"

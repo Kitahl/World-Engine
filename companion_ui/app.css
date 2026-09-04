@@ -579,6 +579,8 @@ body { min-height: 100vh; background: var(--bg); }
 }
 .session-identity strong { font: 650 1rem Georgia, serif; }
 .session-identity span { color: var(--muted); font-size: .78rem; }
+.game-menu { display: flex; align-items: center; gap: .4rem; }
+.game-menu button { min-height: 42px; white-space: nowrap; }
 .session-tools { display: flex; align-items: center; gap: .4rem; }
 .session-tools .quiet-button { min-height: 40px; }
 
@@ -654,6 +656,7 @@ dialog {
 dialog::backdrop { background: rgb(0 0 0 / 78%); backdrop-filter: blur(4px); }
 .workspace-dialog { width: min(1080px, calc(100vw - 1rem)); }
 .settings-dialog { width: min(820px, calc(100vw - 1rem)); }
+.save-dialog { width: min(720px, calc(100vw - 1rem)); }
 .dialog-shell {
   width: 100%; max-height: calc(100dvh - 1rem); padding: 0;
   overflow: auto; overscroll-behavior: contain;
@@ -666,6 +669,31 @@ dialog::backdrop { background: rgb(0 0 0 / 78%); backdrop-filter: blur(4px); }
 }
 .dialog-header > div { min-width: 0; }
 .dialog-close { position: static; flex: 0 0 auto; }
+
+.save-dialog-body { display: grid; gap: 1rem; }
+.save-dialog-body > p, .campaign-list-controls p { margin: 0; color: var(--muted); }
+.save-dialog-body .field { max-width: 34rem; }
+.save-dialog-body .inline-status { width: fit-content; }
+.campaign-list-controls {
+  display: flex; align-items: center; justify-content: space-between; gap: 1rem;
+}
+.archive-toggle { display: flex; align-items: center; gap: .5rem; white-space: nowrap; }
+.archive-toggle input { width: 18px; height: 18px; }
+.campaign-list { display: grid; gap: .75rem; }
+.campaign-card {
+  display: grid; gap: .55rem; padding: 1rem; border: 1px solid var(--line);
+  border-radius: 12px; background: var(--panel-2);
+}
+.campaign-card-heading, .campaign-card-actions {
+  display: flex; align-items: center; justify-content: space-between; gap: .7rem;
+}
+.campaign-card h3 { min-width: 0; margin: 0; overflow-wrap: anywhere; font-size: 1rem; }
+.campaign-card-meta { margin: 0; color: var(--muted); font-size: .83rem; }
+.campaign-card-actions { justify-content: flex-start; flex-wrap: wrap; }
+.campaign-badge {
+  flex: 0 0 auto; padding: .2rem .5rem; border: 1px solid var(--line-2);
+  border-radius: 999px; color: var(--muted); font-size: .72rem;
+}
 
 .settings-section {
   margin: 0 0 1rem; padding: 1rem; border: 1px solid var(--line);
@@ -781,7 +809,8 @@ summary { cursor: pointer; color: var(--ink); }
 @media (max-width: 760px) {
   .session-bar { align-items: flex-start; flex-wrap: wrap; }
   .session-identity { width: 100%; }
-  .play-chatgpt-button { order: 2; flex: 1 1 100%; }
+  .game-menu { order: 2; width: 100%; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .game-menu button { min-width: 0; padding-inline: .35rem; }
   .session-tools { order: 3; width: 100%; flex: 1; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }
   .session-tools .quiet-button { min-width: 0; padding-inline: .3rem; }
   .attention-banner { align-items: flex-start; flex-direction: column; }
@@ -789,6 +818,7 @@ summary { cursor: pointer; color: var(--ink); }
   .scene-art { height: clamp(130px, 22vh, 190px); }
   .settings-grid, .forge-grid { grid-template-columns: 1fr; }
   .settings-heading { flex-direction: column; }
+  .campaign-list-controls { align-items: flex-start; flex-direction: column; }
   .gate-track { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   #forge-dialog, .workspace-dialog, .settings-dialog { width: calc(100vw - .5rem); max-height: calc(100dvh - .5rem); }
   .forge-shell, .dialog-shell { max-height: calc(100dvh - .5rem); }

@@ -21,6 +21,7 @@ from .procedural import (
     _digest,
 )
 from .quests import QuestRuntimeKernel
+from .rules import RulesKernel
 from .simulation import CADENCE_SECONDS, TARGETS
 from .world_systems import weather_weight_validation_errors
 
@@ -1606,6 +1607,11 @@ class AuthoringKernel:
                 (campaign_id, faction_id, str(faction.get("name", faction_id))[:200], str(faction.get("region", "unknown"))[:200], int(faction.get("reputation", 0)), int(faction.get("reserve_score", 0)), self.e._dumps(faction.get("goals") or []), self.e._dumps(faction.get("state") or {}), faction.get("leader_id"), now),
             )
 
+        generated_rules = (
+            RulesKernel(self.e)
+            if isinstance(payload.get("_generation"), dict)
+            else None
+        )
         for character in payload.get("characters", []):
             character_id = self.e._clean_id(str(character["id"])); unlocked("character", character_id)
             max_hp = max(1, int(character.get("max_hp", 1)))
@@ -1616,6 +1622,10 @@ class AuthoringKernel:
                    ON CONFLICT(campaign_id,id) DO UPDATE SET name=excluded.name,level=excluded.level,hp=excluded.hp,max_hp=excluded.max_hp,ac=excluded.ac,location=excluded.location,abilities_json=excluded.abilities_json,proficiency_bonus=excluded.proficiency_bonus,conditions_json=excluded.conditions_json,resources_json=excluded.resources_json,inventory_json=excluded.inventory_json,notes_json=excluded.notes_json,status=excluded.status,died_on=excluded.died_on,updated_at=excluded.updated_at""",
                 (campaign_id, character_id, str(character.get("name", character_id))[:200], int(character.get("level", 1)), hp, max_hp, int(character.get("ac", 10)), str(character.get("location", "unknown"))[:200], self.e._dumps(character.get("abilities") or {}), int(character.get("proficiency_bonus", 2)), self.e._dumps(character.get("conditions") or []), self.e._dumps(character.get("resources") or {}), self.e._dumps(character.get("inventory") or []), self.e._dumps(character.get("notes") or {}), str(character.get("status", "alive")), character.get("died_on"), now),
             )
+            if generated_rules is not None:
+                generated_rules._install_generated_starter_combat_db(
+                    db, campaign_id, character_id
+                )
 
         archetypes = {str(a["id"]): a for a in payload.get("archetypes", [])}
         for aid, a in archetypes.items():

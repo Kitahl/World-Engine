@@ -1,4 +1,4 @@
-"""Standalone Windows desktop companion for World Engine 5.3.2.
+"""Standalone Windows desktop companion for World Engine 5.4.0.
 
 The UI is a bundled local application hosted on an ephemeral 127.0.0.1 port
 inside a pywebview/EdgeChromium window. The JavaScript bridge is closed: it
@@ -30,6 +30,7 @@ ASSET_ROOT = ROOT / "companion_ui"
 DEFAULT_DB = persistent_data_dir() / "world_engine.sqlite3"
 _ID_RE = re.compile(r"^[A-Za-z0-9_.:-]{1,100}$")
 _AUTHOR_ACTIONS = frozenset({"stage", "validate", "dry_run", "promote"})
+_CAMPAIGN_ACTIONS = frozenset({"list", "create", "select", "archive", "restore"})
 _CONNECTION_SETUP_ACTIONS = frozenset(
     {
         "copy_public_url",
@@ -42,7 +43,7 @@ _CONNECTION_SETUP_ACTIONS = frozenset(
 _EXTERNAL_TARGETS = frozenset({"ngrok_dashboard", "gpt_builder", "gpt_play"})
 _GPT_BUILDER_URL = "https://chatgpt.com/gpts/editor"
 _GPT_SETUP_FILE = "gpt_setup.json"
-_GPT_INSTRUCTIONS_FILE = "CUSTOM_GPT_INSTRUCTIONS_V532.txt"
+_GPT_INSTRUCTIONS_FILE = "CUSTOM_GPT_INSTRUCTIONS_V540.txt"
 _GPT_ENTRY_PATH_RE = re.compile(r"^/g/[A-Za-z0-9][A-Za-z0-9_-]{0,255}/?$")
 _CONNECTION_STATUSES = frozenset(
     {"READY", "AUTH_REQUIRED", "INSTALL_REQUIRED", "RECOVERY_REQUIRED", "UNAVAILABLE", "FAILED", "NOT_CONFIGURED"}
@@ -299,8 +300,11 @@ class CompanionApi:
         # reachable from the webview, including get_internal_state_block.
         # The leading underscore is what stops that walk.
         self._engine = WorldEngine(db_path)
+        self._configured_campaign_id = campaign_id
         self._projection = DesktopProjectionKernel(self._engine, campaign_id, character_id)
         self._projection_lock = threading.RLock()
+        self._campaign_lock = threading.Lock()
+        self._slot_lifecycle_seen = False
         self._endpoint_lock = threading.Lock()
         self._gpt_setup_lock = threading.Lock()
         self._authoring_lock = threading.Lock()
@@ -309,14 +313,124 @@ class CompanionApi:
 
     def _campaign_id(self) -> str:
         with self._projection_lock:
-            return self._projection.campaign_id
+            if self._projection is not None:
+                return self._projection.campaign_id
+            try:
+                slot = self._engine.get_active_save_slot()
+            except Exception:
+                slot = None
+            if isinstance(slot, Mapping):
+                candidate = str(slot.get("campaign_id") or "")
+                if _ID_RE.fullmatch(candidate):
+                    return candidate
+            return self._configured_campaign_id
+
+    @staticmethod
+    def _safe_slot(value: Mapping[str, Any] | None) -> dict[str, Any] | None:
+        """Project one save slot into the finite, player-safe bridge shape."""
+        if not isinstance(value, Mapping):
+            return None
+        slot_id = str(value.get("slot_id") or "")
+        campaign_id = str(value.get("campaign_id") or "")
+        if not _ID_RE.fullmatch(slot_id) or not _ID_RE.fullmatch(campaign_id):
+            return None
+        status = str(value.get("status") or "active")
+        if status not in {"active", "archived"}:
+            status = "active"
+        display_name = str(value.get("display_name") or "Untitled campaign").strip()[:120]
+        character = value.get("active_character")
+        safe_character = None
+        if isinstance(character, Mapping):
+            character_id = str(character.get("id") or "")
+            if _ID_RE.fullmatch(character_id):
+                level = character.get("level")
+                safe_character = {
+                    "id": character_id,
+                    "name": str(character.get("name") or "Adventurer").strip()[:120],
+                    "level": max(1, min(100, int(level)))
+                    if isinstance(level, int) and not isinstance(level, bool)
+                    else 1,
+                    "status": str(character.get("status") or "active")[:40],
+                    "location": str(character.get("location") or "")[:100] or None,
+                }
+
+        def bounded_time(key: str) -> str | None:
+            raw = value.get(key)
+            return None if raw is None else str(raw)[:64]
+
+        return {
+            "slot_version": str(value.get("slot_version") or "WESAVE-1.0")[:32],
+            "slot_id": slot_id,
+            "campaign_id": campaign_id,
+            "display_name": display_name or "Untitled campaign",
+            "status": status,
+            "started": bool(value.get("started", False)),
+            "selected": bool(value.get("selected", False)),
+            "world_time": bounded_time("world_time"),
+            "revision": max(0, int(value.get("revision", 0)))
+            if isinstance(value.get("revision", 0), int)
+            and not isinstance(value.get("revision", 0), bool)
+            else 0,
+            "created_at": bounded_time("created_at"),
+            "updated_at": bounded_time("updated_at"),
+            "last_played_at": bounded_time("last_played_at"),
+            "active_character": safe_character,
+        }
+
+    def _active_slot(self) -> dict[str, Any] | None:
+        try:
+            slot = self._engine.get_active_save_slot()
+        except Exception:
+            return None
+        safe = self._safe_slot(slot)
+        if safe is not None:
+            self._slot_lifecycle_seen = True
+        return safe
+
+    def _sync_projection(self) -> dict[str, Any] | None:
+        """Follow the selected save without retaining a stale campaign kernel."""
+        slot = self._active_slot()
+        with self._projection_lock:
+            if slot is not None:
+                if not slot["started"]:
+                    self._projection = None
+                    return slot
+                character = slot.get("active_character")
+                character_id = character.get("id") if isinstance(character, Mapping) else None
+                if (
+                    self._projection is None
+                    or self._projection.campaign_id != slot["campaign_id"]
+                    or (character_id and self._projection.character_id != character_id)
+                ):
+                    self._projection = DesktopProjectionKernel(
+                        self._engine, slot["campaign_id"], character_id
+                    )
+                return slot
+            if self._slot_lifecycle_seen:
+                self._projection = None
+                return None
+            try:
+                self._engine.get_campaign(self._configured_campaign_id)
+            except Exception:
+                self._projection = None
+                return None
+            if self._projection is None:
+                self._projection = DesktopProjectionKernel(
+                    self._engine, self._configured_campaign_id, None
+                )
+            return None
 
     def _snapshot_projection(self) -> dict[str, Any]:
+        self._sync_projection()
         with self._projection_lock:
+            if self._projection is None:
+                raise LookupError("no active started campaign")
             return self._projection.snapshot()
 
     def _select_projected_character(self, character_id: str) -> dict[str, str]:
         with self._projection_lock:
+            if self._projection is None:
+                raise LookupError("no active started campaign")
             return self._projection.select_character(character_id)
 
     def _current_endpoint(self) -> dict[str, Any]:
@@ -397,18 +511,26 @@ class CompanionApi:
                     "quest_count": 2,
                 },
             },
+            "active_save_slot": self._active_slot(),
         }
 
     def snapshot(self) -> dict[str, Any]:
+        active_slot = self._active_slot()
+        self._sync_projection()
+        with self._projection_lock:
+            has_projection = self._projection is not None
         try:
+            if not has_projection:
+                raise LookupError("no active started campaign")
             value = self._snapshot_projection()
+            active_slot = self._active_slot()
             engine_state = "READY"
         except Exception:
             value = {
                 "schema": DESKTOP_PROJECTION_VERSION,
                 "campaign_id": self._campaign_id(),
                 "campaign": None,
-                "mode": "DISCONNECTED",
+                "mode": "NEW_GAME" if not has_projection else "DISCONNECTED",
                 "presentation": {"narration": "", "choices": []},
                 "player": None,
                 "location": None,
@@ -420,9 +542,15 @@ class CompanionApi:
                 "known_factions": [],
                 "known_relationships": [],
                 "journal": {"quests": [], "accepted_presentation_id": None},
-                "investigation": {"leads": [], "note": "Local campaign is not ready."},
+                "investigation": {
+                    "leads": [],
+                    "note": "Create or select a game to begin."
+                    if not has_projection
+                    else "Local campaign is not ready.",
+                },
             }
-            engine_state = "OFFLINE"
+            engine_state = "READY" if not has_projection else "OFFLINE"
+        value["save_slot"] = active_slot
         endpoint = self._current_endpoint()
         value["states"] = {
             "engine": engine_state,
@@ -431,6 +559,86 @@ class CompanionApi:
         }
         value["connection"] = endpoint
         return value
+
+    def campaigns(self, action: str, payload: Mapping[str, Any] | None = None) -> dict[str, Any]:
+        """Finite local save-menu bridge: no delete, reset, SQL, or dispatch."""
+        if not isinstance(action, str) or action not in _CAMPAIGN_ACTIONS:
+            return _error("CAMPAIGN_ACTION_NOT_ALLOWED", "That campaign action is not available.")
+        if payload is None:
+            payload = {}
+        if not isinstance(payload, Mapping):
+            return _error("INVALID_CAMPAIGN_INPUT", "Campaign input must be an object.")
+        supplied = dict(payload)
+        allowed = {
+            "list": {"include_archived"},
+            "create": {"display_name", "request_id"},
+            "select": {"slot_id"},
+            "archive": {"slot_id"},
+            "restore": {"slot_id"},
+        }[action]
+        if set(supplied) - allowed:
+            return _error("INVALID_CAMPAIGN_INPUT", "Campaign input contains unsupported fields.")
+        try:
+            if len(json.dumps(supplied, ensure_ascii=False).encode("utf-8")) > 2_048:
+                raise ValueError("payload too large")
+        except (TypeError, ValueError):
+            return _error("INVALID_CAMPAIGN_INPUT", "Campaign input is invalid.")
+        if not self._campaign_lock.acquire(blocking=False):
+            return _error("CAMPAIGN_BUSY", "Another campaign operation is still running.")
+        try:
+            if action == "list":
+                include_archived = supplied.get("include_archived", False)
+                if not isinstance(include_archived, bool):
+                    return _error("INVALID_CAMPAIGN_INPUT", "Archive visibility must be true or false.")
+                result = self._engine.list_save_slots(include_archived=include_archived, limit=50)
+                slots = [
+                    projected for projected in (
+                        self._safe_slot(slot) for slot in result.get("slots", [])
+                    ) if projected is not None
+                ]
+                return {
+                    "ok": True,
+                    "action": action,
+                    "active_slot_id": str(result.get("active_slot_id") or "")[:100] or None,
+                    "slots": slots,
+                    "count": len(slots),
+                    "truncated": bool(result.get("truncated", False)),
+                }
+
+            if action == "create":
+                name = supplied.get("display_name")
+                if not isinstance(name, str) or not name.strip() or len(name.strip()) > 120:
+                    return _error("INVALID_CAMPAIGN_NAME", "Enter a campaign name from 1 to 120 characters.")
+                request_id = supplied.get("request_id")
+                if request_id is not None and (
+                    not isinstance(request_id, str) or not _ID_RE.fullmatch(request_id)
+                ):
+                    return _error("INVALID_CAMPAIGN_INPUT", "The New Game request is invalid.")
+                result = self._engine.create_save_slot(
+                    name.strip(),
+                    activate=True,
+                    idempotency_key=f"companion:{request_id}" if request_id else None,
+                )
+            else:
+                slot_id = supplied.get("slot_id")
+                if not isinstance(slot_id, str) or not _ID_RE.fullmatch(slot_id):
+                    return _error("INVALID_SAVE_SLOT", "That save slot is not available.")
+                if action == "select":
+                    result = self._engine.select_save_slot(slot_id)
+                else:
+                    result = self._engine.set_save_slot_archived(
+                        slot_id, archived=action == "archive"
+                    )
+            self._slot_lifecycle_seen = True
+            slot = self._safe_slot(result)
+            self._sync_projection()
+            if slot is None:
+                return _error("CAMPAIGN_OPERATION_FAILED", "The campaign operation did not complete.")
+            return {"ok": True, "action": action, "slot": slot}
+        except Exception:
+            return _error("CAMPAIGN_OPERATION_FAILED", "The campaign operation did not complete.")
+        finally:
+            self._campaign_lock.release()
 
     def select_character(self, character_id: str) -> dict[str, Any]:
         try:
@@ -544,8 +752,8 @@ class CompanionApi:
                     "message": "The World Engine key is not ready.",
                 }
         else:
-            value = _bounded_text(ROOT / _GPT_INSTRUCTIONS_FILE, limit=8_000)
-            limit = 8_000
+            value = _bounded_text(ROOT / _GPT_INSTRUCTIONS_FILE, limit=16_000)
+            limit = 16_000
             if value is None or not value or len(value.encode("utf-8")) > limit:
                 return {
                     "ok": False,
@@ -757,7 +965,7 @@ class CompanionApi:
 
 
 class AssetHandler(BaseHTTPRequestHandler):
-    server_version = "WorldEngineCompanion/5.3.2"
+    server_version = "WorldEngineCompanion/5.4.0"
 
     def do_GET(self) -> None:
         route = self.path.split("?", 1)[0]
@@ -792,7 +1000,7 @@ class AssetHandler(BaseHTTPRequestHandler):
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="World Engine 5.3.2 standalone desktop companion")
+    parser = argparse.ArgumentParser(description="World Engine 5.4.0 standalone desktop companion")
     parser.add_argument("--campaign", default=os.environ.get("WORLD_ENGINE_CAMPAIGN", "default"))
     parser.add_argument("--character", default=os.environ.get("WORLD_ENGINE_CHARACTER"))
     args = parser.parse_args()

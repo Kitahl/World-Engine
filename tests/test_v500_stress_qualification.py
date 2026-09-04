@@ -24,12 +24,12 @@ Predeclared workloads and pass criteria
 * Actor/reopen pressure: 270 active agency actors exceed the configured 256
   actor scheduler cap and the environment's 200-NPC auto-binding cap.  Pass
   means exactly those bounded counts are processed/materialized, six fresh
-  reopen cycles retain stable counts, schema version 24, clean integrity/FKs,
+  reopen cycles retain stable counts, the current schema version, clean integrity/FKs,
   wall time below 60 s, peak traced memory below 512 MiB, and DB size below
   64 MiB.
 * Constructor pressure: 12 threads reopen one initialized DB and eight sibling
   processes initialize one fresh DB. Pass means zero constructor failures and
-  a clean schema-24 database after both workloads.
+  a clean current-schema database after both workloads.
 
 All databases live under unittest temporary directories; no network or
 external service is used.  Timing limits are regression tripwires, not product
@@ -247,7 +247,18 @@ class WorldEngineV500StressQualification(unittest.TestCase):
         print(f"STRESS_METRIC label=concurrent-reopen failures={len(errors)}")
         self.assertEqual([], errors)
         with WorldEngine(path)._db() as db:
-            self.assertEqual(24, int(db.execute("PRAGMA user_version").fetchone()[0]))
+            self.assertEqual(
+                WorldEngine.SCHEMA_VERSION,
+                int(db.execute("PRAGMA user_version").fetchone()[0]),
+            )
+            tables = {
+                str(row[0])
+                for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")
+            }
+            self.assertTrue(
+                {"save_slots", "save_slot_selection", "save_slot_create_requests"}
+                <= tables
+            )
         self._assert_sqlite_clean(path)
 
     def test_concurrent_process_schema_install_is_lock_safe(self) -> None:
@@ -279,7 +290,18 @@ class WorldEngineV500StressQualification(unittest.TestCase):
         print(f"STRESS_METRIC label=concurrent-process failures={len(failures)}")
         self.assertEqual([], failures)
         with WorldEngine(path)._db() as db:
-            self.assertEqual(24, int(db.execute("PRAGMA user_version").fetchone()[0]))
+            self.assertEqual(
+                WorldEngine.SCHEMA_VERSION,
+                int(db.execute("PRAGMA user_version").fetchone()[0]),
+            )
+            tables = {
+                str(row[0])
+                for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")
+            }
+            self.assertTrue(
+                {"save_slots", "save_slot_selection", "save_slot_create_requests"}
+                <= tables
+            )
         self._assert_sqlite_clean(path)
 
     def _build_populated_world(self, path: Path) -> WorldEngine:

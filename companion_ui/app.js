@@ -19,6 +19,7 @@
   var forgeState = "initial";
   var bootstrapState = {};
   var gptEntrySaved = false;
+  var pendingNewGameRequestId = null;
 
   function byId(id) { return document.getElementById(id); }
   function clear(root) { while (root && root.firstChild) { root.removeChild(root.firstChild); } }
@@ -71,12 +72,162 @@
 
   function renderHeader(data) {
     var campaign = safeObject(data.campaign);
-    byId("campaign-name").textContent = campaign.name || "Local campaign";
+    var slot = safeObject(data.save_slot);
+    byId("campaign-name").textContent = campaign.name || slot.display_name || "No game selected";
     byId("campaign-meta").textContent = [
       safeObject(data.location).name,
       formatWorldTime(campaign.world_time),
       campaign.weather
-    ].filter(Boolean).join(" · ") || "Waiting for the local engine.";
+    ].filter(Boolean).join(" · ") || (slot.slot_id ? "Ready for ChatGPT to create this world." : "Choose New Game to begin.");
+    var continueButton = byId("play-chatgpt-button");
+    continueButton.textContent = slot.slot_id && !slot.started ? "Create World in ChatGPT" : "Continue";
+  }
+
+  function campaignDate(slot) {
+    var value = slot.last_played_at || slot.updated_at || slot.created_at;
+    if (!value) { return slot.started ? "Autosaved" : "Not started"; }
+    var parsed = new Date(value);
+    return Number.isNaN(parsed.getTime()) ? "Autosaved" : "Saved " + parsed.toLocaleString();
+  }
+
+  function resetProjectionOrdering() {
+    appliedSequence = -1;
+    lastPresentationId = null;
+    lastCombatKey = null;
+    lastSceneKey = null;
+  }
+
+  async function campaignAction(action, payload) {
+    if (!apiReady() || !window.pywebview.api.campaigns) { return null; }
+    return window.pywebview.api.campaigns(action, payload || {});
+  }
+
+  async function chooseCampaign(slotId) {
+    var output = byId("campaigns-output");
+    output.textContent = "Opening campaign…";
+    try {
+      var result = await campaignAction("select", { slot_id: slotId });
+      if (!result || !result.ok) {
+        output.textContent = "That campaign could not be opened.";
+        return;
+      }
+      resetProjectionOrdering();
+      closeOverlay("campaigns-dialog", false);
+      await refresh();
+      showNotice(safeObject(result.slot).started ? "Campaign selected. Continue when ready." : "New game selected. Continue so ChatGPT can create it.");
+    } catch (_error) {
+      output.textContent = "That campaign could not be opened.";
+    }
+  }
+
+  async function changeCampaignArchive(slotId, archived) {
+    var output = byId("campaigns-output");
+    output.textContent = archived ? "Archiving campaign…" : "Restoring campaign…";
+    try {
+      var result = await campaignAction(archived ? "archive" : "restore", { slot_id: slotId });
+      output.textContent = result && result.ok ? (archived ? "Campaign archived. Its save is intact." : "Campaign restored.") : "The campaign was not changed.";
+      resetProjectionOrdering();
+      await refresh();
+      await renderCampaignList();
+    } catch (_error) {
+      output.textContent = "The campaign was not changed.";
+    }
+  }
+
+  function campaignCard(slot, activeSlotId) {
+    var card = node("article", "campaign-card");
+    var heading = node("div", "campaign-card-heading");
+    var title = node("h3", "", slot.display_name || "Untitled campaign");
+    var badge = node("span", "campaign-badge", slot.status === "archived" ? "Archived" : slot.slot_id === activeSlotId ? "Current" : slot.started ? "Ready" : "New");
+    heading.append(title, badge);
+    var character = safeObject(slot.active_character);
+    var details = [
+      character.name ? character.name + " · Level " + numberText(character.level || 1) : "World and character not created yet",
+      slot.world_time ? formatWorldTime(slot.world_time) : "",
+      campaignDate(slot)
+    ].filter(Boolean).join(" · ");
+    card.append(heading, node("p", "campaign-card-meta", details));
+    var actions = node("div", "campaign-card-actions");
+    if (slot.status === "archived") {
+      var restore = node("button", "quiet-button", "Restore");
+      restore.type = "button";
+      restore.addEventListener("click", function () { changeCampaignArchive(slot.slot_id, false); });
+      actions.appendChild(restore);
+    } else {
+      var select = node("button", slot.slot_id === activeSlotId ? "quiet-button" : "primary-button", slot.slot_id === activeSlotId ? "Selected" : "Select");
+      select.type = "button";
+      select.disabled = slot.slot_id === activeSlotId;
+      select.addEventListener("click", function () { chooseCampaign(slot.slot_id); });
+      var archive = node("button", "quiet-button", "Archive");
+      archive.type = "button";
+      archive.addEventListener("click", function () { changeCampaignArchive(slot.slot_id, true); });
+      actions.append(select, archive);
+    }
+    card.appendChild(actions);
+    return card;
+  }
+
+  async function renderCampaignList() {
+    var root = byId("campaign-list");
+    var output = byId("campaigns-output");
+    clear(root);
+    root.appendChild(node("p", "muted", "Loading saved games…"));
+    try {
+      var result = await campaignAction("list", { include_archived: byId("show-archived").checked });
+      clear(root);
+      if (!result || !result.ok) {
+        root.appendChild(emptyState("Campaigns unavailable", "The local save menu did not answer."));
+        return;
+      }
+      var slots = safeArray(result.slots);
+      if (!slots.length) {
+        root.appendChild(emptyState("No saved games yet", "Choose New Game to create your first separate adventure."));
+      } else {
+        slots.forEach(function (slot) { root.appendChild(campaignCard(safeObject(slot), result.active_slot_id)); });
+      }
+      output.textContent = result.truncated ? "Showing the 50 most recent campaigns." : "";
+    } catch (_error) {
+      clear(root);
+      root.appendChild(emptyState("Campaigns unavailable", "The local save menu did not answer."));
+    }
+  }
+
+  async function createNewGame() {
+    var field = byId("new-game-name");
+    var output = byId("new-game-output");
+    var button = byId("create-game-button");
+    var name = String(field.value || "").trim();
+    if (!name || name.length > 120) {
+      output.textContent = "Enter a campaign name from 1 to 120 characters.";
+      field.focus();
+      return;
+    }
+    button.disabled = true;
+    output.textContent = "Creating a separate empty save…";
+    if (!pendingNewGameRequestId) {
+      pendingNewGameRequestId = "new:" + (
+        window.crypto && typeof window.crypto.randomUUID === "function"
+          ? window.crypto.randomUUID()
+          : Date.now().toString(36) + ":" + Math.random().toString(36).slice(2)
+      );
+    }
+    try {
+      var result = await campaignAction("create", { display_name: name, request_id: pendingNewGameRequestId });
+      if (!result || !result.ok) {
+        output.textContent = "The new game could not be created. Existing saves were not changed.";
+        return;
+      }
+      resetProjectionOrdering();
+      pendingNewGameRequestId = null;
+      field.value = "New Adventure";
+      closeOverlay("new-game-dialog", false);
+      await refresh();
+      showNotice("New game selected. Press Create World in ChatGPT and describe the world and character you want.");
+    } catch (_error) {
+      output.textContent = "The new game could not be created. Existing saves were not changed.";
+    } finally {
+      button.disabled = false;
+    }
   }
 
   function renderAttention(data) {
@@ -214,7 +365,9 @@
       }];
     }
     if (!history.length) {
-      root.appendChild(emptyState("Your story begins here", "Narration and choices appear here after your configured GPT completes the first turn."));
+      root.appendChild(emptyState("Your story begins here", safeObject(data.save_slot).slot_id
+        ? "Continue in ChatGPT to create or resume this world."
+        : "Choose New Game, name your adventure, then continue in ChatGPT."));
       return;
     }
     history.forEach(function (entry, index) {
@@ -822,7 +975,7 @@
     announceChanges(data);
     if (safeObject(data.states).engine && safeObject(data.states).engine !== "READY") {
       showNotice("The local campaign is not available yet.");
-    } else {
+    } else if (String(data.mode || "") !== "NEW_GAME") {
       showNotice("");
     }
   }
@@ -867,6 +1020,7 @@
     if (id === "map-dialog") { renderMap(latest); }
     else if (id === "character-dialog") { renderCharacter(latest); }
     else if (id === "journal-dialog") { renderJournal(latest); }
+    else if (id === "campaigns-dialog") { renderCampaignList(); }
   }
 
   function openOverlay(id, opener) {
@@ -1020,6 +1174,10 @@
   }
 
   async function playInChatGPT(button) {
+    if (!safeObject(safeObject(latest).save_slot).slot_id && !safeObject(latest).campaign) {
+      openOverlay("new-game-dialog", button);
+      return;
+    }
     var connection = safeObject(safeObject(latest).connection);
     var complete = gptSetupComplete(latest) && connection.action_reimport_required !== true;
     if (!complete) {
@@ -1189,6 +1347,8 @@
     setContextDrawer(!compact.matches);
     compact.addEventListener("change", function (event) { if (!event.matches) { setContextDrawer(true); } });
     byId("play-chatgpt-button").addEventListener("click", function (event) { playInChatGPT(event.currentTarget); });
+    byId("new-game-button").addEventListener("click", function (event) { openOverlay("new-game-dialog", event.currentTarget); });
+    byId("campaigns-button").addEventListener("click", function (event) { openOverlay("campaigns-dialog", event.currentTarget); });
     byId("settings-gpt-setup").addEventListener("click", function (event) {
       var opener = event.currentTarget;
       closeOverlay("settings-dialog", false);
@@ -1205,6 +1365,14 @@
     byId("save-play-chatgpt").addEventListener("click", saveAndPlay);
     byId("gpt-entry-url").addEventListener("input", syncGptSetup);
     byId("gpt-setup-confirm").addEventListener("change", syncGptSetup);
+    byId("create-game-button").addEventListener("click", createNewGame);
+    byId("new-game-name").addEventListener("keydown", function (event) {
+      if (event.key === "Enter") { event.preventDefault(); createNewGame(); }
+    });
+    byId("new-game-name").addEventListener("input", function () {
+      if (!byId("create-game-button").disabled) { pendingNewGameRequestId = null; }
+    });
+    byId("show-archived").addEventListener("change", renderCampaignList);
     byId("forge-fields").addEventListener("input", resetForge);
     byId("forge-fields").addEventListener("change", resetForge);
     byId("promote-confirm").addEventListener("change", syncForge);

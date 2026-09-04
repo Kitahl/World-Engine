@@ -230,9 +230,140 @@ class RulesKernel:
     MAX_REACTIONS = 20
     MAX_EFFECTS_PER_ACTIVITY = 50
     MAX_SUMMONS_PER_ACTIVITY = 12
+    STARTER_TRAINING_OBJECT_SUFFIX = "__basic_adventurer_training"
+    STARTER_STRIKE_ACTIVITY_SUFFIX = "__basic_strike"
 
     def __init__(self, engine: "WorldEngine"):
         self.e = engine
+
+    def _install_generated_starter_combat_db(
+        self,
+        db: sqlite3.Connection,
+        campaign_id: str,
+        character_id: str,
+    ) -> dict[str, str] | None:
+        """Install the generated starting character's minimal combat baseline.
+
+        The caller owns the transaction. This helper only performs additive
+        inserts and deliberately fails on every deterministic-ID collision so a
+        promotion cannot overwrite or silently adopt pre-existing mechanics.
+        """
+        campaign_id = self.e._clean_id(campaign_id)
+        character_id = self.e._clean_id(character_id)
+        character = self.e._get_actor_db(
+            db, campaign_id, "character", character_id
+        )
+        notes = character.get("notes")
+        if not isinstance(notes, dict) or notes.get("role") != "starting_character":
+            return None
+        namespace = str(notes.get("generated_namespace") or "")
+        if not namespace:
+            raise ValueError(
+                f"generated starting character lacks namespace: {character_id}"
+            )
+        object_id = self.e._clean_id(
+            namespace + self.STARTER_TRAINING_OBJECT_SUFFIX
+        )
+        activity_id = self.e._clean_id(
+            namespace + self.STARTER_STRIKE_ACTIVITY_SUFFIX
+        )
+
+        collisions: list[str] = []
+        if db.execute(
+            "SELECT 1 FROM rule_objects WHERE campaign_id=? AND id=?",
+            (campaign_id, object_id),
+        ).fetchone():
+            collisions.append(f"rule_object:{object_id}")
+        if db.execute(
+            "SELECT 1 FROM rule_activities WHERE campaign_id=? AND id=?",
+            (campaign_id, activity_id),
+        ).fetchone():
+            collisions.append(f"rule_activity:{activity_id}")
+        if db.execute(
+            """SELECT 1 FROM rule_actor_objects
+               WHERE campaign_id=? AND actor_kind='character'
+                 AND actor_id=? AND object_id=?""",
+            (campaign_id, character_id, object_id),
+        ).fetchone():
+            collisions.append(f"rule_grant:{character_id}:{object_id}")
+        if collisions:
+            raise ValueError(
+                "generated starter combat collision: " + ", ".join(collisions)
+            )
+
+        now = self.e._now()
+        source = "generated_starting_character"
+        db.execute(
+            """INSERT INTO rule_objects(
+                   campaign_id,id,name,object_kind,rules_version,level,source,
+                   source_ref,tags_json,metadata_json,updated_at)
+               VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
+            (
+                campaign_id,
+                object_id,
+                "Basic Adventurer Training",
+                "other",
+                "both",
+                1,
+                source,
+                f"character:{character_id}",
+                self.e._dumps(["basic", "combat", "starter", "unarmed"]),
+                self.e._dumps(
+                    {
+                        "generated_namespace": namespace,
+                        "training": "basic_adventurer",
+                    }
+                ),
+                now,
+            ),
+        )
+        db.execute(
+            """INSERT INTO rule_activities(
+                   campaign_id,id,object_id,name,activity_type,activation,
+                   rules_version,attack_json,save_json,damage_json,healing_json,
+                   targeting_json,consumption_json,effects_json,scaling_json,
+                   special_json,tags_json,world_event_type,enabled,updated_at)
+               VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+            (
+                campaign_id,
+                activity_id,
+                object_id,
+                "Basic Strike",
+                "attack",
+                "action",
+                "both",
+                self.e._dumps({"ability": "str", "proficient": True}),
+                "{}",
+                self.e._dumps([{"formula": "1d4", "type": "bludgeoning"}]),
+                "[]",
+                self.e._dumps(
+                    {"mode": "single", "max_targets": 1, "range_cells": 1}
+                ),
+                "[]",
+                "[]",
+                "{}",
+                "{}",
+                self.e._dumps(["basic", "combat", "starter", "unarmed"]),
+                None,
+                1,
+                now,
+            ),
+        )
+        db.execute(
+            """INSERT INTO rule_actor_objects(
+                   campaign_id,actor_kind,actor_id,object_id,source,
+                   metadata_json,granted_at)
+               VALUES(?,'character',?,?,?,?,?)""",
+            (
+                campaign_id,
+                character_id,
+                object_id,
+                source,
+                self.e._dumps({"generated_namespace": namespace}),
+                now,
+            ),
+        )
+        return {"object_id": object_id, "activity_id": activity_id}
 
     @staticmethod
     def _latest_processed_dawn_marker(world_time: str) -> str:
@@ -509,8 +640,21 @@ class RulesKernel:
             rows=db.execute("""SELECT o.*,ao.source AS grant_source,ao.metadata_json AS grant_metadata_json FROM rule_actor_objects ao JOIN rule_objects o ON o.campaign_id=ao.campaign_id AND o.id=ao.object_id WHERE ao.campaign_id=? AND ao.actor_kind=? AND ao.actor_id=? ORDER BY o.name,o.id""",(campaign_id,actor_kind,actor_id)).fetchall()
             for row in rows:
                 item=dict(row); item["tags"]=self.e._loads(item.pop("tags_json")); item["metadata"]=self.e._loads(item.pop("metadata_json")); item["grant_metadata"]=self.e._loads(item.pop("grant_metadata_json")); objects.append(item)
+            activities=[
+                self._decode_activity(row)
+                for row in db.execute(
+                    """SELECT a.* FROM rule_activities a
+                       JOIN rule_actor_objects ao
+                         ON ao.campaign_id=a.campaign_id
+                        AND ao.object_id=a.object_id
+                       WHERE ao.campaign_id=? AND ao.actor_kind=? AND ao.actor_id=?
+                         AND a.enabled=1
+                       ORDER BY a.id""",
+                    (campaign_id,actor_kind,actor_id),
+                ).fetchall()
+            ]
             effects=self._list_effects_db(db,campaign_id,actor_kind,actor_id)
-        return {"actor":{"kind":actor_kind,"id":actor_id,"name":actor["name"]},"profile":profile,"resources":resources,"objects":objects,"effects":effects}
+        return {"actor":{"kind":actor_kind,"id":actor_id,"name":actor["name"]},"profile":profile,"resources":resources,"objects":objects,"activities":activities,"effects":effects}
 
     def snapshot(self, campaign_id: str) -> dict[str,Any]:
         with self.e._db() as db:

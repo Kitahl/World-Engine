@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="color-scheme" content="dark">
-  <title>World Engine 5.3.2 Companion</title>
+  <title>World Engine 5.4.0 Companion</title>
   <link rel="stylesheet" href="/app.css">
 </head>
 <body>
@@ -14,7 +14,11 @@
       <strong id="campaign-name">Local campaign</strong>
       <span id="campaign-meta">Waiting for the local engine.</span>
     </div>
-    <button class="primary-button play-chatgpt-button" id="play-chatgpt-button" type="button">Play in ChatGPT</button>
+    <div class="game-menu" aria-label="Game menu">
+      <button class="primary-button play-chatgpt-button" id="play-chatgpt-button" type="button">Continue</button>
+      <button class="quiet-button" id="new-game-button" type="button">New Game</button>
+      <button class="quiet-button" id="campaigns-button" type="button">Campaigns</button>
+    </div>
     <nav class="session-tools" aria-label="Session tools">
       <button class="quiet-button" id="map-button" type="button">Map</button>
       <button class="quiet-button" id="character-button" type="button">Character</button>
@@ -102,6 +106,38 @@
     </div>
   </dialog>
 
+  <dialog id="new-game-dialog" class="workspace-dialog save-dialog" aria-labelledby="new-game-title">
+    <div class="dialog-shell workspace-shell save-shell">
+      <header class="dialog-header">
+        <div><p class="eyebrow">Start a new story</p><h2 id="new-game-title">New Game</h2></div>
+        <button class="icon-button dialog-close" data-close="new-game-dialog" type="button" aria-label="Close New Game">×</button>
+      </header>
+      <div class="save-dialog-body">
+        <p>Name this adventure. World Engine creates a separate empty save and selects it; ChatGPT creates the world and your character when you continue.</p>
+        <label class="field" for="new-game-name"><span>Campaign name</span><input id="new-game-name" maxlength="120" autocomplete="off" value="New Adventure"></label>
+        <output id="new-game-output" class="inline-status" aria-live="polite">Your existing games will not be changed.</output>
+        <button class="primary-button" id="create-game-button" type="button">Create New Game</button>
+      </div>
+    </div>
+  </dialog>
+
+  <dialog id="campaigns-dialog" class="workspace-dialog save-dialog" aria-labelledby="campaigns-title">
+    <div class="dialog-shell workspace-shell save-shell">
+      <header class="dialog-header">
+        <div><p class="eyebrow">Autosaved adventures</p><h2 id="campaigns-title">Campaigns</h2></div>
+        <button class="icon-button dialog-close" data-close="campaigns-dialog" type="button" aria-label="Close Campaigns">×</button>
+      </header>
+      <div class="save-dialog-body">
+        <div class="campaign-list-controls">
+          <p>Select a campaign to make it the game ChatGPT continues.</p>
+          <label class="archive-toggle" for="show-archived"><input id="show-archived" type="checkbox"><span>Show archived</span></label>
+        </div>
+        <div id="campaign-list" class="campaign-list"><p class="muted">Loading saved games…</p></div>
+        <output id="campaigns-output" class="inline-status" aria-live="polite"></output>
+      </div>
+    </div>
+  </dialog>
+
   <dialog id="settings-dialog" class="workspace-dialog settings-dialog" aria-labelledby="settings-title">
     <div class="dialog-shell workspace-shell">
       <header class="dialog-header">
@@ -121,7 +157,7 @@
         <div class="settings-heading"><div><h3 id="gpt-settings-title">ChatGPT play</h3><p>Use your ChatGPT account and a Custom GPT. This is not a local chat client.</p></div><span class="settings-state" id="settings-gpt-status">Not set up</span></div>
         <button class="quiet-button" id="settings-gpt-setup" type="button">Set up</button>
       </section>
-      <section class="settings-section" aria-labelledby="about-settings-title"><h3 id="about-settings-title">About</h3><p><strong>World Engine 5.3.2 Companion</strong></p><p class="fine-print">The renderer accepts the player-safe WE-DESKTOP-5.1.0 projection. It never receives hidden facts, raw NPC cognition, credentials, or arbitrary files.</p></section>
+      <section class="settings-section" aria-labelledby="about-settings-title"><h3 id="about-settings-title">About</h3><p><strong>World Engine 5.4.0 Companion</strong></p><p class="fine-print">The renderer accepts the player-safe WE-DESKTOP-5.1.0 projection. It never receives hidden facts, raw NPC cognition, credentials, or arbitrary files.</p></section>
     </div>
   </dialog>
 
@@ -148,7 +184,7 @@
             <button class="primary-button" id="open-gpt-builder" type="button">Open GPT Builder</button>
             <ol class="builder-checklist">
               <li><strong>Name</strong><span>World Engine</span></li>
-              <li><strong>A. GPT Builder → Configure → Instructions</strong><span>Click this button, return to GPT Builder, click its Instructions box, and paste.</span><button class="quiet-button" data-connection-action="copy_gpt_instructions" type="button">A. Copy → paste in Instructions</button><small>The copied instructions tell ChatGPT to call resolveTurn with mode bootstrap and campaign_setup on first play, use the returned actor_id, call resolveTurn for every later turn, remember the backend owns canon, and fail closed if the Action is unavailable.</small></li>
+              <li><strong>A. GPT Builder → Configure → Instructions</strong><span>Click this button, return to GPT Builder, click its Instructions box, and paste.</span><button class="quiet-button" data-connection-action="copy_gpt_instructions" type="button">A. Copy → paste in Instructions</button><small>The copied instructions tell ChatGPT to list your campaigns first, resume the selected game for Continue, bootstrap the empty save chosen by New Game, use the returned actor_id, and let World Engine own canon.</small></li>
               <li><strong>B. GPT Builder → Configure → Actions → select the World Engine Action → Schema</strong><span>Click this button, return to the Action, click its Schema box, select all existing text, and paste. The server URL is already included.</span><button class="quiet-button" data-connection-action="copy_action_schema" type="button">B. Copy → paste in Action Schema</button></li>
               <li><strong>C. GPT Builder → Action → Authentication</strong><span>Click Authentication, choose API Key, choose Bearer, then click this button and paste into the API Key field.</span><button class="quiet-button" data-connection-action="copy_world_engine_key" type="button">C. Copy → paste in Bearer API Key</button><small>This is the World Engine player key—not an OpenAI API key. It is never displayed in Companion.</small></li>
             </ol>

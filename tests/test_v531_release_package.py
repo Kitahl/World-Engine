@@ -46,7 +46,13 @@ def test_v531_verifier_recognizes_current_tree_as_successor_without_live_probe(m
     assert audits["identity"]["passed"] is False
     assert audits["openapi"]["passed"] is False
     assert audits["setup_boundary"]["passed"] is True
-    assert audits["runtime"]["passed"] is True
+    assert audits["runtime"]["passed"] is False
+    assert audits["runtime"]["checks"]["sqlite_schema"] is False
+    assert all(
+        passed
+        for name, passed in audits["runtime"]["checks"].items()
+        if name != "sqlite_schema"
+    )
     assert audits["startup"]["passed"] is True
 
 

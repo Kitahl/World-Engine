@@ -47,7 +47,18 @@ def test_v530_audits_recognize_the_current_tree_as_a_successor() -> None:
     assert audits["identity"]["passed"] is False
     assert audits["openapi"]["passed"] is False
     assert audits["setup_boundary"]["passed"] is True
-    assert audits["runtime"]["passed"] is True
+    assert audits["runtime"]["passed"] is False
+    assert audits["runtime"]["checks"]["sqlite_schema"] is False
+    assert {
+        name: passed
+        for name, passed in audits["runtime"]["checks"].items()
+        if name != "sqlite_schema"
+    } == {
+        "bootstrap_mode": True,
+        "safe_default_counts": True,
+        "public_maxima": True,
+        "bootstrap_lock": True,
+    }
 
 
 def test_v530_public_and_setup_allowlists_are_exact() -> None:

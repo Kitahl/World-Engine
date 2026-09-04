@@ -28,6 +28,7 @@ STAGE_FEATURES = {
     22: "politics_commitment_runtime",
     23: "actor_agency_runtime",
     24: "quest_graph_runtime",
+    25: "save_slot_lifecycle",
 }
 INCIDENT_TABLES = (
     "incident_runtime_state",
@@ -39,6 +40,11 @@ QUEST_RUNTIME_TABLES = (
     "quest_transition_receipts",
     "quest_event_cursors",
     "quest_runtime_instances",
+)
+SAVE_SLOT_TABLES = (
+    "save_slot_create_requests",
+    "save_slot_selection",
+    "save_slots",
 )
 REQUIRED_STAGE_TABLES = {
     "incident_definitions",
@@ -53,6 +59,7 @@ REQUIRED_STAGE_TABLES = {
     "quest_runtime_instances",
     "quest_event_cursors",
     "quest_transition_receipts",
+    *SAVE_SLOT_TABLES,
 }
 
 
@@ -131,6 +138,7 @@ class WorldEngineV500PersistenceQualification(unittest.TestCase):
                 "politics_config",
                 "agency_goals",
                 "quest_runtime_instances",
+                *SAVE_SLOT_TABLES,
             }
 
         engine = WorldEngine(path)
@@ -175,6 +183,11 @@ class WorldEngineV500PersistenceQualification(unittest.TestCase):
                     "SELECT name FROM sqlite_master WHERE type='table'"
                 ).fetchall()
             }
+            if version < 25:
+                for name in SAVE_SLOT_TABLES:
+                    if name in table_names:
+                        db.execute(f'DROP TABLE "{name}"')
+                missing.update(SAVE_SLOT_TABLES)
             if version < 24:
                 for name in QUEST_RUNTIME_TABLES:
                     if name in table_names:
@@ -209,7 +222,10 @@ class WorldEngineV500PersistenceQualification(unittest.TestCase):
     def _assert_migrated_state(self, path: Path, source_version: int) -> None:
         with closing(sqlite3.connect(path)) as db:
             db.row_factory = sqlite3.Row
-            self.assertEqual(24, db.execute("PRAGMA user_version").fetchone()[0])
+            self.assertEqual(
+                WorldEngine.SCHEMA_VERSION,
+                db.execute("PRAGMA user_version").fetchone()[0],
+            )
             tables = {
                 str(row[0])
                 for row in db.execute(
@@ -247,7 +263,9 @@ class WorldEngineV500PersistenceQualification(unittest.TestCase):
             features = {
                 str(row[0])
                 for row in db.execute(
-                    "SELECT feature_id FROM we42_schema_features WHERE feature_id IN (?,?,?,?)",
+                    "SELECT feature_id FROM we42_schema_features WHERE feature_id IN ("
+                    + ",".join("?" for _ in STAGE_FEATURES)
+                    + ")",
                     tuple(STAGE_FEATURES.values()),
                 ).fetchall()
             }
@@ -306,7 +324,8 @@ class WorldEngineV500PersistenceQualification(unittest.TestCase):
     def test_late_schema_installer_failure_rolls_back_the_whole_upgrade(self) -> None:
         path = self.root / "rollback.sqlite3"
         missing_before = self._create_staged_fixture(path, 23)
-        self.assertEqual({"quest_runtime_instances"}, missing_before)
+        self.assertIn("quest_runtime_instances", missing_before)
+        self.assertTrue(set(SAVE_SLOT_TABLES) <= missing_before)
 
         def fail_late(db: sqlite3.Connection, _now: int) -> None:
             db.execute("UPDATE campaigns SET name='partial-upgrade' WHERE id='c'")
@@ -328,7 +347,7 @@ class WorldEngineV500PersistenceQualification(unittest.TestCase):
                     "SELECT name FROM sqlite_master WHERE type='table'"
                 ).fetchall()
             }
-            self.assertNotIn("quest_runtime_instances", tables)
+            self.assertTrue({"quest_runtime_instances", *SAVE_SLOT_TABLES}.isdisjoint(tables))
 
         WorldEngine(path)
         self._assert_migrated_state(path, 23)

@@ -3,7 +3,7 @@
   "info": {
     "title": "World Engine GPT Actions API",
     "description": "Persistent authoritative world/game-state API for the World Engine GPT, including the World Engine Turn Protocol (WETP-1.0), capability routing, a universal entity/relationship graph, knowledge provenance, a bounded context compiler, deterministic tabletop-RPG rules, WORLD/SCENE spatial layers, off-screen simulation, automatic image cues, persistent visual continuity, and a shadow-safe narrative director/dialogue/prose-quality compiler. ChatGPT normalizes intent and renders prose; this service owns facts, routing, context selection, mutations, narrative contracts, and audit records.",
-    "version": "5.3.2"
+    "version": "5.4.0"
   },
   "paths": {
     "/api/turn": {
@@ -790,10 +790,40 @@
               "plan",
               "context_only",
               "capabilities",
+              "campaigns",
+              "new_game",
+              "resume",
               "bootstrap"
             ],
             "title": "Mode",
             "default": "execute"
+          },
+          "save_slot_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_.:-]{1,100}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Save Slot Id",
+            "description": "For mode=bootstrap: the engine-returned empty slot is required. For mode=resume, omit to use the active save."
+          },
+          "save_name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Save Name",
+            "description": "For mode=new_game only: the player-facing name of the new save."
           },
           "max_context_chars": {
             "type": "integer",
@@ -915,6 +945,7 @@
             "description": "For mode=bootstrap only: a bounded creative brief used to generate, validate, dry-run, and atomically promote the first playable world and character."
           }
         },
+        "additionalProperties": false,
         "type": "object",
         "title": "ResolveTurnRequest"
       },
@@ -955,6 +986,20 @@
             ],
             "title": "Capability",
             "description": "Explicit capability ID; takes precedence over type when supplied."
+          },
+          "estimated_minutes": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 43200.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Estimated Minutes",
+            "description": "Optional player estimate in minutes. Omit to use the server baseline; capability-specific time bounds still apply."
           },
           "parameters": {
             "additionalProperties": true,

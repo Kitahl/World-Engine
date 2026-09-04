@@ -1,15 +1,15 @@
-# World Engine 5.3.2 — ChatGPT First Play
+# World Engine 5.4.0 — ChatGPT First Play
 
 World Engine is a persistent, deterministic tabletop-RPG backend with a standalone Windows Companion and an optional five-operation ChatGPT GPT Actions bridge. The engine owns canon, rules, random outcomes, player knowledge, progression, environment, economy, population, politics, actor agency, incidents, executable quests, and consequences. ChatGPT interprets intent and renders only authorized results.
 
-Version 5.3.2 preserves SQLite schema 24, the five-Action boundary, `WEGEN-2.0`, and the `WE-DESKTOP-5.1.0` projection. It fixes stale GPT Action exports by regenerating and fingerprinting the current bootstrap-capable schema, detecting saved-GPT mismatches, and keeping the update warning sticky until the exact schema is acknowledged.
+Version 5.4.0 adds ordinary game-style save slots and a public New Game/Continue lifecycle while preserving the five-Action boundary, `WEGEN-2.0`, and the `WE-DESKTOP-5.1.0` projection. New games allocate isolated campaign timelines, bootstrap a generated level-1 character, bind it to the selected save, and resume it after a process restart. Tests and schema exports are forced into disposable stores so they cannot create stale worlds in the player's live database.
 
 ## Release contract
 
 | Component | Contract |
 | --- | --- |
-| Release | **5.3.2** |
-| SQLite schema | **24** |
+| Release | **5.4.0** |
+| SQLite schema | **25** |
 | Procedural generator | **WEGEN-2.0**; staged WEGEN-1.0/1.1/1.2 remain validatable |
 | PBEM boundary | **PBEM-2.2**, enforced on public turns |
 | Narrative packet/receipt | **NRP-1.2 / NQR-1.2** |
@@ -34,7 +34,7 @@ START_WORLD_ENGINE.vbs
 
 Startup creates or reuses the private `.venv`, starts the loopback API, opens **one** standalone Companion window, and then prepares the optional HTTPS connection. The backend, tunnel, and supervisor run as hidden helpers; normal play does not open a separate launcher, music, or console window. `launcher.py` remains a diagnostic/manual compatibility tool if it is needed. A local game and Companion do **not** need a tunnel and remain usable if external connectivity is unavailable.
 
-Use `CUSTOM_GPT_INSTRUCTIONS_V532.txt` and the generated GPT Actions schema in GPT Builder. First play stays inside `resolveTurn`: `mode="bootstrap"` accepts a bounded creative brief, runs validated WEGEN-2.0 generation, and returns the real starting actor.
+Use `CUSTOM_GPT_INSTRUCTIONS_V540.txt` and the generated GPT Actions schema in GPT Builder. ChatGPT first calls `resolveTurn` with `mode="campaigns"`; Continue uses `mode="resume"`, while New Game uses `mode="new_game"` and then `mode="bootstrap"`. Bootstrap accepts a bounded creative brief, runs validated WEGEN-2.0 generation, and returns the real starting actor.
 
 ## Automatic external connection
 
@@ -62,7 +62,7 @@ START_COMPANION_UI.bat
 
 ## Procedural world generation
 
-WEGEN-2.0 deterministically creates a connected campaign runtime from seed and namespace: settlements, routes, neighboring biomes and climates, factions, NPCs, a starting character, resources, quests, market/logistics state, population cohorts, MOP-backed quest DAGs, actor goals, territorial control, incidents, and a bootstrap World Bible.
+WEGEN-2.0 deterministically creates a connected campaign runtime from seed and namespace: settlements, routes, neighboring biomes and climates, factions, NPCs, a starting character, resources, quests, market/logistics state, population cohorts, MOP-backed quest DAGs, actor goals, territorial control, incidents, and a bootstrap World Bible. The generated starting character also receives a small owned Basic Strike rules activity so combat is executable without accepting caller-authored attack bonuses or damage dice.
 
 Generated content is never written directly to canon. The operator flow is:
 
@@ -75,24 +75,28 @@ Expansion batches are additive, revision-bound, namespace-isolated, and connecte
 ## Runtime safeguards
 
 - Public `resolveTurn` requests enforce PBEM actor identity, server-derived checks and outcomes, locality/ownership gates, bounded time advancement, and idempotency.
+- Per-intent `estimated_minutes` is part of the public Action schema; omission uses the server baseline and capability-specific bounds still fail before mutation.
+- Economy and population actions use their reviewed actor-local PBEM paths through the same public turn gateway.
+- Save slots are separate from worlds and characters: creating a slot never overwrites a campaign, archive is reversible, and retry keys cannot duplicate a New Game.
 - Public projections require both `PUBLIC` sensitivity and `WORLD` scope. Private, secret, entity, and GM state stays outside GPT and desktop world-public views.
 - Environment transitions, consequences, economy, population, incidents, politics, agency, and quests run through canonical deterministic writers and receipts.
 - In narrative `enforce` mode, the model receives only a redacted narrative packet; private validation context is never returned.
 
 ## Important files
 
-- `CUSTOM_GPT_INSTRUCTIONS_V532.txt` — active five-Action GPT behavior and first-play contract
+- `CUSTOM_GPT_INSTRUCTIONS_V540.txt` — active five-Action GPT behavior, save lifecycle, and first-play contract
 - `CUSTOM_GPT_INSTRUCTIONS_V510.txt` — retained historical behavior contract
 - `openapi_actions.json` — five-operation portable schema
 - `world_engine_companion.py` and `companion_ui/` — standalone desktop
 - `world_engine/procedural.py` — deterministic scaffold generator
 - `world_engine_permanent_endpoint.py` — optional stable providers and automatic temporary endpoint lifecycle
 - `music_player.py` and `world_engine/music.py` — offline procedural music player and catalog fallback
-- `scripts/release_verify_v532.py` — active release verifier, including the real pip-less-venv startup and stale-schema refresh probes
-- `scripts/package_v532.py` — full source and clean-extracted package verifier
-- `V5_3_2_CHANGELOG.md` — release changes
-- `BUGFIX_REPORT_V532.md` — schema-refresh defect, safety, and verification report
-- `WORLD_ENGINE_V532_HANDOFF.json` — generated package hashes and source/extracted verification evidence
+- `scripts/headless_life_qualification_v540.py` — authenticated New Game/play/save/restart plus a bounded 30-day-to-one-year qualification
+- `scripts/release_verify_v540.py` — active release verifier
+- `scripts/package_v540.py` — full source and clean-extracted package verifier
+- `V5_4_0_CHANGELOG.md` — release changes
+- `BUGFIX_REPORT_V540.md` — defects, safety, and verification report
+- `WORLD_ENGINE_V540_HANDOFF.json` — generated package hashes and source/extracted verification evidence
 
 ## Verification boundaries
 

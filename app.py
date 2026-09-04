@@ -16,6 +16,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from world_engine import WorldEngine
+from world_engine.action_time import MAX_PLAYER_TIME_ADVANCE_MINUTES
 from world_engine.turn_router import PUBLIC_RULES_GENERIC_OPERATIONS
 from world_engine.openapi_compat import ensure_object_properties, mark_actions_non_consequential
 from world_engine.public_projection import attach_turn_directives as _attach_turn_directives
@@ -26,11 +27,10 @@ PERSISTENT_DATA_DIR.mkdir(parents=True, exist_ok=True)
 DB_PATH = Path(os.environ.get("WORLD_ENGINE_DB", PERSISTENT_DATA_DIR / "world_engine.sqlite3"))
 PERSISTENT_CONFIG_PATH = PERSISTENT_DATA_DIR / "launcher_config.json"
 engine = WorldEngine(DB_PATH)
-engine.ensure_campaign("default")
 
 app = FastAPI(
     title="World Engine GPT Actions API",
-    version="5.3.2",
+    version="5.4.0",
     description=(
         "Persistent authoritative world/game-state API for the World Engine GPT, including the World Engine Turn Protocol (WETP-1.0), capability routing, a universal entity/relationship graph, knowledge provenance, a bounded context compiler, deterministic tabletop-RPG rules, WORLD/SCENE spatial layers, off-screen simulation, automatic image cues, persistent visual continuity, and a shadow-safe narrative director/dialogue/prose-quality compiler. "
         "ChatGPT normalizes intent and renders prose; this service owns facts, routing, context selection, mutations, narrative contracts, and audit records."
@@ -49,7 +49,7 @@ app.openapi = _openai_compatible_openapi
 
 bearer = HTTPBearer(auto_error=False)
 
-ENGINE_VERSION = "5.3.2"
+ENGINE_VERSION = "5.4.0"
 _BOOTSTRAP_LOCK = threading.Lock()
 
 _ENFORCE_PUBLIC_TURN_FIELDS = (
@@ -549,6 +549,13 @@ class TurnIntentRequest(BaseModel):
     intent_id: str | None = Field(default=None, description="Stable identifier within this turn; defaults to intent_1, intent_2, etc.")
     type: str | None = Field(default=None, description="Friendly intent alias such as move, check, attack, interact, relation, fact, or advance_time.")
     capability: str | None = Field(default=None, description="Explicit capability ID; takes precedence over type when supplied.")
+    estimated_minutes: int | None = Field(
+        default=None,
+        strict=True,
+        ge=0,
+        le=MAX_PLAYER_TIME_ADVANCE_MINUTES,
+        description="Optional player estimate in minutes. Omit to use the server baseline; capability-specific time bounds still apply.",
+    )
     parameters: dict[str, Any] = Field(default_factory=dict)
     depends_on: list[str] = Field(default_factory=list)
     requires_success_of: list[str] = Field(default_factory=list, description="Intent IDs that must expose explicit success=true before this intent may execute.")
@@ -582,6 +589,8 @@ class CampaignBootstrapRequest(BaseModel):
 
 
 class ResolveTurnRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     campaign_id: str = Field(default="default", pattern=r"^[A-Za-z0-9_.:-]{1,100}$")
     actor_kind: Literal["character"] | None = None
     actor_id: str | None = None
@@ -589,7 +598,27 @@ class ResolveTurnRequest(BaseModel):
     intents: list[TurnIntentRequest] = Field(default_factory=list, max_length=20)
     expected_revision: int | None = Field(default=None, ge=0)
     idempotency_key: str | None = None
-    mode: Literal["execute", "plan", "context_only", "capabilities", "bootstrap"] = "execute"
+    mode: Literal[
+        "execute",
+        "plan",
+        "context_only",
+        "capabilities",
+        "campaigns",
+        "new_game",
+        "resume",
+        "bootstrap",
+    ] = "execute"
+    save_slot_id: str | None = Field(
+        default=None,
+        pattern=r"^[A-Za-z0-9_.:-]{1,100}$",
+        description="For mode=bootstrap: the engine-returned empty slot is required. For mode=resume, omit to use the active save.",
+    )
+    save_name: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=200,
+        description="For mode=new_game only: the player-facing name of the new save.",
+    )
     max_context_chars: int = Field(default=14000, ge=2000, le=60000)
     include_archive: bool = False
     continue_on_error: bool = False
@@ -1071,6 +1100,8 @@ _PUBLIC_TURN_ALLOWED_CAPABILITIES = frozenset({
     "npc.dialogue.context",
     "quest.update",
     "environment.interact",
+    "economy.interact",
+    "population.inspect",
     "world.advance",
     "combat.start",
     "combat.next",
@@ -1097,6 +1128,18 @@ _PUBLIC_TURN_ALIAS_TO_CAPABILITY = {
     "ignite": "environment.interact",
     "extinguish": "environment.interact",
     "douse": "environment.interact",
+    "economy": "economy.interact",
+    "market": "economy.interact",
+    "shop": "economy.interact",
+    "trade": "economy.interact",
+    "buy": "economy.interact",
+    "sell": "economy.interact",
+    "quote": "economy.interact",
+    "population": "population.inspect",
+    "settlement": "population.inspect",
+    "census": "population.inspect",
+    "demography": "population.inspect",
+    "community": "population.inspect",
     "advance_time": "world.advance",
     "combat_start": "combat.start",
     "combat_next": "combat.next",
@@ -1112,6 +1155,143 @@ def _bootstrap_profile(setup: CampaignBootstrapRequest) -> dict[str, str]:
         for key in ("title", "premise", "tone", "magic", "player_name", "player_concept")
         if isinstance((value := getattr(setup, key)), str) and value.strip()
     }
+
+
+_SAVE_LIFECYCLE_MODES = frozenset({"campaigns", "new_game", "resume"})
+
+
+def _save_slot_error(exc: Exception) -> HTTPException:
+    """Translate local slot errors without exposing database implementation."""
+
+    if getattr(exc, "code", None) == "SAVE_SLOT_IDEMPOTENCY_CONFLICT":
+        return HTTPException(status_code=409, detail="SAVE_SLOT_IDEMPOTENCY_CONFLICT")
+    if isinstance(exc, KeyError):
+        return HTTPException(status_code=404, detail="SAVE_SLOT_NOT_FOUND")
+    if isinstance(exc, ValueError):
+        return HTTPException(status_code=409, detail="SAVE_SLOT_NOT_RESUMABLE")
+    return HTTPException(status_code=500, detail="SAVE_SLOT_OPERATION_FAILED")
+
+
+def _campaigns_response() -> dict[str, Any]:
+    """Return only bounded owner-safe save summaries, never campaign internals."""
+
+    saves = engine.list_save_slots(include_archived=False, limit=50)
+    return {
+        "protocol_version": "WETP-1.0",
+        "mode": "campaigns",
+        "status": "ready",
+        "saves": saves,
+        "next_mode": "resume" if saves.get("active_slot_id") else "new_game",
+    }
+
+
+def _new_game_response(req: ResolveTurnRequest) -> dict[str, Any]:
+    """Allocate and select an empty, isolated campaign timeline."""
+
+    display_name = str(req.save_name or "New Game").strip() or "New Game"
+    # `campaign_id` used to default to `default`; do not let that legacy default
+    # silently recreate a shared slot. A deliberately supplied non-default hint is
+    # normalized by the save kernel and remains only an allocation hint.
+    hint = req.campaign_id if req.campaign_id != "default" else None
+    try:
+        slot = engine.create_save_slot(
+            display_name,
+            campaign_id_hint=hint,
+            activate=True,
+            idempotency_key=req.idempotency_key,
+        )
+    except Exception as exc:
+        raise _save_slot_error(exc) from exc
+    return {
+        "protocol_version": "WETP-1.0",
+        "mode": "new_game",
+        "status": "slot_created",
+        "campaign_id": slot["campaign_id"],
+        "save_slot_id": slot["slot_id"],
+        "save": slot,
+        "next_mode": "bootstrap",
+    }
+
+
+def _resume_response(req: ResolveTurnRequest) -> dict[str, Any]:
+    """Select an existing slot and expose only the bound player character."""
+
+    try:
+        slot = engine.resume_save_slot(req.save_slot_id, touch=True)
+    except Exception as exc:
+        raise _save_slot_error(exc) from exc
+    character = slot.get("active_character")
+    ready = isinstance(character, dict) and bool(character.get("id"))
+    response: dict[str, Any] = {
+        "protocol_version": "WETP-1.0",
+        "mode": "resume",
+        "status": "ready" if ready else "needs_bootstrap",
+        "campaign_id": slot["campaign_id"],
+        "save_slot_id": slot["slot_id"],
+        "save": slot,
+        "next_mode": "context_only" if ready else "bootstrap",
+    }
+    if ready:
+        response.update(
+            {
+                "actor_kind": "character",
+                "actor_id": character["id"],
+                "player_name": character.get("name"),
+                "location_id": character.get("location"),
+                "revision": slot["revision"],
+            }
+        )
+    return response
+
+
+def _bind_bootstrap_save_slot(
+    req: ResolveTurnRequest, result: dict[str, Any]
+) -> dict[str, Any]:
+    """Bind a bootstrap's generated character to the selected save metadata."""
+
+    setup = req.campaign_setup
+    actor_id = str(result.get("actor_id") or "")
+    if setup is None or not actor_id:
+        raise HTTPException(status_code=500, detail="WORLD_BOOTSTRAP_CHARACTER_MISSING")
+    try:
+        if req.save_slot_id:
+            slot = engine.bind_save_slot_character(req.save_slot_id, actor_id)
+            # A selected slot may have been archived after the request was built;
+            # resume/select is deliberately the kernel's authority for that case.
+            slot = engine.select_save_slot(slot["slot_id"])
+        else:
+            slot = engine.ensure_save_slot_for_campaign(
+                result["campaign_id"],
+                display_name=setup.title or "World Engine Campaign",
+                active_character_id=actor_id,
+                activate=True,
+            )
+    except Exception as exc:
+        raise _save_slot_error(exc) from exc
+    result["save_slot_id"] = slot["slot_id"]
+    result["save"] = slot
+    return result
+
+
+def _bootstrap_request_for_slot(req: ResolveTurnRequest) -> ResolveTurnRequest:
+    """Resolve a selected slot into its authoritative campaign before bootstrap."""
+
+    if not req.save_slot_id:
+        return req
+    try:
+        slot = engine.select_save_slot(req.save_slot_id)
+    except Exception as exc:
+        raise _save_slot_error(exc) from exc
+    # Old GPT instructions sent only campaign_id=default. When a modern caller
+    # gives a selected slot, its slot is authoritative unless it explicitly
+    # contradicts it with a non-legacy campaign ID.
+    if (
+        "campaign_id" in req.model_fields_set
+        and req.campaign_id != "default"
+        and req.campaign_id != slot["campaign_id"]
+    ):
+        raise HTTPException(status_code=422, detail="SAVE_SLOT_CAMPAIGN_MISMATCH")
+    return req.model_copy(update={"campaign_id": slot["campaign_id"]})
 
 
 def _existing_bootstrap_result(req: ResolveTurnRequest) -> dict[str, Any] | None:
@@ -1242,18 +1422,49 @@ def _bootstrap_campaign(req: ResolveTurnRequest) -> dict[str, Any]:
     if not _BOOTSTRAP_LOCK.acquire(blocking=False):
         raise HTTPException(status_code=409, detail="WORLD_BOOTSTRAP_BUSY")
     try:
-        return _bootstrap_campaign_locked(req)
+        effective_req = _bootstrap_request_for_slot(req)
+        result = _bootstrap_campaign_locked(effective_req)
+        return _bind_bootstrap_save_slot(effective_req, result)
     finally:
         _BOOTSTRAP_LOCK.release()
 
 
 def _validate_public_turn_request(req: ResolveTurnRequest) -> None:
+    if req.mode in _SAVE_LIFECYCLE_MODES:
+        if req.actor_kind is not None or req.actor_id is not None or req.intents:
+            raise HTTPException(
+                status_code=422,
+                detail="SAVE_LIFECYCLE_ACTOR_AND_INTENTS_MUST_BE_EMPTY",
+            )
+        if req.player_text.strip():
+            raise HTTPException(
+                status_code=422,
+                detail="SAVE_LIFECYCLE_PLAYER_TEXT_MUST_BE_EMPTY",
+            )
+        if req.campaign_setup is not None:
+            raise HTTPException(
+                status_code=422,
+                detail="CAMPAIGN_SETUP_REQUIRES_BOOTSTRAP_MODE",
+            )
+        if req.mode == "campaigns" and (req.save_slot_id or req.save_name):
+            raise HTTPException(status_code=422, detail="CAMPAIGNS_FIELDS_MUST_BE_EMPTY")
+        if req.mode == "new_game" and req.save_slot_id:
+            raise HTTPException(status_code=422, detail="NEW_GAME_SLOT_MUST_BE_EMPTY")
+        if req.mode == "resume" and req.save_name:
+            raise HTTPException(status_code=422, detail="RESUME_SAVE_NAME_NOT_ALLOWED")
+        return
     if req.mode == "bootstrap":
         if req.campaign_setup is None:
             raise HTTPException(status_code=422, detail="CAMPAIGN_SETUP_REQUIRED")
+        if not req.save_slot_id:
+            raise HTTPException(status_code=422, detail="SAVE_SLOT_REQUIRED_FOR_BOOTSTRAP")
         if req.actor_kind is not None or req.actor_id is not None or req.intents:
             raise HTTPException(status_code=422, detail="BOOTSTRAP_ACTOR_AND_INTENTS_MUST_BE_EMPTY")
+        if req.save_name:
+            raise HTTPException(status_code=422, detail="BOOTSTRAP_SAVE_NAME_NOT_ALLOWED")
         return
+    if req.save_slot_id or req.save_name:
+        raise HTTPException(status_code=422, detail="SAVE_FIELDS_REQUIRE_SAVE_LIFECYCLE_MODE")
     if req.campaign_setup is not None:
         raise HTTPException(status_code=422, detail="CAMPAIGN_SETUP_REQUIRES_BOOTSTRAP_MODE")
     for intent in req.intents:
@@ -1268,7 +1479,12 @@ def _validate_public_turn_request(req: ResolveTurnRequest) -> None:
                 raise HTTPException(status_code=403, detail="PUBLIC_RULES_OPERATION_NOT_ALLOWED")
     if req.actor_id and req.actor_kind != "character":
         raise HTTPException(status_code=422, detail="PUBLIC_TURN_CHARACTER_REQUIRED")
-    configured_mode = str(engine.get_narrative_config(req.campaign_id).get("mode") or "off")
+    try:
+        configured_mode = str(engine.get_narrative_config(req.campaign_id).get("mode") or "off")
+    except (KeyError, ValueError):
+        # `capabilities` is useful before the player's first save exists.  It
+        # does not inspect or create a campaign, so the narrative guard is off.
+        configured_mode = "off"
     if configured_mode == "enforce":
         if req.narrative_mode_override not in {None, "enforce"}:
             raise HTTPException(status_code=409, detail="NARRATIVE_ENFORCE_DOWNGRADE_REJECTED")
@@ -1286,11 +1502,21 @@ def resolve_turn(req: ResolveTurnRequest) -> dict[str, Any]:
     idempotency/revisions, and returns an auditable result packet.
     """
     _validate_public_turn_request(req)
+    if req.mode == "campaigns":
+        return _campaigns_response()
+    if req.mode == "new_game":
+        return _new_game_response(req)
+    if req.mode == "resume":
+        return _resume_response(req)
     if req.mode == "bootstrap":
+        # Receipt ownership must follow the selected slot's campaign, not the
+        # legacy request default.  This also validates the slot before a
+        # bootstrap receipt can be created.
+        effective_req = _bootstrap_request_for_slot(req)
         return _with_receipt(
             "resolveTurn",
-            req.campaign_id,
-            lambda: _bootstrap_campaign(req),
+            effective_req.campaign_id,
+            lambda: _bootstrap_campaign(effective_req),
         )
     intents = [item.model_dump(exclude_none=True) for item in req.intents]
     result = _with_receipt(
@@ -1315,6 +1541,29 @@ def resolve_turn(req: ResolveTurnRequest) -> dict[str, Any]:
     )
     if isinstance(result, dict) and req.mode == "capabilities":
         result["special_public_modes"] = {
+            "campaigns": {
+                "kind": "resolveTurn_mode",
+                "is_capability": False,
+                "actor_fields": "omit",
+                "intents": "must_be_empty",
+                "instruction": "List safe save-slot summaries before choosing Continue or New Game.",
+            },
+            "new_game": {
+                "kind": "resolveTurn_mode",
+                "is_capability": False,
+                "request_field": "save_name",
+                "actor_fields": "omit",
+                "intents": "must_be_empty",
+                "instruction": "Create and select an empty save slot, then call bootstrap with its returned campaign_id and save_slot_id.",
+            },
+            "resume": {
+                "kind": "resolveTurn_mode",
+                "is_capability": False,
+                "request_field": "save_slot_id",
+                "actor_fields": "omit",
+                "intents": "must_be_empty",
+                "instruction": "Resume the active save when save_slot_id is omitted, or select one returned by campaigns.",
+            },
             "bootstrap": {
                 "kind": "resolveTurn_mode",
                 "is_capability": False,

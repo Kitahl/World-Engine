@@ -411,7 +411,7 @@ class AutomaticStartupTests(unittest.TestCase):
         self.assertTrue((root / "INSTALL_PERMANENT_ENDPOINT_V399.py").is_file())
         self.assertIn(r".venv\Scripts\python.exe", companion)
         self.assertNotRegex(companion, r"(?mi)^python\s+scripts\\companion_worker\.py")
-        self.assertIn("World Engine 5.3.2", default_endpoint)
+        self.assertIn("World Engine 5.4.0", default_endpoint)
         self.assertIn("World Engine 5.3.2 permanent endpoint installer", legacy_installer)
 
 

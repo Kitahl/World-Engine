@@ -7,9 +7,11 @@ from unittest.mock import patch
 
 import pytest
 
+from fastapi.testclient import TestClient
+
 from scripts import headless_player_v511 as player
 from world_engine import WorldEngine
-from world_engine.action_time import ActionTimeError
+from world_engine.action_time import ActionTimeError, MAX_PLAYER_TIME_ADVANCE_MINUTES
 from world_engine.pbem import PBEMPolicy
 
 
@@ -352,3 +354,105 @@ def test_post_charge_process_exit_persists_unknown_not_false_zero(engine: WorldE
     assert ledger["status"] == "time_application_unknown_if_interrupted"
     assert ledger["application_state"] == "unknown_if_interrupted"
     assert ledger["applied_minutes"] is None
+
+
+@pytest.fixture()
+def public_turn_api(tmp_path, monkeypatch):
+    """Isolated public HTTP fixture for action-time request validation."""
+    monkeypatch.setenv("WORLD_ENGINE_API_KEY", "test-secret-0123456789-abcdef")
+    import app as api
+
+    previous_engine = api.engine
+    api.engine = WorldEngine(tmp_path / "public-time.sqlite3")
+    api.engine.ensure_campaign("c", "Public Action Time")
+    api.engine.upsert_location("c", "a", "A", region="r")
+    api.engine.upsert_character(
+        "c", "hero", "Hero", location="a", hp=20, max_hp=20, ac=14,
+        abilities={"str": 3}, proficiency_bonus=2,
+    )
+    # Warm router manifests before mutation assertions.
+    api.engine.resolve_turn("c", mode="capabilities")
+    client = TestClient(api.app)
+    try:
+        yield api, client
+    finally:
+        client.close()
+        api.engine = previous_engine
+
+
+def _public_check_payload(estimated_minutes=None):
+    intent = {
+        "type": "check",
+        "parameters": {"ability": "str", "dc": 10},
+    }
+    if estimated_minutes is not None:
+        intent["estimated_minutes"] = estimated_minutes
+    return {
+        "campaign_id": "c",
+        "actor_kind": "character",
+        "actor_id": "hero",
+        "intents": [intent],
+    }
+
+
+def test_public_turn_uses_explicit_estimate_in_ledger_and_world_time(public_turn_api) -> None:
+    api, client = public_turn_api
+    before = api.engine.get_campaign("c")["world_time"]
+
+    response = client.post(
+        "/api/turn",
+        headers={"Authorization": "Bearer test-secret-0123456789-abcdef"},
+        json=_public_check_payload(estimated_minutes=7),
+    )
+
+    assert response.status_code == 200, response.text
+    entry = response.json()["action_time"]["entries"][0]
+    assert entry["requested_estimate_minutes"] == 7
+    assert entry["planned_minutes"] == entry["applied_minutes"] == 7
+    assert _minutes_between(before, api.engine.get_campaign("c")["world_time"]) == 7
+
+
+def test_public_turn_omitted_estimate_uses_server_baseline(public_turn_api) -> None:
+    api, client = public_turn_api
+    before = api.engine.get_campaign("c")["world_time"]
+
+    response = client.post(
+        "/api/turn",
+        headers={"Authorization": "Bearer test-secret-0123456789-abcdef"},
+        json=_public_check_payload(),
+    )
+
+    assert response.status_code == 200, response.text
+    entry = response.json()["action_time"]["entries"][0]
+    assert entry["requested_estimate_minutes"] is None
+    assert entry["default_minutes"] == entry["planned_minutes"] == entry["applied_minutes"] == 5
+    assert _minutes_between(before, api.engine.get_campaign("c")["world_time"]) == 5
+
+
+@pytest.mark.parametrize("bad_estimate", [True, "7", MAX_PLAYER_TIME_ADVANCE_MINUTES + 1])
+def test_public_turn_rejects_invalid_estimates_before_mutation(public_turn_api, bad_estimate) -> None:
+    api, client = public_turn_api
+    before = api.engine.get_campaign("c")
+
+    response = client.post(
+        "/api/turn",
+        headers={"Authorization": "Bearer test-secret-0123456789-abcdef"},
+        json=_public_check_payload(estimated_minutes=bad_estimate),
+    )
+
+    assert response.status_code == 422, response.text
+    assert any(
+        error["loc"][-3:] == ["intents", 0, "estimated_minutes"]
+        for error in response.json()["detail"]
+    )
+    after = api.engine.get_campaign("c")
+    assert after["revision"] == before["revision"]
+    assert after["world_time"] == before["world_time"]
+
+
+def test_public_turn_openapi_advertises_bounded_optional_estimate(public_turn_api) -> None:
+    api, _ = public_turn_api
+    estimate = api.app.openapi()["components"]["schemas"]["TurnIntentRequest"]["properties"]["estimated_minutes"]
+    integer_schema = next(item for item in estimate["anyOf"] if item.get("type") == "integer")
+    assert integer_schema["minimum"] == 0
+    assert integer_schema["maximum"] == MAX_PLAYER_TIME_ADVANCE_MINUTES
