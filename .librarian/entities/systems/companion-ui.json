@@ -1,0 +1,17 @@
+{
+  "api_version": "librarian.astrarium/v1",
+  "kind": "component",
+  "id": "librarian:component:world-engine/companion-ui",
+  "display_name": "Companion UI",
+  "description": "Local companion shell and browser-facing player projections.",
+  "spec": {
+    "paths": ["companion_ui/index.html", "companion_ui/app.js", "world_engine_companion.py"],
+    "lifecycle": "CURRENT",
+    "authority": {"class": "NONE"},
+    "owner": "librarian:team:world-engine/owners",
+    "relations": [
+      {"type": "part_of", "target": "librarian:repository:world-engine/main"},
+      {"type": "consumes", "target": "librarian:system:world-engine/presentation"}
+    ]
+  }
+}

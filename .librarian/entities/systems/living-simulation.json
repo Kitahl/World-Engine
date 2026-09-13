@@ -1,0 +1,17 @@
+{
+  "api_version": "librarian.astrarium/v1",
+  "kind": "system",
+  "id": "librarian:system:world-engine/living-simulation",
+  "display_name": "Living world simulation",
+  "description": "Time, environment, economy, population, NPC life, politics, and world-system cascades.",
+  "spec": {
+    "paths": ["world_engine/simulation.py", "world_engine/environment.py", "world_engine/economy.py", "world_engine/population.py", "world_engine/npc_life.py", "world_engine/politics.py", "world_engine/world_systems.py"],
+    "lifecycle": "CURRENT",
+    "authority": {"class": "NONE"},
+    "owner": "librarian:team:world-engine/owners",
+    "relations": [
+      {"type": "part_of", "target": "librarian:repository:world-engine/main"},
+      {"type": "consumes", "target": "librarian:system:world-engine/procedural-geography"}
+    ]
+  }
+}

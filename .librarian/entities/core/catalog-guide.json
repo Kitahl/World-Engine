@@ -1,0 +1,15 @@
+{
+  "api_version": "librarian.astrarium/v1",
+  "kind": "document",
+  "id": "librarian:document:world-engine/librarian-catalog-guide",
+  "display_name": "World Engine Librarian catalog guide",
+  "spec": {
+    "paths": [".librarian/README.md"],
+    "lifecycle": "CURRENT",
+    "authority": {"class": "REFERENCE"},
+    "owner": "librarian:team:world-engine/owners",
+    "relations": [
+      {"type": "documented_by", "target": "librarian:repository:world-engine/main"}
+    ]
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "api_version": "librarian.astrarium/v1",
+  "kind": "system",
+  "id": "librarian:system:world-engine/presentation",
+  "display_name": "Narrative and player-safe presentation",
+  "description": "Narrative packets, safe public projection, desktop projection, and visual cue orchestration.",
+  "spec": {
+    "paths": ["world_engine/narrative.py", "world_engine/public_projection.py", "world_engine/desktop.py", "world_engine/turn_policy.py"],
+    "lifecycle": "CURRENT",
+    "authority": {"class": "NONE"},
+    "owner": "librarian:team:world-engine/owners",
+    "relations": [
+      {"type": "part_of", "target": "librarian:repository:world-engine/main"},
+      {"type": "consumes", "target": "librarian:system:world-engine/runtime-action-routing"}
+    ]
+  }
+}

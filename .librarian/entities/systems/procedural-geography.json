@@ -1,0 +1,16 @@
+{
+  "api_version": "librarian.astrarium/v1",
+  "kind": "system",
+  "id": "librarian:system:world-engine/procedural-geography",
+  "display_name": "Procedural world and geography",
+  "description": "World bootstrap, generated setting content, spatial atlases, routes, and local maps.",
+  "spec": {
+    "paths": ["world_engine/procedural.py", "world_engine/spatial.py", "mapwright.py", "SPATIAL_CARTOGRAPHY_V550.md"],
+    "lifecycle": "CURRENT",
+    "authority": {"class": "NONE"},
+    "owner": "librarian:team:world-engine/owners",
+    "relations": [
+      {"type": "part_of", "target": "librarian:repository:world-engine/main"}
+    ]
+  }
+}

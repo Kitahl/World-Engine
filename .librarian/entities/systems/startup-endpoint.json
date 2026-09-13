@@ -1,0 +1,16 @@
+{
+  "api_version": "librarian.astrarium/v1",
+  "kind": "workflow",
+  "id": "librarian:workflow:world-engine/startup-endpoint",
+  "display_name": "Windows startup and endpoint",
+  "description": "One-click startup, process guards, dependency preparation, and permanent endpoint management.",
+  "spec": {
+    "paths": ["START_WORLD_ENGINE.bat", "START_WORLD_ENGINE.vbs", "world_engine_startup.py", "world_engine_permanent_endpoint.py"],
+    "lifecycle": "CURRENT",
+    "authority": {"class": "NONE"},
+    "owner": "librarian:team:world-engine/owners",
+    "relations": [
+      {"type": "part_of", "target": "librarian:repository:world-engine/main"}
+    ]
+  }
+}

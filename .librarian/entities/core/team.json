@@ -1,0 +1,12 @@
+{
+  "api_version": "librarian.astrarium/v1",
+  "kind": "team",
+  "id": "librarian:team:world-engine/owners",
+  "display_name": "World Engine owners",
+  "description": "Accountable owners of the World Engine repository catalog.",
+  "spec": {
+    "lifecycle": "CURRENT",
+    "authority": {"class": "NONE"},
+    "owner": "librarian:team:world-engine/owners"
+  }
+}

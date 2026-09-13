@@ -1,0 +1,16 @@
+{
+  "api_version": "librarian.astrarium/v1",
+  "kind": "component",
+  "id": "librarian:component:world-engine/save-lifecycle",
+  "display_name": "Campaign and save lifecycle",
+  "description": "New game, bootstrap, save-slot selection, resume, and persistence orchestration.",
+  "spec": {
+    "paths": ["world_engine/save_slots.py", "PERSISTENCE.md", "SAVE_SLOT_CONTRACT_V540.md"],
+    "lifecycle": "CURRENT",
+    "authority": {"class": "NONE"},
+    "owner": "librarian:team:world-engine/owners",
+    "relations": [
+      {"type": "part_of", "target": "librarian:system:world-engine/runtime-action-routing"}
+    ]
+  }
+}

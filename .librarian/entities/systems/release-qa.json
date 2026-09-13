@@ -1,0 +1,19 @@
+{
+  "api_version": "librarian.astrarium/v1",
+  "kind": "workflow",
+  "id": "librarian:workflow:world-engine/release-qa",
+  "display_name": "Release qualification",
+  "description": "Source tests, package construction, clean-extract checks, and release verification.",
+  "spec": {
+    "paths": ["conftest.py", "scripts/package_v540.py", "scripts/release_verify_v550.py", "tests/test_api.py", "tests/test_simulation.py"],
+    "lifecycle": "CURRENT",
+    "authority": {"class": "NONE"},
+    "owner": "librarian:team:world-engine/owners",
+    "relations": [
+      {"type": "part_of", "target": "librarian:repository:world-engine/main"},
+      {"type": "verifies", "target": "librarian:system:world-engine/runtime-action-routing"},
+      {"type": "verifies", "target": "librarian:system:world-engine/living-simulation"},
+      {"type": "verifies", "target": "librarian:system:world-engine/procedural-geography"}
+    ]
+  }
+}

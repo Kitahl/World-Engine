@@ -1,0 +1,16 @@
+{
+  "api_version": "librarian.astrarium/v1",
+  "kind": "system",
+  "id": "librarian:system:world-engine/runtime-action-routing",
+  "display_name": "Runtime and action routing",
+  "description": "HTTP boundary, engine facade, and typed turn routing backbone.",
+  "spec": {
+    "paths": ["app.py", "world_engine/engine.py", "world_engine/turn_router.py", "world_engine/rules.py"],
+    "lifecycle": "CURRENT",
+    "authority": {"class": "NONE"},
+    "owner": "librarian:team:world-engine/owners",
+    "relations": [
+      {"type": "part_of", "target": "librarian:repository:world-engine/main"}
+    ]
+  }
+}

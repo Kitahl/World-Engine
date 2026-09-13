@@ -1,0 +1,13 @@
+{
+  "api_version": "librarian.astrarium/v1",
+  "kind": "repository",
+  "id": "librarian:repository:world-engine/main",
+  "display_name": "World Engine",
+  "description": "Repository boundary for the persistent simulation engine and its companion.",
+  "spec": {
+    "paths": ["README.md"],
+    "lifecycle": "CURRENT",
+    "authority": {"class": "NONE"},
+    "owner": "librarian:team:world-engine/owners"
+  }
+}
