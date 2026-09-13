@@ -12,6 +12,9 @@
     "relations": [
       {"type": "part_of", "target": "librarian:repository:world-engine/main"},
       {"type": "consumes", "target": "librarian:system:world-engine/presentation"}
-    ]
+    ],
+    "extensions": {
+      "librarian:current_git": {"path": "companion_ui/index.html", "blob_oid": "767c0a8f187afcfd5e126abc75d09407411dd6e5", "size": 18570}
+    }
   }
 }

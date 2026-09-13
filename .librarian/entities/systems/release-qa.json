@@ -14,6 +14,9 @@
       {"type": "verifies", "target": "librarian:system:world-engine/runtime-action-routing"},
       {"type": "verifies", "target": "librarian:system:world-engine/living-simulation"},
       {"type": "verifies", "target": "librarian:system:world-engine/procedural-geography"}
-    ]
+    ],
+    "extensions": {
+      "librarian:current_git": {"path": "conftest.py", "blob_oid": "443d94950ac8acc1bb6b74d2871940f01e88ae9c", "size": 1365}
+    }
   }
 }

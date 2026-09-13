@@ -8,6 +8,9 @@
     "paths": ["README.md"],
     "lifecycle": "CURRENT",
     "authority": {"class": "NONE"},
-    "owner": "librarian:team:world-engine/owners"
+    "owner": "librarian:team:world-engine/owners",
+    "extensions": {
+      "librarian:current_git": {"path": "README.md", "blob_oid": "588d08f934625d5b9923b9ca46f1713fdb8010d3", "size": 10198}
+    }
   }
 }

@@ -10,6 +10,9 @@
     "owner": "librarian:team:world-engine/owners",
     "relations": [
       {"type": "documented_by", "target": "librarian:repository:world-engine/main"}
-    ]
+    ],
+    "extensions": {
+      "librarian:current_git": {"path": ".librarian/README.md", "blob_oid": "f12d2bfafec4635077fc9e33f25d68e8f5a2842e", "size": 982}
+    }
   }
 }

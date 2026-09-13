@@ -11,6 +11,9 @@
     "owner": "librarian:team:world-engine/owners",
     "relations": [
       {"type": "part_of", "target": "librarian:system:world-engine/runtime-action-routing"}
-    ]
+    ],
+    "extensions": {
+      "librarian:current_git": {"path": "world_engine/save_slots.py", "blob_oid": "37dc2565ba8329b3a091348d91848cdc092f3b41", "size": 21055}
+    }
   }
 }

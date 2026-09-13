@@ -12,6 +12,9 @@
     "relations": [
       {"type": "part_of", "target": "librarian:repository:world-engine/main"},
       {"type": "consumes", "target": "librarian:system:world-engine/runtime-action-routing"}
-    ]
+    ],
+    "extensions": {
+      "librarian:current_git": {"path": "world_engine/narrative.py", "blob_oid": "08d8a1563b51f80aa6b82a0cd11ce14aee14f7f6", "size": 159365}
+    }
   }
 }

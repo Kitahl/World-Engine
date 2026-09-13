@@ -12,6 +12,9 @@
     "relations": [
       {"type": "part_of", "target": "librarian:repository:world-engine/main"},
       {"type": "consumes", "target": "librarian:system:world-engine/procedural-geography"}
-    ]
+    ],
+    "extensions": {
+      "librarian:current_git": {"path": "world_engine/simulation.py", "blob_oid": "a6c4ad791cb5afc6a2ac3f60658028310cf965d4", "size": 122051}
+    }
   }
 }

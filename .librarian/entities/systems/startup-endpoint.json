@@ -11,6 +11,9 @@
     "owner": "librarian:team:world-engine/owners",
     "relations": [
       {"type": "part_of", "target": "librarian:repository:world-engine/main"}
-    ]
+    ],
+    "extensions": {
+      "librarian:current_git": {"path": "world_engine_startup.py", "blob_oid": "102ec0ca0c6a3105b2a986f170a092e6cf525323", "size": 67048}
+    }
   }
 }

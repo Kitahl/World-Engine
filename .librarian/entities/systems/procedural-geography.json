@@ -5,12 +5,15 @@
   "display_name": "Procedural world and geography",
   "description": "World bootstrap, generated setting content, spatial atlases, routes, and local maps.",
   "spec": {
-    "paths": ["world_engine/procedural.py", "world_engine/spatial.py", "mapwright.py", "SPATIAL_CARTOGRAPHY_V550.md"],
+    "paths": ["world_engine/procedural.py", "world_engine/spatial.py", "SPATIAL_CARTOGRAPHY_V550.md"],
     "lifecycle": "CURRENT",
     "authority": {"class": "NONE"},
     "owner": "librarian:team:world-engine/owners",
     "relations": [
       {"type": "part_of", "target": "librarian:repository:world-engine/main"}
-    ]
+    ],
+    "extensions": {
+      "librarian:current_git": {"path": "world_engine/procedural.py", "blob_oid": "2aaedec6bc772256b6ae8a36f4766d6d9adf660a", "size": 55562}
+    }
   }
 }
