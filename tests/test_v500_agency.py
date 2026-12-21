@@ -555,7 +555,7 @@ class AgencyKernelTests(unittest.TestCase):
             count = db.execute("SELECT COUNT(*) n FROM agency_goals WHERE campaign_id='c' AND actor_id='ada'").fetchone()["n"]
         self.assertEqual(0, count)
 
-    def test_external_provider_output_is_validated_and_nonfinite_fails_closed(self) -> None:
+    def test_external_provider_output_is_validated_and_nonfinite_is_isolated(self) -> None:
         self.save_operator("provider.op")
         self.kernel.register_affordance_provider(
             "bad_provider",
@@ -569,8 +569,7 @@ class AgencyKernelTests(unittest.TestCase):
                 }
             ],
         )
-        with self.assertRaisesRegex(ValueError, "finite"):
-            self.kernel.discover_affordances("c", "npc", "ada")
+        self.assertEqual([], self.kernel.discover_affordances("c", "npc", "ada"))
 
     def test_deterministic_replay_on_identical_database_copies(self) -> None:
         self.save_operator("find.key", planning_effects={"has_key": True})

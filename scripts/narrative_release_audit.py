@@ -14,8 +14,47 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from world_engine import WorldEngine
+from world_engine.action_contracts import PUBLIC_ACTION_CAPABILITIES
 from world_engine.narrative import NarrativeKernel
 from world_engine.turn_router import DEFAULT_CAPABILITIES
+
+# Keep an independent release expectation for internal-only capabilities, while
+# taking the public capability surface from its executable canonical allowlist.
+# DEFAULT_CAPABILITIES remains the registry under audit and is not used to build
+# the expectation.
+EXPECTED_INTERNAL_CAPABILITY_IDS = (
+    "context.compile", "entity.graph.read", "entity.relation.write",
+    "knowledge.read", "knowledge.fact.assert", "knowledge.belief.set",
+    "knowledge.transfer", "rules.attack", "actor.condition", "actor.resources",
+    "social.relationship.adjust", "npc.state.update",
+    "npc.plan", "faction.adjust", "quest.update", "world.state.set",
+    "world.event.commit", "progression.manage", "author.content",
+    "narrative.manage",
+)
+EXPECTED_CAPABILITY_IDS = tuple(
+    sorted((*EXPECTED_INTERNAL_CAPABILITY_IDS, *PUBLIC_ACTION_CAPABILITIES))
+)
+
+
+def capability_catalog_audit() -> dict:
+    ids = [item.get("capability_id") if isinstance(item, dict) else None for item in DEFAULT_CAPABILITIES]
+    expected = set(EXPECTED_CAPABILITY_IDS)
+    actual = {item for item in ids if isinstance(item, str)}
+    malformed = any(not isinstance(item, str) or not item for item in ids)
+    missing = sorted(expected - actual)
+    extra = sorted(actual - expected)
+    duplicates = sorted(item for item in actual if ids.count(item) > 1)
+    return {
+        "expected_count": len(EXPECTED_CAPABILITY_IDS),
+        "actual_count": len(ids),
+        "missing": missing,
+        "extra": extra,
+        "duplicates": duplicates,
+        "malformed": malformed,
+        "passed": not (malformed or missing or extra or duplicates)
+        and len(ids) == len(EXPECTED_CAPABILITY_IDS) == len(expected),
+    }
+
 
 GOOD = (
     "Rain ticks against the inn's warped shutters while Mara sorts three damp notices into a careful row. "
@@ -101,10 +140,11 @@ def run(*, release: str = "5.0.1") -> dict:
             }
             actual_tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
             narrative_tables = len(expected_tables.intersection(actual_tables))
+        catalog = capability_catalog_audit()
         checks = {
             "schema_current": schema_version == WorldEngine.SCHEMA_VERSION,
             "nine_narrative_tables": narrative_tables == 9,
-            "thirty_three_capabilities": len(DEFAULT_CAPABILITIES) == 33,
+            "capability_catalog_exact": catalog["passed"],
             "new_campaign_default_off": default_mode == "off",
             "explicit_shadow_packet": packet["mode"] == "shadow",
             "packet_hash_present": len(packet.get("packet_hash", "")) == 64,
@@ -128,6 +168,7 @@ def run(*, release: str = "5.0.1") -> dict:
             "schema_version": schema_version,
             "narrative_table_count": narrative_tables,
             "capability_manifest_count": len(DEFAULT_CAPABILITIES),
+            "capability_catalog_audit": catalog,
             "sqlite_integrity": integrity,
             "checks": checks,
             "passed": all(checks.values()),

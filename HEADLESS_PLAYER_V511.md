@@ -17,6 +17,21 @@ The boundary is intentionally split:
 
 ## Quick start
 
+### Current 5.7 adapter behavior
+
+The historical script filename is retained. New sessions reuse the app's human
+item-management profile; reopening an older session does not retrofit it or
+create equipment, money or stock. Institution actions expose a bounded,
+actor-safe `institution_result` on the corresponding turn step: public mission
+and training offers, accepted missions, and owned teaching enrollments. Empty
+offer lists are explicit, and returned enrollment IDs support get/cancel. If the result is truncated,
+only the displayed complete offer IDs should be used.
+
+The adapter does not run a hosted narrator. Mechanical check results and public
+observations are authoritative; an LLM may narrate them but must not invent new
+facts, equipment, leads or dialogue knowledge. Private NPC narrative plans are
+not exposed simply to fill an empty response.
+
 Use the package's private Python interpreter when available. The session path is
 always explicit; the adapter never silently selects the normal World Engine DB.
 
@@ -50,7 +65,7 @@ Read the next state at any time:
 
 Use a new idempotency key for each distinct turn. Retrying the exact same `act`
 command returns the recorded turn without applying it twice. A stale revision
-fails with `REVISION_CONFLICT`; observe again before choosing the next action.
+fails with `ACTION_REVISION_CONFLICT`; observe again before choosing the next action.
 
 ## LLM driver contract
 

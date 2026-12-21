@@ -1,14 +1,15 @@
 @echo off
 setlocal
 cd /d "%~dp0"
-title World Engine 5.5.2 Automatic Startup
+title World Engine 5.7.0 Companion
 
 echo.
 echo ============================================================
-echo   WORLD ENGINE 5.5.2 - AUTOMATIC STARTUP
+echo   WORLD ENGINE 5.7.0 - COMPANION STARTUP
 echo ============================================================
-echo   Backend, persistent HTTPS, schema, and connection tests
-echo   will be started automatically.
+echo   Starts the local backend and Companion for this play session.
+echo   World Engine will not add itself to Windows login startup unless
+echo   you explicitly enable that optional setting.
 echo   Existing configured ngrok is reused. Otherwise an account-free
 echo   Cloudflare Quick Tunnel starts automatically with no token copy.
 echo   The local engine still starts if the optional public link is unavailable.

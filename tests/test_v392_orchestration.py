@@ -1,11 +1,11 @@
-from pathlib import Path
 import tempfile
 import unittest
+from pathlib import Path
 
-from world_engine import WorldEngine
-from world_engine.turn_policy import select_reasoning_profile, image_directive
-from world_engine.music import MusicResolver, youtube_video_id
 from music_player import PlayerApi
+from world_engine import WorldEngine
+from world_engine.music import MusicResolver, youtube_video_id
+from world_engine.turn_policy import image_directive, select_reasoning_profile
 
 
 class V392OrchestrationTests(unittest.TestCase):
@@ -35,7 +35,9 @@ class V392OrchestrationTests(unittest.TestCase):
     def test_image_directive_is_mandatory_when_cue_requires_generation(self):
         directive = image_directive({"should_generate": True, "prompt": "scene"})
         self.assertTrue(directive["required"])
-        self.assertEqual("before_narration", directive["order"])
+        self.assertEqual("after_player_text", directive["order"])
+        self.assertTrue(directive["final_text_required"])
+        self.assertTrue(directive["text_before_generation_required"])
         self.assertTrue(directive["record_after_generation"])
         self.assertIn("Image generation", directive["capability_requirement"])
 

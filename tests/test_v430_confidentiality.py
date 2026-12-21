@@ -155,6 +155,10 @@ class ConfidentialityV430Tests(unittest.TestCase):
                 "mode": "execute", "status": "completed", "authoritative": True,
                 "context_packet": {"context": {"WARM": [{"payload": marker}]}},
                 "steps": [{"result": {"internal": marker}}],
+                "quest_projection_freshness": {
+                    "freshness": "stale", "backlog_remaining": True,
+                    "bounded": True, "private_diagnostic": marker,
+                },
                 "_engine_receipt": {"signals": {"internal": marker}},
             },
             narrative_packet=packet,
@@ -163,6 +167,10 @@ class ConfidentialityV430Tests(unittest.TestCase):
         self.assertNotIn(marker, encoded)
         self.assertNotIn("context_packet", encoded)
         self.assertNotIn("steps", projected)
+        self.assertEqual(
+            {"freshness": "stale", "backlog_remaining": True, "bounded": True},
+            projected["quest_projection_freshness"],
+        )
         self.assertIn("_narrative_render_packet", projected)
 
     def test_public_packet_omits_secret_and_quality_uses_immutable_stored_context(self):
@@ -310,8 +318,12 @@ class ConfidentialityV430Tests(unittest.TestCase):
         private_marker = "PRIVATE-ERROR-DETAIL-CANARY"
         value_error = _public_step_error(ValueError(private_marker))
         unknown_error = _public_step_error(Exception(private_marker))
-        self.assertEqual({"code": "ACTION_REJECTED", "retryable": False}, value_error)
-        self.assertEqual({"code": "ACTION_FAILED", "retryable": False}, unknown_error)
+        common = {
+            "stage": "feasibility", "retryable": False,
+            "recovery": {"action": "refresh_authorized_state_and_replan"},
+        }
+        self.assertEqual({"code": "ACTION_REJECTED", **common}, value_error)
+        self.assertEqual({"code": "ACTION_FAILED", **common}, unknown_error)
         self.assertNotIn(private_marker, json.dumps([value_error, unknown_error]))
 
     def test_projection_rejects_unknown_or_private_packet_fields(self):

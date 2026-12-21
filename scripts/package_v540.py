@@ -8,6 +8,7 @@ import compileall
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -87,37 +88,178 @@ def _run_isolated(
     *,
     cwd: Path,
     timeout: int,
+    stdout_path: Path | None = None,
+    stderr_path: Path | None = None,
 ) -> subprocess.CompletedProcess[str]:
-    """Run a verifier with every persistent-data route pointed at a temp root."""
+    """Run a verifier in disposable state and retain timeout/cleanup evidence.
 
-    with tempfile.TemporaryDirectory(prefix="world-engine-v540-command-") as temporary:
-        state = Path(temporary)
-        env = os.environ.copy()
-        env.pop("PYTHONPATH", None)
-        env.pop("PYTHONHOME", None)
-        env.update(
-            {
-                "PYTHONUTF8": "1",
-                "PYTHONNOUSERSITE": "1",
-                "LOCALAPPDATA": str(state / "local"),
-                "APPDATA": str(state / "roaming"),
-                "XDG_DATA_HOME": str(state / "xdg"),
-                "WORLD_ENGINE_DATA_DIR": str(state / "data"),
-                "WORLD_ENGINE_DB": str(state / "data" / "world_engine.sqlite3"),
-                "WORLD_ENGINE_PYTEST_DATA_DIR": str(state / "pytest"),
-            }
-        )
-        return subprocess.run(
+    Optional sink paths are written by the child as it runs, so a long gate has
+    durable output before it exits.  A timeout stops the exact child process
+    tree before cleanup; cleanup failures are reported without replacing the
+    original timeout outcome.
+    """
+
+    state = Path(tempfile.mkdtemp(prefix="world-engine-v540-command-"))
+    env = os.environ.copy()
+    env.pop("PYTHONPATH", None)
+    env.pop("PYTHONHOME", None)
+    env.update(
+        {
+            "PYTHONUTF8": "1",
+            "PYTHONUNBUFFERED": "1",
+            "PYTHONNOUSERSITE": "1",
+            "LOCALAPPDATA": str(state / "local"),
+            "APPDATA": str(state / "roaming"),
+            "XDG_DATA_HOME": str(state / "xdg"),
+            "WORLD_ENGINE_DATA_DIR": str(state / "data"),
+            "WORLD_ENGINE_DB": str(state / "data" / "world_engine.sqlite3"),
+            "WORLD_ENGINE_PYTEST_DATA_DIR": str(state / "pytest"),
+        }
+    )
+    stdout_file = None
+    stderr_file = None
+    completed: subprocess.CompletedProcess[str] | None = None
+    try:
+        if stdout_path is not None:
+            stdout_path.parent.mkdir(parents=True, exist_ok=True)
+            stdout_file = stdout_path.open("w", encoding="utf-8", errors="replace")
+        if stderr_path is not None:
+            stderr_path.parent.mkdir(parents=True, exist_ok=True)
+            stderr_file = stderr_path.open("w", encoding="utf-8", errors="replace")
+        popen_kwargs: dict[str, Any] = {
+            "cwd": cwd,
+            "env": env,
+            "stdout": stdout_file if stdout_file is not None else subprocess.PIPE,
+            "stderr": stderr_file if stderr_file is not None else subprocess.PIPE,
+            "text": True,
+            "encoding": "utf-8",
+            "errors": "replace",
+        }
+        if os.name == "nt":
+            popen_kwargs["creationflags"] = (
+                getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+                | getattr(subprocess, "CREATE_NO_WINDOW", 0)
+            )
+        else:
+            popen_kwargs["start_new_session"] = True
+        process = subprocess.Popen(command, **popen_kwargs)
+        timed_out = False
+        termination_diagnostics: list[str] = []
+        try:
+            stdout, stderr = process.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired as timeout_error:
+            timed_out = True
+            stdout = timeout_error.output or ""
+            stderr = timeout_error.stderr or ""
+            if os.name == "nt":
+                try:
+                    stopped = subprocess.run(
+                        ["taskkill", "/PID", str(process.pid), "/T", "/F"],
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                        timeout=30,
+                        check=False,
+                    )
+                    if stopped.returncode not in {0, 128}:
+                        termination_diagnostics.append(
+                            f"process-tree stop returned {stopped.returncode}"
+                        )
+                except (OSError, subprocess.SubprocessError) as exc:
+                    termination_diagnostics.append(
+                        f"process-tree stop failed ({type(exc).__name__})"
+                    )
+            else:
+                try:
+                    os.killpg(process.pid, 15)
+                except OSError as exc:
+                    termination_diagnostics.append(
+                        f"process-group SIGTERM failed ({type(exc).__name__})"
+                    )
+            try:
+                stdout, stderr = process.communicate(timeout=30)
+            except subprocess.TimeoutExpired as graceful_error:
+                stdout = graceful_error.output or stdout
+                stderr = graceful_error.stderr or stderr
+                try:
+                    if os.name == "nt":
+                        process.kill()
+                    else:
+                        os.killpg(process.pid, 9)
+                except OSError as exc:
+                    termination_diagnostics.append(
+                        f"forced process-tree stop failed ({type(exc).__name__})"
+                    )
+                try:
+                    stdout, stderr = process.communicate(timeout=10)
+                except subprocess.TimeoutExpired as forced_error:
+                    stdout = forced_error.output or stdout
+                    stderr = forced_error.stderr or stderr
+                    termination_diagnostics.append(
+                        "process-tree output pipes remained open after forced stop"
+                    )
+                    for stream in (process.stdout, process.stderr):
+                        if stream is not None:
+                            stream.close()
+                    try:
+                        process.wait(timeout=5)
+                    except subprocess.TimeoutExpired:
+                        termination_diagnostics.append(
+                            "direct child remained alive after forced stop"
+                        )
+        finally:
+            if stdout_file is not None:
+                stdout_file.close()
+                stdout_file = None
+            if stderr_file is not None:
+                stderr_file.close()
+                stderr_file = None
+        if stdout_path is not None:
+            stdout = stdout_path.read_text(encoding="utf-8", errors="replace")
+        if stderr_path is not None:
+            stderr = stderr_path.read_text(encoding="utf-8", errors="replace")
+        if isinstance(stdout, bytes):
+            stdout = stdout.decode("utf-8", errors="replace")
+        if isinstance(stderr, bytes):
+            stderr = stderr.decode("utf-8", errors="replace")
+        stderr = stderr or ""
+        if timed_out:
+            stderr += f"\nTimeoutExpired: isolated command exceeded {timeout} seconds\n"
+            for diagnostic in termination_diagnostics:
+                stderr += f"TimeoutCleanupDiagnostic: {diagnostic}\n"
+        completed = subprocess.CompletedProcess(
             command,
-            cwd=cwd,
-            env=env,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=timeout,
-            check=False,
+            124 if timed_out else process.returncode,
+            stdout or "",
+            stderr,
         )
+    except OSError as exc:
+        completed = subprocess.CompletedProcess(
+            command,
+            125,
+            "",
+            f"{type(exc).__name__}: isolated command could not start (errno={exc.errno})\n",
+        )
+    finally:
+        if stdout_file is not None:
+            stdout_file.close()
+        if stderr_file is not None:
+            stderr_file.close()
+        try:
+            shutil.rmtree(state)
+        except OSError as exc:
+            cleanup = (
+                "IsolationCleanupError: disposable command state could not be removed "
+                f"({type(exc).__name__}, errno={exc.errno}, winerror={getattr(exc, 'winerror', None)})\n"
+            )
+            if completed is None:
+                completed = subprocess.CompletedProcess(command, 125, "", cleanup)
+            else:
+                completed.stderr = (completed.stderr or "") + cleanup
+                if completed.returncode == 0:
+                    completed.returncode = 125
+    assert completed is not None
+    return completed
 
 
 def git_base_provenance() -> dict[str, Any]:
@@ -245,11 +387,40 @@ def verify_tree(tree: Path) -> dict[str, Any]:
 
 
 def verify_extracted(zip_path: Path) -> dict[str, Any]:
-    with tempfile.TemporaryDirectory(prefix="world-engine-v540-extracted-") as temporary:
-        destination = Path(temporary)
+    destination = Path(tempfile.mkdtemp(prefix="world-engine-v540-extracted-"))
+    verification: dict[str, Any] | None = None
+    verification_error: BaseException | None = None
+    try:
         with zipfile.ZipFile(zip_path) as archive:
             archive.extractall(destination)
-        return verify_tree(destination / PACKAGE_ROOT)
+        verification = verify_tree(destination / PACKAGE_ROOT)
+    except Exception as exc:  # noqa: BLE001 - cleanup must not mask the primary gate failure
+        verification_error = exc
+    try:
+        shutil.rmtree(destination)
+    except OSError as exc:
+        cleanup = {
+            "executed": True,
+            "passed": False,
+            "error": type(exc).__name__,
+            "errno": exc.errno,
+            "winerror": getattr(exc, "winerror", None),
+        }
+        if verification_error is not None:
+            verification_error.add_note(
+                "ExtractionCleanupError: extracted tree could not be removed "
+                f"({type(exc).__name__}, errno={exc.errno}, winerror={getattr(exc, 'winerror', None)})"
+            )
+        elif verification is not None:
+            verification["extraction_cleanup"] = cleanup
+            verification["passed"] = False
+    else:
+        if verification is not None:
+            verification["extraction_cleanup"] = {"executed": True, "passed": True}
+    if verification_error is not None:
+        raise verification_error
+    assert verification is not None
+    return verification
 
 
 def main() -> int:

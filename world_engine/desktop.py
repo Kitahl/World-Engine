@@ -180,6 +180,20 @@ def desktop_projection(latest: Mapping[str, Any] | None) -> dict[str, Any]:
             )
             if key in accepted
         }
+    image = source.get("image_generation")
+    if isinstance(image, Mapping):
+        public_presentation["image_generation"] = {
+            "image_generation_id": image.get("image_generation_id"),
+            "actor_key": _text(image.get("actor_key"), 160) or None,
+            "trigger_type": _text(image.get("trigger_type"), 80) or None,
+            "scene_key": _text(image.get("scene_key"), 240) or None,
+            "title": _text(image.get("title"), 200) or None,
+            "aspect_ratio": _text(image.get("aspect_ratio"), 20) or None,
+            "status": _text(image.get("status"), 40) or None,
+            # Opaque provenance only: no URL/pixel/renderability inference.
+            "image_ref": _text(image.get("image_ref"), 2000) or None,
+            "attached_at": _text(image.get("attached_at"), 80) or None,
+        }
     return {
         "schema": DESKTOP_PROJECTION_VERSION,
         "campaign_id": _text(source.get("campaign_id"), 100) or "default",
@@ -776,6 +790,7 @@ class DesktopProjectionKernel:
                 {
                     "campaign_id": self.campaign_id,
                     "presentation": accepted.get("presentation"),
+                    "image_generation": accepted.get("image_generation"),
                 }
             )["presentation"]
             if index == 0:
@@ -804,6 +819,7 @@ class DesktopProjectionKernel:
                         projected.get("narration"), CHRONICLE_NARRATION_LIMIT
                     ),
                     "choices": list(projected.get("choices") or [])[:9],
+                    "image_generation": projected.get("image_generation"),
                 }
             )
         return latest, presentations
@@ -847,7 +863,7 @@ class DesktopProjectionKernel:
             balances: list[dict[str, Any]] = []
             if player_id:
                 ledger = self.engine._actor_ledger_db(
-                    db, self.campaign_id, "character", player_id
+                    db, self.campaign_id, "character", player_id, public_only=True
                 )
                 for item in list(ledger.get("inventory_ledger") or [])[:200]:
                     item_id = _text(item.get("item_id"), 100)
@@ -873,6 +889,11 @@ class DesktopProjectionKernel:
                 player["inventory_ledger"] = inventory_ledger
                 player["legacy_inventory"] = legacy_inventory
                 player["balances"] = balances
+                from .equipment import EquipmentKernel
+                player["equipment"] = EquipmentKernel(self.engine).snapshot_db(
+                    db, self.campaign_id, "character", player_id, limit=32,
+                    public_actor_kind="character", public_actor_id=player_id,
+                )
             location_row = (
                 db.execute(
                     "SELECT * FROM locations WHERE campaign_id=? AND id=?",

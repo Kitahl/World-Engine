@@ -1,0 +1,79 @@
+# Social, Organization, Crime, and Villain Play Coverage Audit
+
+## Scope and reading rule
+
+This is a source audit of the current worktree, not a test run.  Every row is
+therefore **SOURCE_ONLY**, **PARTIAL**, **NOT_EXPOSED**, or **UNRESOLVED**; none
+means a player journey was executed.  “Available” below means admitted by the
+public action-contract/PBEM path, then dispatched to a provider.  A table,
+admin endpoint, internal capability, simulation kernel, or context field alone
+does not count as gameplay.
+
+The authoritative public list is the 17 adapters in
+`world_engine/action_contracts.py:_CONTRACT_TYPES` (lines 544-564).  Its social
+adjacent verbs are dialogue, `player.interact` (gift/sneak/pickpocket/lodging),
+institution offers/acceptance, and generic local affordances
+(`action_contracts.py:426-539`).  PBEM expressly treats
+`social.relationship.adjust` as a trusted direct consequence, not a player
+attempt (`world_engine/pbem.py:54-67`), and its fall-through denies public
+capabilities lacking a reviewed rule (`world_engine/pbem.py:509-520`).
+
+## Trace summary
+
+| Seam | What source establishes | Coverage implication |
+| --- | --- | --- |
+| Contract -> references -> PBEM | Public parameters are validated, then references resolved before provider dispatch (`pbem.py:325-388`; `action_references.py:586-676`). | A social-looking internal capability is not playable unless it is in the contract registry and PBEM admits it. |
+| Router -> provider | The router can invoke relationship/faction mutations (`turn_router.py:3225-3237`, `3319-3327`), dialogue (`3238-3318`), institutions, and local interactions (`3356-3384`). | The first two are router/internal paths; dialogue and the latter public adapters are the player seams. |
+| Provider -> persistence | Relationships write `relationships`, `relationship_events`, and events (`engine.py:2252-2279`); organizations have profiles/roles/memberships and formation transaction (`organizations.py:178-350`). | Persistence is substantial, but does not expose enlistment, leadership choice, or faction governance to players. |
+| Cascades -> discovery | NPC death updates faction leadership (`world_layers.py:126-234`) and organization roles/memberships (`organizations.py:1761-1844`). Context returns local NPCs, regional factions, and recent social history (`engine.py:5162-5210`, `5353-5359`). | Automatic state evolution and observation exist, but no public activity connects most social goals to these systems. |
+
+## Activity matrix
+
+| # | Player-visible activity / end-to-end scenario that must exist | Status | Source evidence and missing seam |
+| ---: | --- | --- | --- |
+| 1 | Talk to a living local NPC, receive bounded dialogue context, and leave an interaction event. | **SOURCE_ONLY** | Contracted `_Dialogue` (`action_contracts.py:202-204`), locality rechecked and event inserted by `turn_router.py:3238-3318`. No executed proof in this audit. |
+| 2 | Inspect local people before choosing a social target. | **SOURCE_ONLY** | `player.interact:options` returns up to 50 local living NPC IDs/names (`player_interactions.py:_options_db`, 246-286) and is contracted at `action_contracts.py:517-539`. It reveals no relationship, recruitability, role, faction offer, or social disposition. |
+| 3 | Give an item to a local NPC and have inventory/time/event consequences. | **SOURCE_ONLY** | Public `gift` contract (`action_contracts.py:521-528`), provider is explicitly atomic/local (`player_interactions.py:1-13`, `_gift_db` at 444). Missing causal bridge from gift to relationship, recruitment, faction reputation, or NPC commitment. |
+| 4 | Sneak past a local NPC. | **SOURCE_ONLY** | `sneak` is a contracted local interaction (`action_contracts.py:528-539`) with server-owned provider dispatch (`turn_router.py:3356-3370`). Missing detection/witness/crime/relationship consequence bridge. |
+| 5 | Pickpocket a local NPC and create crime, suspicion, bounty, and future response. | **PARTIAL** | Pickpocket is contractable (`action_contracts.py:528-539`), while `WorldSystemsKernel.record_crime()` only persists an open record/bounty (`world_systems.py:461-465`). No source call links pickpocket to `record_crime`, witnesses, pursuit, or adjudication. |
+| 6 | Establish a directed relationship through a player-authored social attempt. | **NOT_EXPOSED** | Storage/provider are real (`engine.py:2252-2279`), but `social.relationship.adjust` is excluded as a direct consequence (`pbem.py:54-67`) and absent from `_CONTRACT_TYPES` (`action_contracts.py:544-564`). |
+| 7 | Review relationship trust/fear/respect/affection and history from player-facing discovery. | **PARTIAL** | Context emits recent local social history (`engine.py:5203-5210`, `5359`), but no contracted relationship read/query exists; raw metrics remain internal to engine getters (`engine.py:2281-2306`). |
+| 8 | Persuade/intimidate/flirt/reconcile an NPC with a check and a defined relationship consequence. | **NOT_EXPOSED** | Rules checks and dialogue exist (`action_contracts.py:80-204`), but contract has no social outcome payload and the direct relationship write is PBEM-denied. Reuse opportunity: adapter to the existing `engine.adjust_relationship()` transaction, not a new relationship store. |
+| 9 | Recruit a willing NPC as a companion/follower and discover their current commitment. | **NOT_EXPOSED** | No recruit/follower action appears in public contracts (`action_contracts.py:544-564`) or player interaction allowed verbs (`player_interactions.py:187-207`). Existing NPC faction and organization membership are not a companion system. |
+| 10 | Dismiss, abandon, or renegotiate a recruited companion. | **NOT_EXPOSED** | No companion/follower record or public operation found. Existing `_end_membership_db` is organization-internal (`organizations.py:1365+`), not a player party workflow. |
+| 11 | Ask an NPC to perform a task and observe/refuse based on relationship, goals, and availability. | **NOT_EXPOSED** | `npc.plan` is an internal resolved capability (`turn_router.py:443-449`) and is not contracted publicly. Agency reads relationship permissions internally (`agency.py:1319-1327`), but no player order adapter exists. |
+| 12 | Learn or accept a faction mission and have faction standing/goals change on outcome. | **PARTIAL** | Public institution mission offers/acceptance are contracted (`action_contracts.py:426-466`) and routed to `institution_interact` (`turn_router.py:3350-3355`). Faction adjustment is internal direct mutation (`pbem.py:54-67`); audit found no generic public mission-to-standing contract. |
+| 13 | Discover a faction, its public identity/leader, and local relevance. | **PARTIAL** | Context returns regional factions (`engine.py:5162-5184`, `5353`); faction payload exposes leader ID in provider catalog (`turn_router.py:1136-1138`). No player-facing discovery state or controlled “meet/join faction” activity. |
+| 14 | Improve or damage faction reputation through a player action. | **NOT_EXPOSED** | `engine.adjust_faction()` persists reputation, reserves, state, goals and event (`engine.py:2205-2223`), but `faction.adjust` is not contracted and has no PBEM player rule. Reuse opportunity: its existing transactional delta/event provider. |
+| 15 | Join, leave, or be expelled from a guild/cult/organization. | **NOT_EXPOSED** | `organization_memberships` is real and listable internally (`organizations.py:1923-1940`), but public contracts have no membership action. No player-facing eligibility/offer/discovery seam. |
+| 16 | Form a guild/cult from eligible local founders, contributions, roles, objectives, and leader. | **NOT_EXPOSED** | `form_faction_organization_db()` enforces 2-32 local capable NPCs, contributions, roles and leader assignment (`organizations.py:178-350`). It requires an outer transaction and is invoked by civilization logic, not a public player action. |
+| 17 | Discover a public guild/cult’s kind and active status. | **PARTIAL** | `OrganizationKernel.public_profile_snapshot()` exposes only public active kind/faction ID (`organizations.py:1348-1361`). The audit found no contract/discovery endpoint which returns it to a player action/context. |
+| 18 | Take a specific organization role after eligibility/authorization, and see obligations. | **NOT_EXPOSED** | `assign_role()` persists role holder and audits assignment (`organizations.py:1310-1346`); agency supports role-bound mission policies (`agency.py:979-1227`). Neither is in public actions, and role offers/selection are absent. |
+| 19 | Become faction/guild leader by player choice or governance resolution. | **NOT_EXPOSED** | Faction `leader_id` persists through authoring/upsert (`engine.py:2227-2242`) and organization roles can be assigned internally. No election, challenge, succession choice, or player leadership capability is exposed. |
+| 20 | See leadership succession after a leader dies. | **SOURCE_ONLY** | Deterministic successor order is heir/spouse/child/highest relationship/faction member (`world_layers.py:126-171`); faction leadership update/event occurs at 216-234. No execution evidence and no dedicated public succession notice/discovery path. |
+| 21 | Preserve organization membership/roles and reassign eligible succession roles on death. | **SOURCE_ONLY** | `_apply_succession_db()` ends the dead NPC’s memberships and examines succession-enabled roles (`organizations.py:1761-1844`). It is automatic internal cascade, not player governance gameplay. |
+| 22 | Dissolve an empty guild/cult while retaining historical identity/assets. | **SOURCE_ONLY** | `dissolve_formed_organization_db()` inactivates rather than deletes, ends memberships/roles transactionally (`organizations.py:532-610`). Caller is civilization scope; no public player trigger. |
+| 23 | Faction-vs-faction diplomacy (stance, tension, trust) drives player-observable conflict or access. | **NOT_EXPOSED** | `faction_relations` schema and `save_faction_relation()` exist (`world_systems.py:104-106`, `456-460`), and graph ingestion reads them (`turn_router.py:1454-1460`). No public action/read adapter, consequence rule, or player activity. |
+| 24 | Commit a crime with evidence/witnesses/bounty, then be investigated. | **NOT_EXPOSED** | Crimes persist offense/evidence/witnesses/bounty/status (`world_systems.py:108-111`, `461-465`) and appear in internal entity graph projection (`turn_router.py:1149`). There is no public record/report/investigate/arrest action nor public consequences loop. |
+| 25 | Clear a bounty through payment, trial, evidence challenge, pardon, or sentence. | **NOT_EXPOSED** | `record_crime()` only creates/reopens `status='open'` (`world_systems.py:461-465`). No resolver/status transition method surfaced by source search. |
+| 26 | Receive social fallout (relationships, faction standing, rumors) from a crime. | **NOT_EXPOSED** | Rumor save/propagation exists separately (`world_systems.py:466-477`) and relationship/faction mutation providers exist, but no crime-to-any of them call path is present. |
+| 27 | Become a villain: publicly declare/advance an antagonist goal, attach it to the player’s character or controlled organization, and have it persist as a discoverable world threat. | **NOT_EXPOSED** | Generic goals/state do exist—NPC/faction goals persist (`engine.py:2205-2223`) and `world.state.set` can write scoped state (`turn_router.py:3328-3335`)—so a dedicated villain entity is not a prerequisite. The missing seam is a public, player-authorized goal/authority action and a public projection that makes the resulting threat discoverable without exposing private plans. |
+| 28 | Establish and operate a villain lair: acquire/control a location or property, set security/operations, and have hostile activity be locally observable and actionable. | **NOT_EXPOSED** | Existing generic ownership accepts character/NPC/faction/location owners (`world_systems.py:165-166`), world layers support scenes/features and owners (`world_layers.py:374-382`, `560+`), and public affordances can execute local authored investigation effects (`turn_router.py:684-706`). No public route grants a player lair/property authority, attaches controlled organization operations to it, or projects lair access/security as a gameplay loop. |
+| 29 | Recruit, assign, pay, and command minions for a player villain organization; enforce authority, local availability, and consequences when they die/leave. | **NOT_EXPOSED** | Organization formation, memberships, roles, contributions, and role-bound agency are reusable generic primitives (`organizations.py:178-350`, `1310-1346`; `agency.py:979-1227`), including death succession cleanup (`organizations.py:1761-1844`). They are civilization/internal workflows: no public recruitment, player-controlled organization authority, role offer, payroll/mission-order, or minion discovery adapter was found. |
+| 30 | Execute a villain operation against rivals/settlements—using minions, a lair, combat or incidents—and observe goals/resources/reputation/crime/rumors evolve across time. | **PARTIAL** | Generic composition anchors exist: public combat is currently a one-character/one-NPC duel (`action_contracts.py:344-371`); encounter templates store participants/objectives/reinforcements/failure (`world_systems.py:642-644`); crimes and rumors persist (`world_systems.py:461-477`); factions carry resources/goals (`engine.py:2205-2223`). Missing is the public authority/orchestration seam that binds player-owned goals, organization roles, property/lair, missions, and these consequence writers into an executable multi-actor operation. |
+
+## Reuse anchors (observed, not proposed designs)
+
+* A social-attempt adapter could reuse the atomic, evented `engine.adjust_relationship()` provider (`engine.py:2252-2279`); the missing work is public admission, target/reference checks, outcome authority, and projection—not relationship persistence.
+* Faction consequence wiring could reuse `engine.adjust_faction()` (`engine.py:2205-2223`) and `WorldSystemsKernel.save_faction_relation()` (`world_systems.py:456-460`); neither should be mistaken for player diplomacy.
+* Organization scenarios should reuse `OrganizationKernel` formation, role, membership, succession, and dissolution transactions (`organizations.py:178-350`, `1310-1346`, `1761-1844`), rather than duplicate faction/ledger state.
+* Crime workflows have an anchored record writer (`world_systems.py:461-465`) and rumor writer (`466-477`), but lack the adapters/cascades that turn them into investigation, justice, or reputation gameplay.
+* Villain play should be audited as composition, not as a demand for a specialized villain kernel: generic goals/state, ownership, organization roles/memberships, agency missions, encounters, crimes, rumors, and faction resources are the observed anchors. The missing evidence is the player-facing authority/recruitment/property/operation adapters that join those anchors into a persistent villain loop.
+
+## QA gates before promoting any row above SOURCE_ONLY/PARTIAL
+
+1. Execute the complete public request: contract validation -> reference resolution -> PBEM admission -> provider write -> reload public context.
+2. Assert both success and denial paths: unavailable/foreign/nonlocal target, stale revision where applicable, insufficient resources, dead actor, and repeated idempotency key.
+3. For consequential social actions, assert the intended persistent change plus exactly the permitted cascades (relationship/faction/rumor/crime/quest) and prove unrelated state did not mutate.
+4. For organization and succession flows, force death/dissolution/role transitions and re-open the public discovery projection; an internal audit row alone is not player-facing proof.
+5. For crime and villain rows, require a scenario where the player can discover the state, act on it, observe a causal consequence, and see it persist across time advancement.

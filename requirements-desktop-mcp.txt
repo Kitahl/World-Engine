@@ -1,0 +1,2 @@
+-r requirements-player.txt
+mcp>=1.28,<2

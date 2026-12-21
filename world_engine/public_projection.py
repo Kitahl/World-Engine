@@ -6,7 +6,6 @@ from typing import Any
 
 from .turn_policy import turn_directives
 
-
 ENFORCE_PUBLIC_TURN_FIELDS = (
     "protocol_version",
     "campaign_id",
@@ -20,7 +19,10 @@ ENFORCE_PUBLIC_TURN_FIELDS = (
     "idempotent_replay",
     "turn_record_status",
     "retry_blocked",
+    "public_boundary_enforced",
+    "action_boundary",
     "pbem",
+    "pbem_policy_current",
 )
 PUBLIC_NRP_TOP_LEVEL_FIELDS = frozenset({
     "packet_version", "engine_version", "enabled", "campaign_id", "turn_id", "mode",
@@ -36,6 +38,51 @@ PRIVATE_NRP_KEYS = frozenset({
     "capability_plan", "commit_model", "debug",
 })
 NARRATIVE_MODES = frozenset({"off", "shadow", "compare", "enforce"})
+
+
+def project_public_action_discovery(value: Any) -> dict[str, Any]:
+    """Keep only exact registry entry requests, never arbitrary context/state.
+
+    Narrative enforcement must not hide how to request available game systems.
+    Rebuild this small envelope instead of widening the raw-result allowlist.
+    """
+    from .public_action_providers import PUBLIC_ACTION_REGISTRY
+    from .public_action_registry import discovery_entry_actions
+    from .action_contracts import validate_action
+
+    if not isinstance(value, dict) or set(value) != {"version", "entries", "eligibility"}:
+        raise ValueError("ACTION_DISCOVERY_INVALID")
+    if value["version"] != "WE-ACTION-DISCOVERY-1.0" or not isinstance(value["entries"], list):
+        raise ValueError("ACTION_DISCOVERY_INVALID")
+    allowed = {
+        (provider.capability_id, action): validate_action(provider.capability_id, {"action": action})
+        for provider in PUBLIC_ACTION_REGISTRY
+        for action in discovery_entry_actions(provider)
+    }
+    if len(value["entries"]) > len(allowed):
+        raise ValueError("ACTION_DISCOVERY_INVALID")
+    entries = []
+    seen = set()
+    for entry in value["entries"]:
+        if not isinstance(entry, dict) or set(entry) != {"capability", "parameters"}:
+            raise ValueError("ACTION_DISCOVERY_INVALID")
+        parameters = entry["parameters"]
+        if not isinstance(parameters, dict):
+            raise ValueError("ACTION_DISCOVERY_INVALID")
+        capability, action = entry["capability"], parameters.get("action")
+        if not isinstance(capability, str) or not isinstance(action, str):
+            raise ValueError("ACTION_DISCOVERY_INVALID")  # noqa: TRY004 - closed projection error contract
+        pair = (capability, action)
+        if pair not in allowed or pair in seen or parameters != allowed[pair]:
+            raise ValueError("ACTION_DISCOVERY_INVALID")
+        seen.add(pair)
+        # Defaults come only from the executable contract, not caller context.
+        entries.append({"capability": capability, "parameters": dict(allowed[pair])})
+    return {
+        "version": "WE-ACTION-DISCOVERY-1.0",
+        "entries": entries,
+        "eligibility": "Contract entry points only; execution revalidates actor, state and resources.",
+    }
 
 
 def _contains_private_nrp_key(value: Any) -> bool:
@@ -99,6 +146,21 @@ def attach_turn_directives(
     mode = str(packet.get("mode") or "off")
     if mode == "enforce" and packet.get("enabled"):
         out = {key: result[key] for key in ENFORCE_PUBLIC_TURN_FIELDS if key in result}
+        if result.get("context_refresh_required") is True:
+            out["context_refresh_required"] = True
+        if "action_discovery" in result:
+            out["action_discovery"] = project_public_action_discovery(result["action_discovery"])
+        freshness = result.get("quest_projection_freshness")
+        if (
+            isinstance(freshness, dict)
+            and freshness.get("freshness") in {"fresh", "stale"}
+            and type(freshness.get("backlog_remaining")) is bool
+            and freshness.get("bounded") is True
+        ):
+            out["quest_projection_freshness"] = {
+                key: freshness[key]
+                for key in ("freshness", "backlog_remaining", "bounded")
+            }
         out["response_projection_version"] = "WETP-PUBLIC-1.0"
         out["_turn_directives"] = {
             "narrative": directives["narrative"],

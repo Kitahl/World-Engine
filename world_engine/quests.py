@@ -6,7 +6,7 @@ import math
 import re
 import sqlite3
 from collections.abc import Callable, Iterable
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Any
 
 from .mechanisms import MechanismKernel
@@ -35,6 +35,18 @@ CREATE TABLE IF NOT EXISTS quest_event_cursors (
     last_event_id INTEGER NOT NULL DEFAULT 0 CHECK(last_event_id >= 0),
     updated_at TEXT NOT NULL,
     FOREIGN KEY(campaign_id) REFERENCES campaigns(id) ON DELETE CASCADE
+);
+
+-- Sparse acknowledgements above the contiguous cursor permit a due event to be
+-- processed even when a lower event id is future-dated. They are range-pruned
+-- as soon as the blocking gap becomes due and the cursor can advance.
+CREATE TABLE IF NOT EXISTS quest_event_consumptions (
+    campaign_id TEXT NOT NULL,
+    event_id INTEGER NOT NULL CHECK(event_id > 0),
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY(campaign_id,event_id),
+    FOREIGN KEY(campaign_id) REFERENCES campaigns(id) ON DELETE CASCADE,
+    FOREIGN KEY(event_id) REFERENCES events(id) ON DELETE CASCADE
 );
 
 CREATE TABLE IF NOT EXISTS quest_transition_receipts (
@@ -69,6 +81,8 @@ CREATE INDEX IF NOT EXISTS idx_quest_receipts_quest
     ON quest_transition_receipts(campaign_id,quest_id,world_time,receipt_id);
 CREATE INDEX IF NOT EXISTS idx_quest_receipts_source
     ON quest_transition_receipts(campaign_id,source_event_id,receipt_id);
+CREATE INDEX IF NOT EXISTS idx_events_quest_due
+    ON events(campaign_id,julianday(world_time),id);
 """
 
 
@@ -173,6 +187,7 @@ class QuestRuntimeKernel:
         required = {
             "quest_runtime_instances",
             "quest_event_cursors",
+            "quest_event_consumptions",
             "quest_transition_receipts",
         }
         present = {
@@ -549,6 +564,84 @@ class QuestRuntimeKernel:
         event["payload"] = engine._loads(event.pop("payload_json"))
         return event
 
+    @staticmethod
+    def _due_event_rows_db(
+        db: sqlite3.Connection,
+        campaign_id: str,
+        last_event_id: int,
+        when: datetime,
+        *,
+        limit: int,
+    ) -> list[sqlite3.Row]:
+        """Select a bounded due batch without assuming id/time monotonicity."""
+        return db.execute(
+            """SELECT e.* FROM events AS e
+               WHERE e.campaign_id=? AND e.id>?
+                 AND julianday(e.world_time)<=julianday(?)
+                 AND NOT EXISTS(
+                     SELECT 1 FROM quest_event_consumptions AS consumed
+                     WHERE consumed.campaign_id=e.campaign_id
+                       AND consumed.event_id=e.id
+                 )
+               ORDER BY julianday(e.world_time),e.id LIMIT ?""",
+            (campaign_id, int(last_event_id), when.isoformat(), int(limit)),
+        ).fetchall()
+
+    @staticmethod
+    def _consume_event_db(
+        db: sqlite3.Connection,
+        campaign_id: str,
+        event_id: int,
+        updated_at: str,
+    ) -> None:
+        db.execute(
+            """INSERT INTO quest_event_consumptions(campaign_id,event_id,updated_at)
+               VALUES(?,?,?) ON CONFLICT(campaign_id,event_id) DO NOTHING""",
+            (campaign_id, int(event_id), updated_at),
+        )
+
+    def _compact_event_cursor_db(
+        self,
+        db: sqlite3.Connection,
+        campaign_id: str,
+        last_event_id: int,
+    ) -> int:
+        """Advance the contiguous cursor and range-prune sparse acknowledgements."""
+        next_unconsumed = db.execute(
+            """SELECT MIN(e.id) AS id FROM events AS e
+               WHERE e.campaign_id=? AND e.id>?
+                 AND NOT EXISTS(
+                     SELECT 1 FROM quest_event_consumptions AS consumed
+                     WHERE consumed.campaign_id=e.campaign_id
+                       AND consumed.event_id=e.id
+                 )""",
+            (campaign_id, int(last_event_id)),
+        ).fetchone()["id"]
+        if next_unconsumed is None:
+            high = db.execute(
+                "SELECT COALESCE(MAX(id),?) AS id FROM events WHERE campaign_id=?",
+                (int(last_event_id), campaign_id),
+            ).fetchone()["id"]
+            compacted = max(int(last_event_id), int(high))
+        else:
+            # Event ids are global, so gaps belonging to other campaigns are
+            # legal. Advancing to one below the first unconsumed campaign event
+            # skips no event in this campaign.
+            compacted = max(int(last_event_id), int(next_unconsumed) - 1)
+        db.execute(
+            """INSERT INTO quest_event_cursors(campaign_id,last_event_id,updated_at)
+               VALUES(?,?,?) ON CONFLICT(campaign_id) DO UPDATE SET
+               last_event_id=excluded.last_event_id,updated_at=excluded.updated_at""",
+            (campaign_id, compacted, self.e._now()),
+        )
+        if compacted > int(last_event_id):
+            db.execute(
+                """DELETE FROM quest_event_consumptions
+                   WHERE campaign_id=? AND event_id<=?""",
+                (campaign_id, compacted),
+            )
+        return compacted
+
     def _emit_event_db(
         self,
         db: sqlite3.Connection,
@@ -813,7 +906,7 @@ class QuestRuntimeKernel:
             source_event_id=source_event_id,
             visibility=self._visibility_db(db, campaign_id, quest_id),
         )
-        return self._receipt_db(
+        receipt, created = self._receipt_db(
             db,
             campaign_id,
             quest_id,
@@ -828,6 +921,13 @@ class QuestRuntimeKernel:
             when=when,
             revision=revision,
         )
+        if created and transition_kind in {"quest_completed", "quest_failed"}:
+            apply_terminal = getattr(
+                self.e, "_apply_quest_terminal_obligations_db", None
+            )
+            if apply_terminal is not None:
+                apply_terminal(db, campaign_id, receipt, revision, when, emit)
+        return receipt, created
 
     def _outcome_db(
         self,
@@ -859,7 +959,11 @@ class QuestRuntimeKernel:
             event=event,
         )["passed"]
         deadline = _utc(node["deadline_world_time"]) if node["deadline_world_time"] else None
-        deadline_due = deadline is not None and when >= deadline
+        # Event evaluation owns only authored event success/failure.  Deadline
+        # failure is a boundary outcome and must wait until the bounded due
+        # event backlog is empty; otherwise an unrelated event at the deadline
+        # can fail a node before a later same-time success event is consumed.
+        deadline_due = event is None and deadline is not None and when >= deadline
         success_in_time = success and (deadline is None or when <= deadline)
         if failure:
             selected = "failed"
@@ -1152,20 +1256,19 @@ class QuestRuntimeKernel:
             (campaign_id,),
         ).fetchone()
         last_event_id = int(cursor["last_event_id"]) if cursor else 0
-        rows = db.execute(
-            """SELECT * FROM events WHERE campaign_id=? AND id>?
-               ORDER BY id LIMIT ?""",
-            (campaign_id, last_event_id, MAX_EVENTS_PER_STEP + 1),
-        ).fetchall()
-        bounded_rows = rows[:MAX_EVENTS_PER_STEP]
+        bounded_rows = self._due_event_rows_db(
+            db,
+            campaign_id,
+            last_event_id,
+            when_dt,
+            limit=MAX_EVENTS_PER_STEP,
+        )
         receipts: list[dict[str, Any]] = []
         processed_events = 0
         quests_validated: set[str] = set()
         for row in bounded_rows:
             event = self._decode_event(self.e, row)
             event_when = _utc(str(event["world_time"]))
-            if event_when > when_dt:
-                break
             active_quests = db.execute(
                 """SELECT q.id,COALESCE(r.start_event_id,0) AS start_event_id
                    FROM quests q LEFT JOIN quest_runtime_instances r
@@ -1209,8 +1312,34 @@ class QuestRuntimeKernel:
                     ).fetchone()["status"]
                     if quest_status != "active":
                         break
-            last_event_id = int(event["id"])
+            self._consume_event_db(
+                db, campaign_id, int(event["id"]), self.e._now()
+            )
             processed_events += 1
+
+        last_event_id = self._compact_event_cursor_db(
+            db, campaign_id, last_event_id
+        )
+        # Re-query after processing because transitions emitted above are new,
+        # due events that were not part of the original bounded SELECT. A
+        # deadline must never win while an older qualifying event is pending.
+        due_events_pending = bool(
+            self._due_event_rows_db(
+                db, campaign_id, last_event_id, when_dt, limit=1
+            )
+        )
+        if due_events_pending:
+            return {
+                "campaign_id": campaign_id,
+                "world_time": when_dt.isoformat(),
+                "processed_events": processed_events,
+                "last_event_id": last_event_id,
+                "transitions": len(receipts),
+                "receipts": receipts,
+                "more_events": True,
+                "boundary_deferred": True,
+                "bounded": True,
+            }
 
         active_quests = db.execute(
             "SELECT id FROM quests WHERE campaign_id=? AND status='active' ORDER BY id",
@@ -1251,11 +1380,13 @@ class QuestRuntimeKernel:
                 ).fetchone()["status"] != "active":
                     break
 
-        db.execute(
-            """INSERT INTO quest_event_cursors(campaign_id,last_event_id,updated_at)
-               VALUES(?,?,?) ON CONFLICT(campaign_id) DO UPDATE SET
-               last_event_id=excluded.last_event_id,updated_at=excluded.updated_at""",
-            (campaign_id, last_event_id, self.e._now()),
+        # Boundary transitions may themselves emit immediately due quest events.
+        # Surface them to a bounded caller rather than silently waiting for a
+        # later unrelated world event.
+        more_events = bool(
+            self._due_event_rows_db(
+                db, campaign_id, last_event_id, when_dt, limit=1
+            )
         )
         return {
             "campaign_id": campaign_id,
@@ -1264,7 +1395,8 @@ class QuestRuntimeKernel:
             "last_event_id": last_event_id,
             "transitions": len(receipts),
             "receipts": receipts,
-            "more_events": len(rows) > MAX_EVENTS_PER_STEP,
+            "more_events": more_events,
+            "boundary_deferred": False,
             "bounded": True,
         }
 
@@ -1333,6 +1465,7 @@ class QuestRuntimeKernel:
                     "transitions": 0,
                     "receipts": [],
                     "more_events": False,
+                    "boundary_deferred": False,
                     "bounded": True,
                     "skipped": "no_active_quests",
                 }
@@ -1341,25 +1474,10 @@ class QuestRuntimeKernel:
                 (campaign_id,),
             ).fetchone()
             last_event_id = int(cursor["last_event_id"]) if cursor else 0
-            next_event = db.execute(
-                "SELECT id,world_time FROM events WHERE campaign_id=? AND id>? ORDER BY id LIMIT 1",
-                (campaign_id, last_event_id),
-            ).fetchone()
-            if next_event is None or _utc(str(next_event["world_time"])) > when_dt:
-                return {
-                    "campaign_id": campaign_id,
-                    "world_time": when_dt.isoformat(),
-                    "processed_events": 0,
-                    "last_event_id": last_event_id,
-                    "transitions": 0,
-                    "receipts": [],
-                    "more_events": False,
-                    "bounded": True,
-                    "skipped": "no_pending_events",
-                }
-            # This is derived catch-up for already-versioned turn events, so
-            # quest transitions and the cursor share the current authoritative
-            # revision instead of manufacturing a second revision for one turn.
+            # This is derived catch-up for already-versioned turn events and
+            # world/entity boundary state, so quest transitions and the cursor
+            # share the current authoritative revision instead of manufacturing
+            # a second revision for one turn.
             revision = int(campaign["revision"])
 
             def emit(
@@ -1391,6 +1509,7 @@ class QuestRuntimeKernel:
                 "transitions": 0,
                 "receipts": [],
                 "more_events": False,
+                "boundary_deferred": False,
                 "bounded": True,
                 "batches": 0,
             }
@@ -1401,6 +1520,7 @@ class QuestRuntimeKernel:
                 aggregate["transitions"] += int(tally["transitions"])
                 aggregate["receipts"].extend(tally["receipts"])
                 aggregate["more_events"] = bool(tally["more_events"])
+                aggregate["boundary_deferred"] = bool(tally["boundary_deferred"])
                 aggregate["batches"] += 1
                 if not tally["more_events"]:
                     break
@@ -1462,14 +1582,14 @@ class QuestRuntimeKernel:
             return [self._substitute(item, bindings) for item in value]
         return value
 
-    def bind_template(
+    def _bound_template_db(
         self,
+        db: sqlite3.Connection,
         campaign_id: str,
         template: dict[str, Any],
         bindings: dict[str, Any],
         *,
         quest_id: str | None = None,
-        dry_run: bool = True,
     ) -> dict[str, Any]:
         if not isinstance(template, dict):
             raise TypeError("quest template must be an object")
@@ -1484,68 +1604,81 @@ class QuestRuntimeKernel:
         visibility = str(template.get("visibility", "private")).lower()
         if visibility not in {"public", "private", "secret"}:
             raise ValueError("quest template visibility is invalid")
-        manager = self.e._db() if dry_run else self.e._write_db()
-        with manager as db:
-            self._require_schema_db(db)
-            resolved = self._resolve_template_bindings_db(
-                db,
-                campaign_id,
-                dict(template.get("bindings") or {}),
-                dict(bindings or {}),
-            )
-            bound_quest = self._substitute(quest_spec, resolved)
-            bound_nodes = self._substitute(node_specs, resolved)
-            bound_edges = self._substitute(edge_specs, resolved)
-            effective_quest_id = self._id(
-                quest_id or bound_quest.get("id"), "quest_id"
-            )
-            status = str(bound_quest.get("status", "active"))
-            if status not in _QUEST_STATUSES:
-                raise ValueError("quest template status is invalid")
-            title = str(bound_quest.get("title") or "").strip()
-            if not title:
-                raise ValueError("quest template title is required")
-            graph = self._validate_graph_data(bound_nodes, bound_edges)
-            result = {
-                "template_id": template_id,
-                "quest_id": effective_quest_id,
-                "quest": {
-                    "id": effective_quest_id,
-                    "title": title[:300],
-                    "status": status,
-                    "owner_id": bound_quest.get("owner_id"),
-                    "region": bound_quest.get("region"),
-                    "objectives": list(bound_quest.get("objectives") or []),
-                    "state": dict(bound_quest.get("state") or {}),
-                },
-                "nodes": bound_nodes,
-                "edges": bound_edges,
-                "bindings": resolved,
-                "visibility": visibility,
-                "graph": graph,
-                "dry_run": bool(dry_run),
-            }
-            _json_guard(result, "bound quest template")
-            if dry_run:
-                return result
-            if db.execute(
-                "SELECT 1 FROM quests WHERE campaign_id=? AND id=?",
-                (campaign_id, effective_quest_id),
-            ).fetchone():
-                raise ValueError(f"quest already exists: {effective_quest_id}")
-            now = self.e._now()
-            world_time = str(
-                db.execute(
-                    "SELECT world_time FROM campaigns WHERE id=?", (campaign_id,)
-                ).fetchone()["world_time"]
-            )
-            start_event_id = int(
-                db.execute(
-                    "SELECT COALESCE(MAX(id),0) FROM events WHERE campaign_id=?",
-                    (campaign_id,),
-                ).fetchone()[0]
-            )
+        self._require_schema_db(db)
+        resolved = self._resolve_template_bindings_db(
+            db,
+            campaign_id,
+            dict(template.get("bindings") or {}),
+            dict(bindings or {}),
+        )
+        bound_quest = self._substitute(quest_spec, resolved)
+        bound_nodes = self._substitute(node_specs, resolved)
+        bound_edges = self._substitute(edge_specs, resolved)
+        effective_quest_id = self._id(quest_id or bound_quest.get("id"), "quest_id")
+        status = str(bound_quest.get("status", "active"))
+        if status not in _QUEST_STATUSES:
+            raise ValueError("quest template status is invalid")
+        title = str(bound_quest.get("title") or "").strip()
+        if not title:
+            raise ValueError("quest template title is required")
+        graph = self._validate_graph_data(bound_nodes, bound_edges)
+        result = {
+            "template_id": template_id,
+            "quest_id": effective_quest_id,
+            "quest": {
+                "id": effective_quest_id,
+                "title": title[:300],
+                "status": status,
+                "owner_id": bound_quest.get("owner_id"),
+                "region": bound_quest.get("region"),
+                "objectives": list(bound_quest.get("objectives") or []),
+                "state": dict(bound_quest.get("state") or {}),
+            },
+            "nodes": bound_nodes,
+            "edges": bound_edges,
+            "bindings": resolved,
+            "visibility": visibility,
+            "graph": graph,
+        }
+        _json_guard(result, "bound quest template")
+        return result
+
+    def bind_template_db(
+        self,
+        db: sqlite3.Connection,
+        campaign_id: str,
+        template: dict[str, Any],
+        bindings: dict[str, Any],
+        *,
+        revision: int,
+        when: datetime | str,
+        quest_id: str | None = None,
+        emit: Callable[..., Any] | None = None,
+    ) -> dict[str, Any]:
+        """Instantiate a validated template inside the caller's transaction."""
+        result = self._bound_template_db(
+            db, campaign_id, template, bindings, quest_id=quest_id
+        )
+        effective_quest_id = str(result["quest_id"])
+        if db.execute(
+            "SELECT 1 FROM quests WHERE campaign_id=? AND id=?",
+            (campaign_id, effective_quest_id),
+        ).fetchone():
+            raise ValueError(f"quest already exists: {effective_quest_id}")
+        campaign = db.execute(
+            "SELECT 1 FROM campaigns WHERE id=?", (campaign_id,)
+        ).fetchone()
+        if not campaign:
+            raise KeyError(f"unknown campaign: {campaign_id}")
+        when_dt = _utc(when)
+        now = self.e._now()
+        start_event_id = int(
             db.execute(
+                "SELECT COALESCE(MAX(id),0) FROM events WHERE campaign_id=?",
+                (campaign_id,),
+            ).fetchone()[0]
+        )
+        db.execute(
                 """INSERT INTO quests(
                        campaign_id,id,title,status,owner_id,region,objectives_json,state_json,updated_at)
                    VALUES(?,?,?,?,?,?,?,?,?)""",
@@ -1553,16 +1686,16 @@ class QuestRuntimeKernel:
                     campaign_id,
                     effective_quest_id,
                     result["quest"]["title"],
-                    status,
+                    result["quest"]["status"],
                     result["quest"]["owner_id"],
                     result["quest"]["region"],
                     self.e._dumps(result["quest"]["objectives"]),
                     self.e._dumps(result["quest"]["state"]),
                     now,
                 ),
-            )
-            for node in bound_nodes:
-                db.execute(
+        )
+        for node in result["nodes"]:
+            db.execute(
                     """INSERT INTO quest_nodes(
                            campaign_id,quest_id,id,node_type,status,trigger_json,success_json,
                            failure_json,deadline_world_time,state_json,updated_at)
@@ -1580,9 +1713,9 @@ class QuestRuntimeKernel:
                         self.e._dumps(node.get("state") or {}),
                         now,
                     ),
-                )
-            for edge in bound_edges:
-                db.execute(
+            )
+        for edge in result["edges"]:
+            db.execute(
                     """INSERT INTO quest_edges(
                            campaign_id,quest_id,from_node,to_node,condition_json,priority,updated_at)
                        VALUES(?,?,?,?,?,?,?)""",
@@ -1595,8 +1728,8 @@ class QuestRuntimeKernel:
                         int(edge.get("priority", 100)),
                         now,
                     ),
-                )
-            db.execute(
+            )
+        db.execute(
                 """INSERT INTO quest_runtime_instances(
                        campaign_id,quest_id,template_id,bindings_json,visibility,
                        start_event_id,created_world_time,updated_at)
@@ -1604,34 +1737,85 @@ class QuestRuntimeKernel:
                 (
                     campaign_id,
                     effective_quest_id,
-                    template_id,
-                    self.e._dumps(resolved),
-                    visibility,
+                    result["template_id"],
+                    self.e._dumps(result["bindings"]),
+                    result["visibility"],
                     start_event_id,
-                    world_time,
+                    when_dt.isoformat(),
                     now,
                 ),
+        )
+        self._emit_event_db(
+            db,
+            campaign_id,
+            int(revision),
+            when_dt,
+            emit,
+            event_type="quest_instantiated",
+            summary=f"Quest instantiated: {effective_quest_id}",
+            payload={
+                "quest_id": effective_quest_id,
+                "template_id": result["template_id"],
+                "node_count": result["graph"]["node_count"],
+            },
+            region=result["quest"]["region"],
+            actor_id=result["quest"]["owner_id"],
+            target_id=None,
+            source_event_id=None,
+            visibility=result["visibility"],
+        )
+        return {**result, "dry_run": False, "revision": int(revision)}
+
+    def bind_template(
+        self,
+        campaign_id: str,
+        template: dict[str, Any],
+        bindings: dict[str, Any],
+        *,
+        quest_id: str | None = None,
+        dry_run: bool = True,
+    ) -> dict[str, Any]:
+        manager = self.e._db() if dry_run else self.e._write_db()
+        with manager as db:
+            result = self._bound_template_db(
+                db, campaign_id, template, bindings, quest_id=quest_id
             )
+            if dry_run:
+                return {**result, "dry_run": True}
             revision = self.e._next_revision(db, campaign_id)
-            self.e._insert_event(
+            campaign = db.execute(
+                "SELECT world_time FROM campaigns WHERE id=?", (campaign_id,)
+            ).fetchone()
+            if not campaign:
+                raise KeyError(f"unknown campaign: {campaign_id}")
+            return self.bind_template_db(
                 db,
                 campaign_id,
-                revision,
-                "quest_instantiated",
-                f"Quest instantiated: {effective_quest_id}",
-                region=result["quest"]["region"],
-                actor_id=result["quest"]["owner_id"],
-                payload={
-                    "quest_id": effective_quest_id,
-                    "template_id": template_id,
-                    "node_count": graph["node_count"],
-                },
-                sensitivity={"public": "PUBLIC", "private": "PRIVATE", "secret": "SECRET"}[visibility],
-                scope_type="WORLD" if visibility == "public" else "GM",
+                template,
+                bindings,
+                revision=revision,
+                when=str(campaign["world_time"]),
+                quest_id=quest_id,
             )
-            result["dry_run"] = False
-            result["revision"] = revision
-            return result
+
+    def extend_pending_deadlines_db(self, db, campaign_id, quest_id, minutes):
+        quest = db.execute(
+            "SELECT status FROM quests WHERE campaign_id=? AND id=?", (campaign_id, quest_id),
+        ).fetchone()
+        if quest is None or quest["status"] != "inactive":
+            raise ValueError("deadlines can only change before the quest starts")
+        if minutes == 0:
+            return
+        for node in db.execute(
+            """SELECT id,deadline_world_time FROM quest_nodes WHERE campaign_id=? AND quest_id=?
+                 AND status IN ('inactive','active') AND deadline_world_time <> ''""",
+            (campaign_id, quest_id),
+        ).fetchall():
+            updated = _utc(node["deadline_world_time"]) + timedelta(minutes=minutes)
+            db.execute(
+                "UPDATE quest_nodes SET deadline_world_time=?,updated_at=? WHERE campaign_id=? AND quest_id=? AND id=?",
+                (updated.isoformat(), self.e._now(), campaign_id, quest_id, node["id"]),
+            )
 
     def public_projection_db(
         self, db: sqlite3.Connection, campaign_id: str, quest_id: str

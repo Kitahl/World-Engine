@@ -1,23 +1,45 @@
 from __future__ import annotations
 
 import hashlib
+import heapq
 import math
 import sqlite3
 from collections import deque
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from datetime import datetime, timedelta, timezone
-from typing import Any, Iterable, Sequence, TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
-from .world_layers import WorldLayerKernel, apply_succession
-from .environment import EnvironmentKernel
-from .economy import EconomyKernel
-from .population import PopulationKernel
-from .politics import PoliticsKernel
-from .incidents import IncidentKernel
 from .agency import AgencyKernel
+from .civilization import CivilizationKernel
+from .economy import EconomyKernel
+from .environment import EnvironmentKernel
+from .equipment import EquipmentKernel
+from .equipment_maintenance import EquipmentMaintenanceKernel
+from .incidents import IncidentKernel
+from .item_logistics import ItemLogisticsKernel
+from .item_maintenance_policies import ItemMaintenancePolicyKernel
+from .item_policies import ItemPolicyKernel
+from .item_strategy import ItemStrategyKernel
+from .justice import JusticeKernel
+from .life_calendar import (
+    age_at,
+    mortality_probability,
+    normalized_birth_date,
+    validate_mortality,
+)
+from .npc_life import NpcLifeKernel
+from .player_survival import PlayerSurvivalKernel
+from .politics import PoliticsKernel
+from .population import PopulationKernel
 from .quests import QuestRuntimeKernel
+from .training import TrainingKernel
+from .world_layers import WorldLayerKernel
 
 if TYPE_CHECKING:
     from .engine import WorldEngine
+
+
+MAX_TRAINING_BATCHES_PER_BOUNDARY = 4096
 
 SIM_SCHEMA = r"""
 CREATE TABLE IF NOT EXISTS sim_config (
@@ -157,6 +179,7 @@ CREATE TABLE IF NOT EXISTS npc_lifecycle (
     campaign_id TEXT NOT NULL,
     npc_id TEXT NOT NULL,
     birth_year INTEGER NOT NULL,
+    birth_date TEXT,
     parents_json TEXT NOT NULL DEFAULT '[]',
     spouse_id TEXT,
     mortality_json TEXT NOT NULL DEFAULT '{}',
@@ -527,6 +550,12 @@ class SimulationKernel:
             raise ValueError("invalid inventory owner_kind")
         qty = max(0.0, float(qty))
         with self.e._write_db() as db:
+            from .equipment import EquipmentKernel
+            balance = EquipmentKernel(self.e).physical_item_balance_db(db, campaign_id, owner_kind, owner_id, item_id)
+            if not math.isfinite(qty) or qty + 1e-9 < int(balance["bound_units"]) + float(balance.get("reserved_quantity", 0)):
+                raise ValueError("inventory quantity cannot invalidate bound equipment units")
+            from .item_constraints import validate_inventory_quantity_db
+            qty = float(validate_inventory_quantity_db(self.e, db, campaign_id, owner_kind, owner_id, item_id, qty)["quantity"])
             db.execute(
                 """INSERT INTO inventories(campaign_id,owner_kind,owner_id,item_id,qty,metadata_json,updated_at) VALUES(?,?,?,?,?,?,?)
                    ON CONFLICT(campaign_id,owner_kind,owner_id,item_id) DO UPDATE SET qty=excluded.qty,metadata_json=excluded.metadata_json,updated_at=excluded.updated_at""",
@@ -589,15 +618,24 @@ class SimulationKernel:
             })
         return out
 
-    def save_lifecycle(self, campaign_id: str, npc_id: str, *, birth_year: int, parents: Sequence[str] = (), spouse_id: str | None = None, mortality: dict[str, Any] | None = None, fertility: dict[str, Any] | None = None, heir_id: str | None = None, alive: bool = True) -> dict[str, Any]:
+    def save_lifecycle(self, campaign_id: str, npc_id: str, *, birth_year: int, birth_date: str | None = None, parents: Sequence[str] = (), spouse_id: str | None = None, mortality: dict[str, Any] | None = None, fertility: dict[str, Any] | None = None, heir_id: str | None = None, alive: bool = True) -> dict[str, Any]:
+        if isinstance(birth_year, bool) or not isinstance(birth_year, int):
+            raise ValueError("birth_year must be an integer")
+        checked_mortality = validate_mortality(mortality if mortality is not None else {"enabled": False})
         with self.e._write_db() as db:
             self.e._get_npc_db(db, campaign_id, npc_id)
+            campaign_time = str(db.execute("SELECT world_time FROM campaigns WHERE id=?", (campaign_id,)).fetchone()[0])
+            existing = db.execute("SELECT birth_date FROM npc_lifecycle WHERE campaign_id=? AND npc_id=?", (campaign_id, npc_id)).fetchone()
+            actual_birth_date = birth_date if birth_date is not None else (existing["birth_date"] if existing else None)
+            if actual_birth_date is not None:
+                actual_birth_date = normalized_birth_date(actual_birth_date, birth_year, campaign_time)
             db.execute(
                 """INSERT INTO npc_lifecycle(campaign_id,npc_id,birth_year,parents_json,spouse_id,mortality_json,fertility_json,heir_id,last_birth_on,alive,updated_at)
                    VALUES(?,?,?,?,?,?,?,?,NULL,?,?)
                    ON CONFLICT(campaign_id,npc_id) DO UPDATE SET birth_year=excluded.birth_year,parents_json=excluded.parents_json,spouse_id=excluded.spouse_id,mortality_json=excluded.mortality_json,fertility_json=excluded.fertility_json,heir_id=excluded.heir_id,alive=excluded.alive,updated_at=excluded.updated_at""",
-                (campaign_id, npc_id, int(birth_year), self.e._dumps(list(parents)[:2]), spouse_id, self.e._dumps(mortality or {"enabled": False}), self.e._dumps(fertility or {"enabled": False}), heir_id, int(bool(alive)), self.e._now()),
+                (campaign_id, npc_id, int(birth_year), self.e._dumps(list(parents)[:2]), spouse_id, self.e._dumps(checked_mortality), self.e._dumps(fertility or {"enabled": False}), heir_id, int(bool(alive)), self.e._now()),
             )
+            db.execute("UPDATE npc_lifecycle SET birth_date=? WHERE campaign_id=? AND npc_id=?", (actual_birth_date, campaign_id, npc_id))
             if alive:
                 db.execute("UPDATE npcs SET status='alive',died_on=NULL,updated_at=? WHERE campaign_id=? AND id=?", (self.e._now(), campaign_id, npc_id))
         return self.get_lifecycle(campaign_id, npc_id)
@@ -613,7 +651,7 @@ class SimulationKernel:
         data["mortality"] = self.e._loads(data.pop("mortality_json"))
         data["fertility"] = self.e._loads(data.pop("fertility_json"))
         data["alive"] = bool(data["alive"])
-        data["age"] = max(0, datetime.fromisoformat(campaign["world_time"]).year - int(data["birth_year"]))
+        data["age"], data["age_basis"] = age_at(int(data["birth_year"]), data.get("birth_date"), campaign["world_time"])
         return data
 
     def set_drama_config(self, campaign_id: str, *, enabled: bool = True, low_hp_threshold: float = 0.35, hardship_window_hours: float = 72, calm_boost: float = 1.5, hardship_suppression: float = 0.45, relief_boost: float = 1.5) -> dict[str, Any]:
@@ -1107,6 +1145,18 @@ class SimulationKernel:
         now = self.e._now()
         environment = EnvironmentKernel(self.e)
         for row in rows:
+            try:
+                metadata = self.e._loads(row["metadata_json"] or "{}")
+            except (TypeError, ValueError):
+                # Resource metadata is authoritative input to lifecycle routing.
+                # If it cannot be decoded, fail closed instead of treating the
+                # node as generic and potentially minting opted-in crop yield.
+                continue
+            # Crop yield belongs exclusively to the crop lifecycle's shared
+            # extractor gate.  Skip even malformed opted-in profiles so generic
+            # stock regeneration can never mint a second yield.
+            if isinstance(metadata, dict) and "crop_profile_v1" in metadata:
+                continue
             if p.get("item_id") and row["item_id"] != p["item_id"]:
                 continue
             if p.get("location_id") and row["location_id"] != p["location_id"]:
@@ -1213,6 +1263,8 @@ class SimulationKernel:
         rows = db.execute(
             """SELECT n.id,n.name,n.location,n.routine_json FROM npcs n
                WHERE n.campaign_id=? AND n.hp>0 AND NOT EXISTS (
+                 SELECT 1 FROM creature_state c WHERE c.campaign_id=n.campaign_id AND c.actor_kind='npc' AND c.actor_id=n.id
+               ) AND NOT EXISTS (
                  SELECT 1 FROM npc_actions a WHERE a.campaign_id=n.campaign_id AND a.npc_id=n.id AND a.enabled=1
                ) ORDER BY n.id""",
             (campaign_id,),
@@ -1285,7 +1337,9 @@ class SimulationKernel:
     def _need_drift_steps(self, db: sqlite3.Connection, campaign_id: str, steps: int) -> int:
         if steps <= 0:
             return 0
-        rows = db.execute("SELECT * FROM npc_needs WHERE campaign_id=? ORDER BY npc_id,need", (campaign_id,)).fetchall()
+        rows = db.execute("""SELECT * FROM npc_needs n WHERE campaign_id=? AND NOT EXISTS
+            (SELECT 1 FROM creature_state c WHERE c.campaign_id=n.campaign_id AND c.actor_kind='npc' AND c.actor_id=n.npc_id)
+            ORDER BY npc_id,need""", (campaign_id,)).fetchall()
         now = self.e._now()
         changed = 0
         for row in rows:
@@ -1311,12 +1365,8 @@ class SimulationKernel:
             mortality=self.e._loads(row["mortality_json"] or "{}")
             if not bool(mortality.get("enabled", False)):
                 continue
-            age=max(0.0, step_time.year-float(row["birth_year"]))
-            A=max(0.0,float(mortality.get("makeham", mortality.get("A", 0.0))))
-            B=max(0.0,float(mortality.get("gompertz_b", mortality.get("B", 0.0))))
-            C=float(mortality.get("gompertz_c", mortality.get("C", 0.0)))
-            hazard_annual=max(0.0, A + B * math.exp(C * age))
-            p_day=1.0-math.exp(-hazard_annual/365.2425)
+            age, _age_basis = age_at(int(row["birth_year"]), row["birth_date"], step_time.isoformat())
+            p_day=mortality_probability(mortality, age)
             key=f"{step_time.date().isoformat()}:{row['npc_id']}"
             if self._rand_keyed(db,campaign_id,"lifecycle:death",key) < p_day:
                 now=self.e._now()
@@ -1326,7 +1376,7 @@ class SimulationKernel:
                     db,campaign_id,revision,queue,event_type="death",summary=f"{row['name']} died of natural causes.",
                     payload={"npc_id":row["npc_id"],"age":age,"p_day":p_day},region=row["location"],actor_id=row["npc_id"],target_id=row["npc_id"],world_time=step_time.isoformat(),persist=True,
                 )
-                apply_succession(self.e, db, campaign_id, str(row["npc_id"]), world_time=step_time.isoformat(), revision=revision)
+                self.e._settle_npc_death_obligations_db(db, campaign_id, str(row["npc_id"]), world_time=step_time.isoformat(), revision=revision)
                 dead_ids.add(str(row["npc_id"]))
                 changed += 1
 
@@ -1359,9 +1409,9 @@ class SimulationKernel:
                 continue
             configs.sort(key=lambda x:x[0])
             _source_id, source, fertility=configs[0]
-            source_age=max(0.0,step_time.year-float(source["birth_year"]))
+            source_age, _source_age_basis = age_at(int(source["birth_year"]), source["birth_date"], step_time.isoformat())
             partner=other if source["npc_id"]==row["npc_id"] else row
-            partner_age=max(0.0,step_time.year-float(partner["birth_year"]))
+            partner_age, _partner_age_basis = age_at(int(partner["birth_year"]), partner["birth_date"], step_time.isoformat())
             min_age=float(fertility.get("min_age",18)); max_age=float(fertility.get("max_age",45))
             partner_min=float(fertility.get("partner_min_age",18)); partner_max=float(fertility.get("partner_max_age",80))
             if not (min_age <= source_age <= max_age and partner_min <= partner_age <= partner_max):
@@ -1391,10 +1441,15 @@ class SimulationKernel:
                 (campaign_id,child_id,name,location,faction_id,now),
             )
             child_mortality=fertility.get("child_mortality") or {"enabled":False}
+            child_mortality=validate_mortality(child_mortality)
             db.execute(
                 """INSERT INTO npc_lifecycle(campaign_id,npc_id,birth_year,parents_json,spouse_id,mortality_json,fertility_json,heir_id,last_birth_on,alive,updated_at)
                    VALUES(?,?,?,?,NULL,?,'{}',NULL,NULL,1,?)""",
                 (campaign_id,child_id,int(step_time.year),self.e._dumps(list(pair)),self.e._dumps(child_mortality),now),
+            )
+            db.execute("UPDATE npc_lifecycle SET birth_date=? WHERE campaign_id=? AND npc_id=?", (step_time.date().isoformat(), campaign_id, child_id))
+            PopulationKernel(self.e)._register_named_birth_db(
+                db, campaign_id, child_id, list(pair), revision=revision, world_time=step_time.isoformat(),
             )
             db.execute("UPDATE npc_lifecycle SET last_birth_on=?,updated_at=? WHERE campaign_id=? AND npc_id IN (?,?)",(step_time.isoformat(),now,campaign_id,pair[0],pair[1]))
             self._emit(db,campaign_id,revision,queue,event_type="birth",summary=f"{name} was born.",payload={"npc_id":child_id,"parents":list(pair)},region=location,actor_id=pair[0],target_id=child_id,world_time=step_time.isoformat(),persist=True)
@@ -1479,6 +1534,27 @@ class SimulationKernel:
 
     def _action_feasible(self, db: sqlite3.Connection, campaign_id: str, npc: sqlite3.Row, action: sqlite3.Row) -> bool:
         req = self.e._loads(action["requirements_json"] or "{}")
+        # A configured item policy owns relief of its need. Do not let a
+        # parallel legacy action satisfy that same need without owned supplies.
+        effects = self.e._loads(action["effects_json"] or "[]")
+        physical_balances: dict[str, tuple[float, int]] = {}
+        for effect in effects:
+            if effect.get("type") == "need" and float(effect.get("delta", 0)) < 0:
+                if db.execute(
+                    "SELECT 1 FROM item_need_policies WHERE campaign_id=? AND npc_id=? AND need=? AND enabled=1 LIMIT 1",
+                    (campaign_id, npc["id"], effect.get("need")),
+                ).fetchone():
+                    return False
+            if effect.get("type") == "inventory" and effect.get("item_id"):
+                item_id = str(effect["item_id"])
+                if item_id not in physical_balances:
+                    physical = EquipmentKernel(self.e).physical_item_balance_db(db, campaign_id, "npc", npc["id"], item_id)
+                    physical_balances[item_id] = (float(physical["quantity"]), int(physical["bound_units"]) + float(physical.get("reserved_quantity", 0)))
+                quantity, bound = physical_balances[item_id]
+                quantity += float(effect.get("delta", 0))
+                if not math.isfinite(quantity) or quantity + 1e-9 < bound:
+                    return False
+                physical_balances[item_id] = (quantity, bound)
         for item_id, qty in (req.get("item") or {}).items():
             row = db.execute("SELECT qty FROM inventories WHERE campaign_id=? AND owner_kind='npc' AND owner_id=? AND item_id=?", (campaign_id, npc["id"], item_id)).fetchone()
             if not row or float(row["qty"]) < float(qty):
@@ -1608,6 +1684,12 @@ class SimulationKernel:
                 if item_id:
                     row = db.execute("SELECT qty FROM inventories WHERE campaign_id=? AND owner_kind='npc' AND owner_id=? AND item_id=?", (campaign_id, npc["id"], item_id)).fetchone()
                     qty = max(0.0, (float(row["qty"]) if row else 0.0) + float(effect.get("delta", 0)))
+                    from .equipment import EquipmentKernel
+                    balance = EquipmentKernel(self.e).physical_item_balance_db(db, campaign_id, "npc", npc["id"], item_id)
+                    if qty + 1e-9 < int(balance["bound_units"]) + float(balance.get("reserved_quantity", 0)):
+                        raise ValueError("legacy inventory action cannot consume bound equipment")
+                    from .item_constraints import validate_inventory_quantity_db
+                    qty = float(validate_inventory_quantity_db(self.e, db, campaign_id, "npc", npc["id"], item_id, qty)["quantity"])
                     db.execute("""INSERT INTO inventories(campaign_id,owner_kind,owner_id,item_id,qty,metadata_json,updated_at) VALUES(?,'npc',?,?,?,'{}',?)
                                   ON CONFLICT(campaign_id,owner_kind,owner_id,item_id) DO UPDATE SET qty=excluded.qty,updated_at=excluded.updated_at""",
                                (campaign_id, npc["id"], item_id, qty, now))
@@ -1627,7 +1709,11 @@ class SimulationKernel:
         top_k = int(p.get("top_k", 3))
         temperature = float(p.get("temperature", 0.25))
         commitment_bonus = float(p.get("commitment_bonus", 0.05))
+        bound = {r[0] for r in db.execute(
+            "SELECT actor_id FROM creature_state WHERE campaign_id=? AND actor_kind='npc'", (campaign_id,))}
         for npc in npcs:
+            if npc["id"] in bound:
+                continue
             state = db.execute("SELECT * FROM sim_agent_state WHERE campaign_id=? AND npc_id=?", (campaign_id, npc["id"])).fetchone()
             last_action = state["last_action"] if state else None
             committed_until = None
@@ -1644,9 +1730,20 @@ class SimulationKernel:
             if not pick:
                 continue
             score, action_id, action, components = pick
+            cost_hours = max(0.0, float(action["cost_hours"]))
+            if cost_hours > 0:
+                life = NpcLifeKernel(self.e)
+                occupied = life._employment_busy_through_db(db, campaign_id, str(npc["id"]))
+                committed = life._npc_activity_busy_through_db(
+                    db, campaign_id, str(npc["id"]), exclude_employment=True,
+                )
+                # Paid work settled through this boundary is inclusive; a
+                # future commitment is half-open so an activity may begin
+                # exactly when its predecessor finishes.
+                if (occupied and self._utc(datetime.fromisoformat(occupied)) >= step_time) or (committed and self._utc(datetime.fromisoformat(committed)) > step_time):
+                    continue
             effects = self.e._loads(action["effects_json"])
             self._apply_action_effects(db, campaign_id, npc, action, effects)
-            cost_hours = max(0.0, float(action["cost_hours"]))
             until = (step_time + timedelta(hours=cost_hours)).isoformat() if cost_hours > 0 else step_time.isoformat()
             db.execute(
                 """INSERT INTO sim_agent_state(campaign_id,npc_id,last_action,last_score,last_decision_time,committed_until,updated_at) VALUES(?,?,?,?,?,?,?)
@@ -1713,7 +1810,19 @@ class SimulationKernel:
         need_steps = self._boundaries_between(start, end, "day", include_end=include_end)
         self._need_drift_steps(db, campaign_id, need_steps)
 
-    def advance_db(self, db: sqlite3.Connection, campaign_id: str, minutes: int, *, reason: str = "elapsed time", weather: str | None = None, season: str | None = None) -> dict[str, Any]:
+    def advance_db(
+        self,
+        db: sqlite3.Connection,
+        campaign_id: str,
+        minutes: int,
+        *,
+        reason: str = "elapsed time",
+        weather: str | None = None,
+        season: str | None = None,
+        stop_predicate: Callable[
+            [sqlite3.Connection, str, datetime, int], Mapping[str, Any] | None
+        ] | None = None,
+    ) -> dict[str, Any]:
         """Advance simulation using an existing serialized write transaction.
 
         This is the authoritative primitive used by composite operations such as
@@ -1728,7 +1837,8 @@ class SimulationKernel:
             raise KeyError(f"unknown campaign: {campaign_id}")
         minutes = int(minutes)
         start = self._utc(datetime.fromisoformat(campaign["world_time"]))
-        end = start + timedelta(minutes=minutes)
+        requested_end = start + timedelta(minutes=minutes)
+        end = requested_end
         self._ensure_config(db, campaign_id)
         rev = self.e._next_revision(db, campaign_id)
         rules = db.execute("SELECT * FROM sim_rules WHERE campaign_id=? AND enabled=1 ORDER BY priority,id", (campaign_id,)).fetchall()
@@ -1739,6 +1849,8 @@ class SimulationKernel:
         season_name = season_override or environment.season_for_time_db(db,campaign_id,end,fallback="summer")
         tally = {"drift": 0, "schedule": 0, "stock": 0, "chance": 0, "spread": 0, "decide": 0, "cascade": 0, "lifecycle": 0,
                  "environment_effects": 0, "environment_spread": 0, "environment_damage": 0, "environment_weather": 0, "environment_weather_targets": 0, "environment_disasters": 0, "environment_societal": 0,
+                 "environment_dynamic_activations": 0, "environment_dynamic_boundaries": 0,
+                 "domain_dynamic_activations": 0, "domain_dynamic_boundaries": 0,
                  "economy_extraction": 0, "economy_production": 0, "economy_consumption": 0, "economy_shipments_created": 0, "economy_shipments_delivered": 0, "economy_shipments_lost": 0,
                  "population_births": 0.0, "population_deaths": 0.0, "population_transitions": 0.0, "population_migration": 0.0,
                  "population_settlements": 0.0, "population_labor": 0.0, "population_service_updates": 0.0,
@@ -1749,8 +1861,35 @@ class SimulationKernel:
                  "politics_commitments_expired": 0,
                  "agency_actors": 0, "agency_events_appraised": 0, "agency_memories_created": 0,
                  "agency_plan_steps": 0, "agency_plans_replanned": 0, "agency_blocked_executor": 0,
+                 "agency_plans_created": 0, "agency_plan_attempts": 0,
+                 "agency_plan_attempts_blocked": 0, "agency_plan_attempts_deferred": 0,
+                 "agency_goals_synthesized": 0,
+                 "politics_projects_blocked_resources": 0,
+                 "employment_attempted": 0, "employment_settled": 0,
+                 "employment_blocked": 0, "employment_work_minutes": 0,
+                 "employment_payments": 0, "employment_released": 0,
+                 "employment_expired": 0, "employment_replayed": 0,
+                 "training_attempted": 0, "training_progressed": 0,
+                 "training_progress_minutes": 0, "training_completed": 0,
+                 "training_failed": 0, "training_blocked": 0,
+                 "training_cancelled": 0, "training_refunded": 0,
+                 "training_payments": 0, "training_grants": 0,
+                 "training_replayed": 0, "training_batches": 0,
                  "incident_pressures": 0, "incident_eligible": 0, "incidents_selected": 0,
-                 "quest_events_processed": 0, "quest_transitions": 0}
+                 "quest_events_processed": 0, "quest_transitions": 0,
+                 "quest_boundaries_deferred": 0, "quest_updates_pending": False,
+                 "justice_crimes_examined": 0, "justice_cases_opened": 0,
+                 "justice_crimes_skipped": 0, "justice_intake_deferred": 0}
+        # Intake at the already-established start boundary.  A single long
+        # catch-up and equivalent smaller advances therefore derive the same
+        # case IDs and opened-world-time without minting another clock/revision.
+        justice_intake = JusticeKernel(self.e).intake_crimes_db(
+            db, campaign_id, revision=rev
+        )
+        tally["justice_crimes_examined"] = int(justice_intake["examined"])
+        tally["justice_cases_opened"] = int(justice_intake["created"])
+        tally["justice_crimes_skipped"] = int(justice_intake["skipped"])
+        tally["justice_intake_deferred"] = int(bool(justice_intake["deferred"]))
         queue: deque[dict[str, Any]] = deque()
         environment_active = environment.has_activity_db(db,campaign_id)
         economy = EconomyKernel(self.e)
@@ -1773,8 +1912,42 @@ class SimulationKernel:
         incidents_active = incidents.has_activity_db(db,campaign_id)
         agency = AgencyKernel(self.e)
         agency_active = agency.has_activity_db(db,campaign_id)
+        npc_life = NpcLifeKernel(self.e)
+        employment_active = npc_life.has_job_activity_db(db, campaign_id)
+        training = TrainingKernel(self.e)
+        training_active = training.has_activity_db(db, campaign_id)
         quests = QuestRuntimeKernel(self.e)
         quests_active = quests.has_activity_db(db,campaign_id)
+        civilization = CivilizationKernel(self.e)
+        civilization_active = civilization.has_activity_db(db, campaign_id)
+        item_policies = ItemPolicyKernel(self.e)
+        item_policies_active = item_policies.has_activity_db(db, campaign_id)
+        item_logistics = ItemLogisticsKernel(self.e)
+        item_logistics_active = item_logistics.has_activity_db(db, campaign_id)
+        equipment = EquipmentKernel(self.e)
+        equipment_active = equipment.has_autonomous_activity_db(db, campaign_id)
+        maintenance = EquipmentMaintenanceKernel(self.e)
+        maintenance_policies = ItemMaintenancePolicyKernel(self.e)
+        maintenance_policies_active = maintenance_policies.has_activity_db(db, campaign_id)
+        item_strategy = ItemStrategyKernel(self.e)
+        item_strategy_active = item_strategy.has_activity_db(db, campaign_id)
+        tally["item_strategy_boundaries"] = 0
+        tally["item_strategy_policies_processed"] = 0
+        tally["item_strategy_rates_changed"] = 0
+        tally["item_strategy_production_started"] = 0
+        tally["item_strategy_production_idled"] = 0
+        tally["item_strategy_production_continued"] = 0
+        tally["item_strategy_blocked"] = 0
+        tally["item_strategy_deferred"] = 0
+        tally["item_maintenance_policy_boundaries"] = 0
+        tally["item_maintenance_policy_deferred"] = 0
+        tally["equipment_maintenance_boundaries"] = 0
+        tally["equipment_maintenance_jobs"] = 0
+        tally["equipment_loadout_boundaries"] = 0
+        tally["item_policy_boundaries"] = 0
+        tally["item_logistics_boundaries"] = 0
+        tally["item_policy_deferred"] = 0
+        tally["item_logistics_deferred"] = 0
 
         # Build only the discontinuity timeline. Continuous/simple state is
         # integrated in closed form between these points. This is exact for
@@ -1801,37 +1974,135 @@ class SimulationKernel:
             # points. Arbitrary request tails would make 60 differ from 30+30.
             for boundary in self._iter_boundaries(start,end,"hour"):
                 timeline.setdefault(boundary, []).append((-80,"environment","__environment__",None))
-        if economy_active and end > start:
+        if (economy_active or civilization_active or item_logistics_active or item_strategy_active) and end > start:
             # Economy follows environment at canonical absolute-hour boundaries.
             # Never add an arbitrary request-tail step: it would make 60 differ
             # from 30+30 and destroy deterministic chunk invariance.
             for boundary in self._iter_boundaries(start,end,"hour"):
                 timeline.setdefault(boundary, []).append((-70,"economy","__economy__",None))
-        if population_active and end > start:
+        from .wildlife_ecology import has_vegetation_db
+        if db.execute("SELECT 1 FROM creature_state WHERE campaign_id=? AND dead=0 LIMIT 1",
+                      (campaign_id,)).fetchone():
+            for boundary in self._iter_boundaries(start, end, "hour"):
+                timeline.setdefault(boundary, []).append((-66, "creatures", "__creatures__", None))
+        if self._first_boundary(start, "day") <= end and (has_vegetation_db(db, campaign_id) or db.execute(
+            """SELECT 1 FROM npcs WHERE campaign_id=? AND status='alive'
+               AND CASE WHEN json_valid(stats_json) THEN json_type(stats_json,'$.wildlife_ecology')='object'
+               ELSE 0 END LIMIT 1""", (campaign_id,)
+        ).fetchone()):
+            for boundary in self._iter_boundaries(start, end, "day"):
+                timeline.setdefault(boundary, []).append((-65, "wildlife", "__wildlife__", None))
+        if self._first_boundary(start, "day") <= end and db.execute(
+            "SELECT 1 FROM animal_husbandry_animals WHERE campaign_id=? LIMIT 1", (campaign_id,)
+        ).fetchone():
+            for boundary in self._iter_boundaries(start, end, "day"):
+                timeline.setdefault(boundary, []).append((-64, "husbandry", "__husbandry__", None))
+        if (population_active or civilization_active) and end > start:
             # Demography is daily and observes the economy state settled earlier
             # at the same boundary.
             for boundary in self._iter_boundaries(start,end,"day"):
                 timeline.setdefault(boundary, []).append((-60,"population","__population__",None))
-        if politics_active and end > start:
+        if civilization_active and end > start:
+            boundary = civilization.next_boundary_db(db, campaign_id, start, end)
+            if boundary is not None:
+                timeline.setdefault(boundary, []).append((-55, "civilization", "__civilization__", None))
+        if (politics_active or civilization_active) and end > start:
             # Political commitments and projects settle after finite population
             # labor, before private actors appraise the day's public consequences.
             for boundary in self._iter_boundaries(start,end,"day"):
                 timeline.setdefault(boundary, []).append((-50,"politics","__politics__",None))
-        if agency_active and end > start:
+        if (employment_active or civilization_active) and end > start:
+            # Same clock, one actor settlement per canonical daily boundary.
+            # Include open paid jobs so reservations created by Agency during
+            # a multi-day catch-up can settle on subsequent boundaries.
+            for boundary in self._iter_boundaries(start, end, "day"):
+                timeline.setdefault(boundary, []).append((-45, "employment", "__employment__", None))
+        if training_active and end > start:
+            # Teaching owns exact authored session/retry timestamps, which need
+            # not coincide with a fixed hour/day cadence.
+            for boundary in training.due_boundaries_db(db, campaign_id, start, end):
+                timeline.setdefault(boundary, []).append(
+                    (-44, "training", "__training__", None)
+                )
+        if end > start:
+            maintenance_due = maintenance.next_boundary_db(db, campaign_id, start, end)
+            if maintenance_due is not None:
+                boundary = datetime.fromisoformat(maintenance_due)
+                if not start < boundary <= end:
+                    raise RuntimeError("EQUIPMENT_MAINTENANCE_BOUNDARY_INVALID")
+                timeline.setdefault(boundary, []).append((-46, "equipment_maintenance", "equipment_maintenance", None))
+        for active, owner, priority, kind in (
+            (item_strategy_active, item_strategy, -69, "item_strategy"),
+            (item_logistics_active, item_logistics, -43, "item_logistics"),
+            (item_policies_active, item_policies, -42, "item_policies"),
+            (maintenance_policies_active, maintenance_policies, -39, "item_maintenance_policies"),
+        ):
+            if active and end > start:
+                boundary = owner.next_boundary_db(db, campaign_id, start, end)
+                if boundary is not None:
+                    if not start < boundary <= end:
+                        raise RuntimeError("ITEM_SCHEDULER_BOUNDARY_INVALID")
+                    timeline.setdefault(boundary, []).append((priority, kind, kind, None))
+        if equipment_active and end > start:
+            boundary = equipment.next_autonomous_boundary_db(db, campaign_id, start, end)
+            if boundary is not None:
+                if not start < boundary <= end:
+                    raise RuntimeError("EQUIPMENT_SCHEDULER_BOUNDARY_INVALID")
+                timeline.setdefault(boundary, []).append((-41, "equipment_loadout", "equipment_loadout", None))
+        if (agency_active or employment_active or civilization_active or item_policies_active) and end > start:
             for boundary in self._iter_boundaries(start,end,"day"):
                 timeline.setdefault(boundary, []).append((-40,"agency","__agency__",None))
-        if incidents_active and end > start:
+        if (incidents_active or civilization_active) and end > start:
             # Incidents observe the state settled by the physical, economic, and
             # demographic systems at the same canonical daily boundary.
             for boundary in self._iter_boundaries(start,end,"day"):
                 timeline.setdefault(boundary, []).append((-30,"incidents","__incidents__",None))
-        if quests_active and end > start:
+        if (quests_active or civilization_active) and end > start:
             # Quest transitions observe incidents selected at the same boundary.
             for boundary in self._iter_boundaries(start,end,"day"):
                 timeline.setdefault(boundary, []).append((-20,"quests","__quests__",None))
 
+        # A cascade may create the first active job, quest, shipment or polity
+        # during this advance. Initial emptiness must not freeze the domain for
+        # the remainder of the request. Poll only owners with no initial schedule;
+        # when activated, add their remaining canonical boundaries exactly once.
+        # Owner predicates/configuration, not this scheduler, decide activation.
+        dormant_recurring_domains = [
+            (kind, cadence, priority, predicate)
+            for scheduled, kind, cadence, priority, predicate in (
+                (economy_active or civilization_active or item_logistics_active or item_strategy_active,
+                 "economy", "hour", -70, lambda connection, cid: (
+                     economy.has_activity_db(connection, cid)
+                     or item_logistics.has_activity_db(connection, cid)
+                     or item_strategy.has_activity_db(connection, cid))),
+                (population_active or civilization_active,
+                 "population", "day", -60, population.has_activity_db),
+                (politics_active or civilization_active,
+                 "politics", "day", -50, politics.has_activity_db),
+                (employment_active or civilization_active,
+                 "employment", "day", -45, npc_life.has_job_activity_db),
+                (agency_active or employment_active or civilization_active or item_policies_active,
+                 "agency", "day", -40, lambda connection, cid: (
+                     agency.has_activity_db(connection, cid)
+                     or npc_life.has_job_activity_db(connection, cid)
+                     or item_policies.has_activity_db(connection, cid))),
+                (incidents_active or civilization_active,
+                 "incidents", "day", -30, incidents.has_activity_db),
+                (quests_active or civilization_active,
+                 "quests", "day", -20, quests.has_activity_db),
+            )
+            if not scheduled
+        ]
         cursor = start
-        for event_time in sorted(timeline):
+        stop_result: dict[str, Any] | None = None
+        boundary_heap = list(timeline)
+        heapq.heapify(boundary_heap)
+        processed_boundaries: set[datetime] = set()
+        while boundary_heap:
+            event_time = heapq.heappop(boundary_heap)
+            if event_time in processed_boundaries:
+                continue
+            processed_boundaries.add(event_time)
             self._integrate_between(db, campaign_id, rev, rules, cursor, event_time, season_override, tally, include_end=False)
 
             # Needs mature before the day's utility decision. Rule-driven DRIFT
@@ -1895,6 +2166,16 @@ class SimulationKernel:
                     tally["economy_shipments_created"] += econ_tally.get("shipments_created",0)
                     tally["economy_shipments_delivered"] += econ_tally.get("shipments_delivered",0)
                     tally["economy_shipments_lost"] += econ_tally.get("shipments_lost",0)
+                elif kind == "creatures":
+                    from .creature_policy import step_db as step_creatures
+                    count = step_creatures(self.e, db, campaign_id, event_time)
+                    tally["creature_decisions"] = tally.get("creature_decisions", 0) + count
+                elif kind == "wildlife":
+                    from .wildlife_ecology import step_wildlife_ecology_db
+                    step_wildlife_ecology_db(self.e, db, campaign_id, when=event_time, revision=rev)
+                elif kind == "husbandry":
+                    from .animal_husbandry import step_animal_husbandry_db
+                    step_animal_husbandry_db(self.e, db, campaign_id, when=event_time, revision=rev)
                 elif kind == "population":
                     def _population_emit(event_type, summary, payload, region, when, **event_options):
                         return self._emit(db,campaign_id,rev,queue,event_type=event_type,summary=summary,payload=payload,region=region,world_time=when.isoformat(),persist=True,**event_options)
@@ -1909,6 +2190,39 @@ class SimulationKernel:
                     tally["population_household_updates"] += pop_tally.get("household_updates",0.0)
                     tally["population_rank_changes"] += pop_tally.get("rank_changes",0.0)
                     tally["population_bootstrapped"] += pop_tally.get("bootstrapped",0.0)
+                elif kind == "item_strategy":
+                    def _item_strategy_emit(event_type, summary, payload, region, when, **event_options):
+                        return self._emit(db,campaign_id,rev,queue,event_type=event_type,summary=summary,payload=payload,region=region,world_time=when.isoformat(),persist=True,**event_options)
+                    strategy_result = item_strategy.step_db(
+                        db, campaign_id, rev, event_time, emit=_item_strategy_emit
+                    )
+                    tally["item_strategy_boundaries"] += 1
+                    for metric in (
+                        "policies_processed", "rates_changed", "production_started",
+                        "production_idled", "production_continued", "blocked", "deferred",
+                    ):
+                        tally[f"item_strategy_{metric}"] += int(strategy_result.get(metric, 0))
+                elif kind == "civilization":
+                    def _civilization_emit(event_type, summary, payload, region, when, **event_options):
+                        return self._emit(db,campaign_id,rev,queue,event_type=event_type,summary=summary,payload=payload,region=region,world_time=when.isoformat(),persist=True,**event_options)
+                    previous_remaining = None
+                    for batch_index in range(4096):
+                        civ_tally = civilization.step_db(db, campaign_id, rev, event_time, emit=_civilization_emit)
+                        tally["civilization_batches"] = tally.get("civilization_batches", 0) + 1
+                        for metric in ("scopes_examined", "candidates", "elected", "executed", "blocked", "noop", "replayed"):
+                            key = f"civilization_{metric}"
+                            tally[key] = tally.get(key, 0) + civ_tally.get(metric, 0)
+                        remaining = int(civ_tally["remaining_due"])
+                        if not remaining:
+                            break
+                        if (not civ_tally["scopes_examined"] or
+                                (previous_remaining is not None and remaining >= previous_remaining)):
+                            raise RuntimeError("CIVILIZATION_BOUNDARY_DRAIN_STALLED")
+                        previous_remaining = remaining
+                    else:
+                        # The outer world transaction rolls back; never advance
+                        # the clock past unprocessed decisions or drop a scope.
+                        raise RuntimeError("CIVILIZATION_BOUNDARY_BATCH_LIMIT_EXCEEDED")
                 elif kind == "incidents":
                     def _incident_emit(event_type, summary, payload, region, when, **event_options):
                         return self._emit(db,campaign_id,rev,queue,event_type=event_type,summary=summary,payload=payload,region=region,world_time=when.isoformat(),persist=True,**event_options)
@@ -1927,6 +2241,89 @@ class SimulationKernel:
                     tally["politics_treaties_completed"] += politics_tally.get("treaties_completed",0)
                     tally["politics_strategy_candidates"] += politics_tally.get("strategy_candidates",0)
                     tally["politics_commitments_expired"] += politics_tally.get("commitments_expired",0)
+                    tally["politics_projects_blocked_resources"] += politics_tally.get("projects_blocked_resources",0)
+                elif kind == "employment":
+                    def _employment_emit(event_type, summary, payload, region, when, **event_options):
+                        return self._emit(db,campaign_id,rev,queue,event_type=event_type,summary=summary,payload=payload,region=region,world_time=when.isoformat(),persist=True,**event_options)
+                    employment_tally = npc_life.step_jobs_db(db, campaign_id, rev, event_time, emit=_employment_emit)
+                    for metric in ("attempted", "settled", "blocked", "work_minutes", "payments", "released", "expired", "replayed"):
+                        tally[f"employment_{metric}"] += employment_tally.get(metric, 0)
+                elif kind == "training":
+                    def _training_emit(event_type, summary, payload, region, when, **event_options):
+                        return self._emit(db,campaign_id,rev,queue,event_type=event_type,summary=summary,payload=payload,region=region,world_time=when.isoformat(),persist=True,**event_options)
+                    previous_remaining: int | None = None
+                    batches = 0
+                    while True:
+                        training_tally = training.step_sessions_db(
+                            db, campaign_id, rev, event_time, emit=_training_emit
+                        )
+                        batches += 1
+                        tally["training_batches"] += 1
+                        for metric in (
+                            "attempted", "progressed", "progress_minutes",
+                            "completed", "failed", "blocked", "cancelled",
+                            "refunded", "payments", "grants", "replayed",
+                        ):
+                            tally[f"training_{metric}"] += training_tally.get(metric, 0)
+                        remaining_due = int(training_tally.get("remaining_due", 0))
+                        if remaining_due <= 0:
+                            break
+                        next_due = training_tally.get("next_due_world_time")
+                        if (
+                            int(training_tally.get("attempted", 0)) <= 0
+                            or (
+                                previous_remaining is not None
+                                and remaining_due >= previous_remaining
+                            )
+                            or next_due is None
+                            or self._utc(datetime.fromisoformat(str(next_due))) != event_time
+                        ):
+                            raise RuntimeError("TRAINING_BOUNDARY_DRAIN_STALLED")
+                        if batches >= MAX_TRAINING_BATCHES_PER_BOUNDARY:
+                            raise RuntimeError("TRAINING_BOUNDARY_BATCH_LIMIT_EXCEEDED")
+                        previous_remaining = remaining_due
+                elif kind == "item_maintenance_policies":
+                    maintenance_policy_result = maintenance_policies.step_db(db, campaign_id, rev, event_time)
+                    tally["item_maintenance_policy_boundaries"] += 1
+                    tally["item_maintenance_policy_deferred"] += int(maintenance_policy_result.get("deferred", 0))
+                elif kind == "equipment_maintenance":
+                    for maintenance_batch in range(32):
+                        maintenance_result = maintenance.step_db(db, campaign_id, rev, cursor, event_time)
+                        tally["equipment_maintenance_jobs"] += int(maintenance_result.get("count", 0))
+                        if not maintenance_result.get("truncated"):
+                            break
+                        if not maintenance_result.get("count"):
+                            raise RuntimeError("EQUIPMENT_MAINTENANCE_DRAIN_STALLED")
+                    else:
+                        raise RuntimeError("EQUIPMENT_MAINTENANCE_BATCH_LIMIT_EXCEEDED")
+                    tally["equipment_maintenance_boundaries"] += 1
+                elif kind == "item_policies":
+                    for item_batch in range(32):
+                        item_result = item_policies.advance_db(db, campaign_id, event_time, revision=rev)
+                        if not item_result.get("remaining_due"):
+                            break
+                        if not item_result.get("examined"):
+                            raise RuntimeError("ITEM_POLICY_BOUNDARY_DRAIN_STALLED")
+                    else:
+                        raise RuntimeError("ITEM_POLICY_BOUNDARY_BATCH_LIMIT_EXCEEDED")
+                    tally["item_policy_boundaries"] += 1
+                    tally["item_policy_deferred"] += int(item_result.get("deferred", 0))
+                elif kind == "equipment_loadout":
+                    for loadout_batch in range(32):
+                        loadout_result = equipment.step_autonomous_db(db, campaign_id, rev, cursor, event_time)
+                        if not loadout_result.get("truncated"):
+                            break
+                        if not loadout_result.get("processed"):
+                            raise RuntimeError("EQUIPMENT_BOUNDARY_DRAIN_STALLED")
+                    else:
+                        raise RuntimeError("EQUIPMENT_BOUNDARY_BATCH_LIMIT_EXCEEDED")
+                    tally["equipment_loadout_boundaries"] += 1
+                elif kind == "item_logistics":
+                    def _item_emit(event_type, summary, payload, region, when, **event_options):
+                        return self._emit(db,campaign_id,rev,queue,event_type=event_type,summary=summary,payload=payload,region=region,world_time=when.isoformat(),persist=True,**event_options)
+                    item_result = item_logistics.step_db(db, campaign_id, rev, event_time, emit=_item_emit)
+                    tally["item_logistics_boundaries"] += 1
+                    tally["item_logistics_deferred"] += int(item_result.get("deferred", 0))
                 elif kind == "agency":
                     def _agency_emit(event_type, summary, payload, region, when, **event_options):
                         return self._emit(db,campaign_id,rev,queue,event_type=event_type,summary=summary,payload=payload,region=region,world_time=when.isoformat(),persist=True,**event_options)
@@ -1937,12 +2334,25 @@ class SimulationKernel:
                     tally["agency_plan_steps"] += agency_tally.get("plan_steps",0)
                     tally["agency_plans_replanned"] += agency_tally.get("plans_replanned",0)
                     tally["agency_blocked_executor"] += agency_tally.get("blocked_executor",0)
+                    tally["agency_plans_created"] += agency_tally.get("plans_created",0)
+                    tally["agency_plan_attempts"] += agency_tally.get("plan_attempts",0)
+                    tally["agency_plan_attempts_blocked"] += agency_tally.get("plan_attempts_blocked",0)
+                    tally["agency_plan_attempts_deferred"] += agency_tally.get("plan_attempts_deferred",0)
+                    tally["agency_goals_synthesized"] += agency_tally.get("goals_synthesized",0)
+                    for item_batch in range(32):
+                        post_item = item_policies.after_agency_db(db, campaign_id, event_time, revision=rev)
+                        if not post_item.get("remaining_due"):
+                            break
+                    else:
+                        raise RuntimeError("ITEM_POST_AGENCY_BATCH_LIMIT_EXCEEDED")
                 elif kind == "quests":
                     def _quest_emit(event_type, summary, payload, region, when, **event_options):
                         return self._emit(db,campaign_id,rev,queue,event_type=event_type,summary=summary,payload=payload,region=region,world_time=when.isoformat(),persist=True,**event_options)
                     quest_tally=quests.step_db(db,campaign_id,rev,event_time,emit=_quest_emit)
                     tally["quest_events_processed"] += quest_tally.get("processed_events",0)
                     tally["quest_transitions"] += quest_tally.get("transitions",0)
+                    tally["quest_boundaries_deferred"] += int(bool(quest_tally.get("boundary_deferred", False)))
+                    tally["quest_updates_pending"] = bool(quest_tally.get("more_events", False))
                 elif kind == "chance":
                     occurrence = obj
                     p = occurrence["params"]
@@ -2007,6 +2417,105 @@ class SimulationKernel:
                 if queue:
                     tally["cascade"] += self._drain_reactions(db, campaign_id, rev, queue)
             cursor = event_time
+            if event_time < end:
+                if not civilization_active and civilization.has_activity_db(db, campaign_id):
+                    civilization_active = True
+                    tally["domain_dynamic_activations"] += 1
+                still_dormant = []
+                for kind, cadence, priority, predicate in dormant_recurring_domains:
+                    if not civilization_active and not predicate(db, campaign_id):
+                        still_dormant.append((kind, cadence, priority, predicate))
+                        continue
+                    tally["domain_dynamic_activations"] += 1
+                    for boundary in self._iter_boundaries(event_time, end, cadence):
+                        entries = timeline.setdefault(boundary, [])
+                        if boundary in processed_boundaries or any(entry[1] == kind for entry in entries):
+                            continue
+                        entries.append((priority, kind, f"__{kind}__", None))
+                        heapq.heappush(boundary_heap, boundary)
+                        tally["domain_dynamic_boundaries"] += 1
+                dormant_recurring_domains = still_dormant
+                # Reactions can install an environmental effect at this exact
+                # timestamp even when the campaign had no environmental work at
+                # the start of the catch-up.  That timestamp is already fully
+                # settled, so begin physical evolution at the *next* canonical
+                # hour.  Enqueue one boundary at a time: the existing one-year
+                # advance limit bounds the work, and the duplicate/processed
+                # guards preserve the static schedule when it already exists.
+                if environment.has_activity_db(db, campaign_id):
+                    if not environment_active:
+                        environment_active = True
+                        tally["environment_dynamic_activations"] += 1
+                    environment_boundary = self._first_boundary(event_time, "hour")
+                    if environment_boundary <= end:
+                        future_entries = timeline.setdefault(environment_boundary, [])
+                        if (
+                            environment_boundary not in processed_boundaries
+                            and not any(item[1] == "environment" for item in future_entries)
+                        ):
+                            future_entries.append(
+                                (-80, "environment", "__environment__", None)
+                            )
+                            heapq.heappush(boundary_heap, environment_boundary)
+                            tally["environment_dynamic_boundaries"] += 1
+                maintenance_due = maintenance.next_boundary_db(db, campaign_id, event_time, end)
+                if maintenance_due is not None:
+                    maintenance_boundary = datetime.fromisoformat(maintenance_due)
+                    if not event_time < maintenance_boundary <= end:
+                        raise RuntimeError("EQUIPMENT_MAINTENANCE_BOUNDARY_INVALID")
+                    future_entries = timeline.setdefault(maintenance_boundary, [])
+                    if not any(item[1] == "equipment_maintenance" for item in future_entries):
+                        future_entries.append((-46, "equipment_maintenance", "equipment_maintenance", None))
+                        heapq.heappush(boundary_heap, maintenance_boundary)
+                boundary = equipment.next_autonomous_boundary_db(db, campaign_id, event_time, end)
+                if boundary is not None:
+                    if not event_time < boundary <= end:
+                        raise RuntimeError("EQUIPMENT_SCHEDULER_BOUNDARY_INVALID")
+                    future_entries = timeline.setdefault(boundary, [])
+                    if not any(item[1] == "equipment_loadout" for item in future_entries):
+                        future_entries.append((-41, "equipment_loadout", "equipment_loadout", None))
+                        heapq.heappush(boundary_heap, boundary)
+                for owner, priority, kind in (
+                    (item_strategy, -69, "item_strategy"),
+                    (item_logistics, -43, "item_logistics"),
+                    (item_policies, -42, "item_policies"),
+                    (maintenance_policies, -39, "item_maintenance_policies"),
+                ):
+                    boundary = owner.next_boundary_db(db, campaign_id, event_time, end)
+                    if boundary is not None:
+                        if not event_time < boundary <= end:
+                            raise RuntimeError("ITEM_SCHEDULER_BOUNDARY_INVALID")
+                        future_entries = timeline.setdefault(boundary, [])
+                        if not any(item[1] == kind for item in future_entries):
+                            future_entries.append((priority, kind, kind, None))
+                            heapq.heappush(boundary_heap, boundary)
+            if civilization_active and event_time < end:
+                boundary = civilization.next_boundary_db(db, campaign_id, event_time, end)
+                if boundary is not None:
+                    future_entries = timeline.setdefault(boundary, [])
+                    if not any(item[1] == "civilization" for item in future_entries):
+                        future_entries.append((-55, "civilization", "__civilization__", None))
+                        heapq.heappush(boundary_heap, boundary)
+            # Agency or another domain may create an enrollment during this
+            # catch-up. Discover its exact next timestamp in the same advance.
+            if event_time < end and training.has_activity_db(db, campaign_id):
+                for boundary in training.due_boundaries_db(
+                    db, campaign_id, event_time, end
+                ):
+                    entries = timeline.setdefault(boundary, [])
+                    if not any(item[1] == "training" for item in entries):
+                        entries.append((-44, "training", "__training__", None))
+                        if boundary not in processed_boundaries:
+                            heapq.heappush(boundary_heap, boundary)
+            # A stop observes the complete timestamp: every scheduled domain and
+            # its reaction cascade at this boundary has already settled. Future
+            # boundaries remain untouched in this transaction.
+            if stop_predicate is not None:
+                candidate = stop_predicate(db, campaign_id, event_time, rev)
+                if candidate:
+                    stop_result = dict(candidate)
+                    end = event_time
+                    break
 
         self._integrate_between(db, campaign_id, rev, rules, cursor, end, season_override, tally, include_end=True)
 
@@ -2039,22 +2548,53 @@ class SimulationKernel:
         if schedule_steps:
             tally["schedule"] += self._schedule(db, campaign_id, rev, end, schedule_steps)
 
+        season_name = season_override or environment.season_for_time_db(
+            db, campaign_id, end, fallback="summer"
+        )
         environment_weather = environment.world_weather_db(db,campaign_id) if environment_active else None
         next_weather = (weather or environment_weather or campaign["weather"]).strip()[:120]
+        # Survival is an opt-in player domain.  Run exactly once after all
+        # environmental boundaries have settled, while this same transaction
+        # still owns the campaign interval.  The interval key makes a callback
+        # replay exact without a second clock or inventory ledger.
+        PlayerSurvivalKernel(self.e).advance_db(
+            db,
+            campaign_id,
+            int((end - start).total_seconds() // 60),
+            operation_id="survival:" + hashlib.sha256(
+                f"{campaign_id}:{start.isoformat()}:{end.isoformat()}".encode()
+            ).hexdigest(),
+            start_world_time=start.isoformat(),
+            end_world_time=end.isoformat(),
+        )
         db.execute("UPDATE campaigns SET world_time=?,weather=?,updated_at=? WHERE id=?", (end.isoformat(), next_weather, self.e._now(), campaign_id))
+        from .property_lifecycle import expire_storage_db
+        expire_storage_db(self.e, db, campaign_id, end, rev)
         if tally["drift"]:
             self.e._insert_event(db, campaign_id, rev, "sim_drift", f"{tally['drift']} drift updates occurred during catch-up", payload={"affected_updates": tally["drift"]}, world_time_override=end.isoformat())
         if tally["stock"]:
             self.e._insert_event(db, campaign_id, rev, "sim_growth", f"{tally['stock']} stock updates occurred during catch-up", payload={"affected_updates": tally["stock"], "season": season_name}, world_time_override=end.isoformat())
         self.e._insert_event(
             db, campaign_id, rev, "world_advance", reason,
-            payload={"minutes": minutes, "old_time": campaign["world_time"], "new_time": end.isoformat(), "weather": next_weather, "season": season_name, "simulation": tally},
+            payload={
+                "minutes": int((end - start).total_seconds() // 60),
+                **({"requested_minutes": minutes} if stop_result is not None else {}),
+                "old_time": campaign["world_time"],
+                "new_time": end.isoformat(),
+                "weather": next_weather,
+                "season": season_name,
+                "simulation": tally,
+            },
             world_time_override=end.isoformat(),
         )
         row = db.execute("SELECT * FROM campaigns WHERE id=?", (campaign_id,)).fetchone()
         out = dict(row)
         out["settings"] = self.e._loads(out.pop("settings_json"))
         out["simulation"] = tally
+        if stop_result is not None:
+            stop_result.setdefault("world_time", end.isoformat())
+            stop_result["requested_end_world_time"] = requested_end.isoformat()
+            out["simulation_stop"] = stop_result
         return out
 
     def advance(self, campaign_id: str, minutes: int, *, reason: str = "elapsed time", weather: str | None = None, season: str | None = None) -> dict[str, Any]:

@@ -12,7 +12,6 @@ from world_engine import WorldEngine
 from world_engine.narrative import NarrativeKernel
 from world_engine.turn_router import DEFAULT_CAPABILITIES
 
-
 GOOD_DIALOGUE = """Rain ticks against the inn's warped shutters while Mara sorts three damp notices into a careful row. She leaves the fourth folded beneath her palm. Mud darkens the hem of her watch coat, and a fresh nick crosses the brass badge at her collar. “The eastern road is open, but that does not make it safe,” she says. Her gaze moves toward the stable door, where an empty hook sways beside the caravan harness. “Two wagons missed the dusk bell. I need someone who can follow a trail without turning every frightened farmer into a suspect.” She slides a rough map across the table. The ink stops at the old stone bridge. Beyond it, the paper is blank. “Start there. Bring back names, tracks, or survivors. Rumors can wait until we have something solid.” Outside, a horse stamps once in the wet yard, then falls still."""
 
 
@@ -285,7 +284,17 @@ class NarrativeKernelV402Tests(unittest.TestCase):
         self.assertTrue(second["revision_required"])
 
     def test_narrative_capability_is_present_in_current_manifest_and_dispatches(self):
-        self.assertEqual(33, len(DEFAULT_CAPABILITIES))
+        capability_ids = [entry["capability_id"] for entry in DEFAULT_CAPABILITIES]
+        self.assertEqual(len(capability_ids), len(set(capability_ids)))
+        self.assertIn("narrative.manage", capability_ids)
+        self.assertTrue(
+            {
+                "player.organizations.interact",
+                "player.housing.interact",
+                "player.wilderness.interact",
+                "player.interact",
+            }.issubset(capability_ids)
+        )
         manifest = next(x for x in self.e.list_capabilities("c") if x["capability_id"] == "narrative.manage")
         self.assertEqual("narrative_kernel", manifest["provider"])
         result = self.e.resolve_turn(
@@ -360,7 +369,7 @@ class NarrativeApiV402Tests(unittest.TestCase):
 
     def test_api_returns_shadow_packet_and_v420_receipt(self):
         body = self._call("shadow", "shadow")
-        self.assertEqual("5.5.2", body["_engine_receipt"]["engine_version"])
+        self.assertEqual("5.7.0", body["_engine_receipt"]["engine_version"])
         self.assertEqual(WorldEngine.SCHEMA_VERSION, body["_engine_receipt"]["schema_version"])
         self.assertIn("_narrative_shadow", body)
         packet = body["_narrative_shadow"]

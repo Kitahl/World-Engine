@@ -123,7 +123,8 @@ class GeneratedStarterCombatTests(unittest.TestCase):
             combat_id="starter_fight",
         )
         self.assertEqual("completed", result["status"])
-        self.assertEqual("PBEM_RULE_OPERATION_ALLOWED", result["steps"][0]["pbem"]["code"])
+        self.assertFalse(result["pbem"]["enforced"])
+        self.assertNotIn("pbem", result["steps"][0])
         resolved = result["steps"][0]["result"]
         self.assertEqual("combat__basic_strike", resolved["activity"]["id"])
         self.assertEqual(3, resolved["results"][0]["attack"]["modifier"])
@@ -164,8 +165,9 @@ class GeneratedStarterCombatTests(unittest.TestCase):
         result = self._public_resolve(character_id, "unowned_strike", target_id)
         self.assertEqual("failed", result["status"])
         self.assertEqual(
-            "PBEM_RULE_OBJECT_NOT_OWNED", result["steps"][0]["error"]["code"]
+            "ACTION_REFERENCE_NOT_AVAILABLE", result["steps"][0]["error"]["code"]
         )
+        self.assertEqual("availability", result["steps"][0]["error"]["stage"])
         self.assertEqual(hp_before, self.engine.get_npc("c", target_id)["hp"])
 
     def test_starter_rule_collision_aborts_entire_generated_promotion(self) -> None:

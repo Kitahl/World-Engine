@@ -1,0 +1,619 @@
+{
+  "archives": {
+    "World_Engine_5_7_Source.zip": "60b01818069c3523b21d3cca2c3b36d9c8a3c5ff860fbdbb8464de2538da523a",
+    "World_Engine_5_7_Windows_x64.zip": "c728fd88357610e1c34308117565c0beaefac1906421077a6cc4243e8463b5a7"
+  },
+  "setup": {
+    "seed": "starter-workshop-receipt",
+    "namespace": "workshop",
+    "enable_starter_business_offer": true,
+    "spatial_brief": {
+      "starting_terrain": "forest",
+      "starting_climate": "temperate",
+      "relationship_scale": "nearby"
+    },
+    "config": {
+      "location_count": 3,
+      "faction_count": 2,
+      "npcs_per_faction": 2,
+      "resource_count": 6,
+      "quest_count": 1
+    }
+  },
+  "python": "3.13.15",
+  "platform": "Windows-11-10.0.26300-SP0",
+  "workload_sha256": "8ba178a04b6bf2e1107f48d622820d74e5a291eac45aecce2bdd4c1aaf9a52de",
+  "startup_ms": 13700.797,
+  "controller_state_python_peak_bytes": 156549,
+  "saves": {
+    "opening": {
+      "sha256": "f5b9ad916bfb7bb75449d0eed4d552c3c254978321e9ef71ea390e3ed2270580",
+      "bytes": 4022272
+    },
+    "inbound": {
+      "sha256": "a675d69463f705f4d62ee8f6742b5ecdf84aaa449b337c8fc40195af27a207a5",
+      "bytes": 4321280
+    },
+    "collected": {
+      "sha256": "e8501b0109c8d1c826887715690c690a58d940066d94d7bdd2416855c319f2dc",
+      "bytes": 5468160
+    }
+  },
+  "requests": [
+    {
+      "operation": "initialize",
+      "schema": null,
+      "ms": 2284.391,
+      "wire_bytes": 280,
+      "structured_bytes": 244
+    },
+    {
+      "operation": "get_state",
+      "schema": null,
+      "ms": 90.357,
+      "wire_bytes": 47853,
+      "structured_bytes": 18600
+    },
+    {
+      "operation": "get_state",
+      "schema": "player.business.interact",
+      "ms": 543.402,
+      "wire_bytes": 62935,
+      "structured_bytes": 23737
+    },
+    {
+      "operation": "get_state",
+      "schema": "player.business.interact",
+      "ms": 11.973,
+      "wire_bytes": 62935,
+      "structured_bytes": 23737
+    },
+    {
+      "operation": "stage_turn",
+      "schema": "player.business.interact",
+      "ms": 495.182,
+      "wire_bytes": 1324,
+      "structured_bytes": 539
+    },
+    {
+      "operation": "get_receipt",
+      "schema": null,
+      "ms": 6.921,
+      "wire_bytes": 345,
+      "structured_bytes": 102
+    },
+    {
+      "operation": "get_receipt",
+      "schema": null,
+      "ms": 7.068,
+      "wire_bytes": 1649,
+      "structured_bytes": 648
+    },
+    {
+      "operation": "get_state",
+      "schema": "economy.interact",
+      "ms": 9.359,
+      "wire_bytes": 57958,
+      "structured_bytes": 21949
+    },
+    {
+      "operation": "stage_turn",
+      "schema": "economy.interact",
+      "ms": 36.226,
+      "wire_bytes": 1182,
+      "structured_bytes": 468
+    },
+    {
+      "operation": "get_receipt",
+      "schema": null,
+      "ms": 4.709,
+      "wire_bytes": 346,
+      "structured_bytes": 102
+    },
+    {
+      "operation": "get_receipt",
+      "schema": null,
+      "ms": 6.665,
+      "wire_bytes": 1184,
+      "structured_bytes": 455
+    },
+    {
+      "operation": "get_state",
+      "schema": "economy.interact",
+      "ms": 7.596,
+      "wire_bytes": 57959,
+      "structured_bytes": 21949
+    },
+    {
+      "operation": "stage_turn",
+      "schema": "economy.interact",
+      "ms": 28.188,
+      "wire_bytes": 1268,
+      "structured_bytes": 505
+    },
+    {
+      "operation": "get_receipt",
+      "schema": null,
+      "ms": 4.106,
+      "wire_bytes": 346,
+      "structured_bytes": 102
+    },
+    {
+      "operation": "get_receipt",
+      "schema": null,
+      "ms": 7.035,
+      "wire_bytes": 1373,
+      "structured_bytes": 535
+    },
+    {
+      "operation": "get_state",
+      "schema": null,
+      "ms": 5.095,
+      "wire_bytes": 47578,
+      "structured_bytes": 18458
+    },
+    {
+      "operation": "get_state",
+      "schema": "world.advance",
+      "ms": 6.304,
+      "wire_bytes": 49214,
+      "structured_bytes": 19064
+    },
+    {
+      "operation": "stage_turn",
+      "schema": "world.advance",
+      "ms": 9.844,
+      "wire_bytes": 1045,
+      "structured_bytes": 410
+    },
+    {
+      "operation": "get_receipt",
+      "schema": null,
+      "ms": 4.957,
+      "wire_bytes": 346,
+      "structured_bytes": 102
+    },
+    {
+      "operation": "get_receipt",
+      "schema": null,
+      "ms": 6.642,
+      "wire_bytes": 874,
+      "structured_bytes": 330
+    },
+    {
+      "operation": "get_state",
+      "schema": null,
+      "ms": 4.958,
+      "wire_bytes": 47814,
+      "structured_bytes": 18575
+    },
+    {
+      "operation": "get_state",
+      "schema": null,
+      "ms": 8.689,
+      "wire_bytes": 47814,
+      "structured_bytes": 18575
+    },
+    {
+      "operation": "get_state",
+      "schema": null,
+      "ms": 5.933,
+      "wire_bytes": 47814,
+      "structured_bytes": 18575
+    },
+    {
+      "operation": "get_state",
+      "schema": "world.advance",
+      "ms": 7.808,
+      "wire_bytes": 49450,
+      "structured_bytes": 19181
+    },
+    {
+      "operation": "stage_turn",
+      "schema": "world.advance",
+      "ms": 9.539,
+      "wire_bytes": 1045,
+      "structured_bytes": 410
+    },
+    {
+      "operation": "get_receipt",
+      "schema": null,
+      "ms": 4.915,
+      "wire_bytes": 346,
+      "structured_bytes": 102
+    },
+    {
+      "operation": "get_receipt",
+      "schema": null,
+      "ms": 4.827,
+      "wire_bytes": 874,
+      "structured_bytes": 330
+    },
+    {
+      "operation": "get_state",
+      "schema": null,
+      "ms": 3.688,
+      "wire_bytes": 47836,
+      "structured_bytes": 18586
+    },
+    {
+      "operation": "get_state",
+      "schema": "world.advance",
+      "ms": 4.223,
+      "wire_bytes": 49472,
+      "structured_bytes": 19192
+    },
+    {
+      "operation": "stage_turn",
+      "schema": "world.advance",
+      "ms": 75.863,
+      "wire_bytes": 1045,
+      "structured_bytes": 410
+    },
+    {
+      "operation": "get_receipt",
+      "schema": null,
+      "ms": 3.53,
+      "wire_bytes": 346,
+      "structured_bytes": 102
+    },
+    {
+      "operation": "get_receipt",
+      "schema": null,
+      "ms": 7.516,
+      "wire_bytes": 874,
+      "structured_bytes": 330
+    },
+    {
+      "operation": "get_state",
+      "schema": null,
+      "ms": 7.341,
+      "wire_bytes": 47834,
+      "structured_bytes": 18585
+    },
+    {
+      "operation": "get_state",
+      "schema": "world.advance",
+      "ms": 7.319,
+      "wire_bytes": 49470,
+      "structured_bytes": 19191
+    },
+    {
+      "operation": "stage_turn",
+      "schema": "world.advance",
+      "ms": 87.449,
+      "wire_bytes": 1045,
+      "structured_bytes": 410
+    },
+    {
+      "operation": "get_receipt",
+      "schema": null,
+      "ms": 5.074,
+      "wire_bytes": 346,
+      "structured_bytes": 102
+    },
+    {
+      "operation": "get_receipt",
+      "schema": null,
+      "ms": 8.225,
+      "wire_bytes": 874,
+      "structured_bytes": 330
+    },
+    {
+      "operation": "get_state",
+      "schema": null,
+      "ms": 10.518,
+      "wire_bytes": 48303,
+      "structured_bytes": 18783
+    },
+    {
+      "operation": "get_state",
+      "schema": "world.advance",
+      "ms": 9.827,
+      "wire_bytes": 49939,
+      "structured_bytes": 19389
+    },
+    {
+      "operation": "stage_turn",
+      "schema": "world.advance",
+      "ms": 38.864,
+      "wire_bytes": 1045,
+      "structured_bytes": 410
+    },
+    {
+      "operation": "get_receipt",
+      "schema": null,
+      "ms": 5.81,
+      "wire_bytes": 346,
+      "structured_bytes": 102
+    },
+    {
+      "operation": "get_receipt",
+      "schema": null,
+      "ms": 5.963,
+      "wire_bytes": 874,
+      "structured_bytes": 330
+    },
+    {
+      "operation": "get_state",
+      "schema": null,
+      "ms": 6.902,
+      "wire_bytes": 48307,
+      "structured_bytes": 18785
+    },
+    {
+      "operation": "get_state",
+      "schema": "world.advance",
+      "ms": 7.441,
+      "wire_bytes": 49943,
+      "structured_bytes": 19391
+    },
+    {
+      "operation": "stage_turn",
+      "schema": "world.advance",
+      "ms": 121.75,
+      "wire_bytes": 1045,
+      "structured_bytes": 410
+    },
+    {
+      "operation": "get_receipt",
+      "schema": null,
+      "ms": 4.497,
+      "wire_bytes": 346,
+      "structured_bytes": 102
+    },
+    {
+      "operation": "get_receipt",
+      "schema": null,
+      "ms": 5.168,
+      "wire_bytes": 876,
+      "structured_bytes": 331
+    },
+    {
+      "operation": "get_state",
+      "schema": null,
+      "ms": 4.404,
+      "wire_bytes": 49339,
+      "structured_bytes": 19192
+    },
+    {
+      "operation": "get_state",
+      "schema": null,
+      "ms": 5.503,
+      "wire_bytes": 49339,
+      "structured_bytes": 19192
+    },
+    {
+      "operation": "get_state",
+      "schema": "player.business.interact",
+      "ms": 9.743,
+      "wire_bytes": 64421,
+      "structured_bytes": 24329
+    },
+    {
+      "operation": "stage_turn",
+      "schema": "player.business.interact",
+      "ms": 63.794,
+      "wire_bytes": 1149,
+      "structured_bytes": 461
+    },
+    {
+      "operation": "get_receipt",
+      "schema": null,
+      "ms": 4.177,
+      "wire_bytes": 346,
+      "structured_bytes": 102
+    },
+    {
+      "operation": "get_receipt",
+      "schema": null,
+      "ms": 6.447,
+      "wire_bytes": 1706,
+      "structured_bytes": 676
+    },
+    {
+      "operation": "get_state",
+      "schema": "player.business.interact",
+      "ms": 7.838,
+      "wire_bytes": 64203,
+      "structured_bytes": 24221
+    },
+    {
+      "operation": "stage_turn",
+      "schema": "player.business.interact",
+      "ms": 69.105,
+      "wire_bytes": 1147,
+      "structured_bytes": 460
+    },
+    {
+      "operation": "get_receipt",
+      "schema": null,
+      "ms": 3.743,
+      "wire_bytes": 346,
+      "structured_bytes": 102
+    },
+    {
+      "operation": "get_receipt",
+      "schema": null,
+      "ms": 6.013,
+      "wire_bytes": 1704,
+      "structured_bytes": 675
+    },
+    {
+      "operation": "get_state",
+      "schema": "player.business.interact",
+      "ms": 8.091,
+      "wire_bytes": 64473,
+      "structured_bytes": 24355
+    },
+    {
+      "operation": "stage_turn",
+      "schema": "player.business.interact",
+      "ms": 189.773,
+      "wire_bytes": 1151,
+      "structured_bytes": 462
+    },
+    {
+      "operation": "get_receipt",
+      "schema": null,
+      "ms": 3.512,
+      "wire_bytes": 346,
+      "structured_bytes": 102
+    },
+    {
+      "operation": "get_receipt",
+      "schema": null,
+      "ms": 5.037,
+      "wire_bytes": 1748,
+      "structured_bytes": 697
+    },
+    {
+      "operation": "get_state",
+      "schema": "actor.move",
+      "ms": 5.183,
+      "wire_bytes": 50057,
+      "structured_bytes": 19217
+    },
+    {
+      "operation": "stage_turn",
+      "schema": "actor.move",
+      "ms": 8.004,
+      "wire_bytes": 1118,
+      "structured_bytes": 440
+    },
+    {
+      "operation": "get_receipt",
+      "schema": null,
+      "ms": 4.176,
+      "wire_bytes": 346,
+      "structured_bytes": 102
+    },
+    {
+      "operation": "get_receipt",
+      "schema": null,
+      "ms": 6.841,
+      "wire_bytes": 1572,
+      "structured_bytes": 602
+    },
+    {
+      "operation": "get_state",
+      "schema": "world.advance",
+      "ms": 6.499,
+      "wire_bytes": 55687,
+      "structured_bytes": 21802
+    },
+    {
+      "operation": "stage_turn",
+      "schema": "world.advance",
+      "ms": 10.347,
+      "wire_bytes": 1047,
+      "structured_bytes": 411
+    },
+    {
+      "operation": "get_receipt",
+      "schema": null,
+      "ms": 4.763,
+      "wire_bytes": 346,
+      "structured_bytes": 102
+    },
+    {
+      "operation": "get_receipt",
+      "schema": null,
+      "ms": 6.425,
+      "wire_bytes": 878,
+      "structured_bytes": 332
+    },
+    {
+      "operation": "get_state",
+      "schema": "player.business.interact",
+      "ms": 8.266,
+      "wire_bytes": 69987,
+      "structured_bytes": 26714
+    },
+    {
+      "operation": "stage_turn",
+      "schema": "player.business.interact",
+      "ms": 19.484,
+      "wire_bytes": 1149,
+      "structured_bytes": 461
+    },
+    {
+      "operation": "get_receipt",
+      "schema": null,
+      "ms": 4.846,
+      "wire_bytes": 346,
+      "structured_bytes": 102
+    },
+    {
+      "operation": "get_receipt",
+      "schema": null,
+      "ms": 5.56,
+      "wire_bytes": 1666,
+      "structured_bytes": 656
+    }
+  ],
+  "approvals": [
+    {
+      "action": "place_commission",
+      "ms": 4170.497
+    },
+    {
+      "action": "quote",
+      "ms": 3015.173
+    },
+    {
+      "action": "buy",
+      "ms": 3617.46
+    },
+    {
+      "action": "world.advance",
+      "ms": 4985.879
+    },
+    {
+      "action": "world.advance",
+      "ms": 3676.886
+    },
+    {
+      "action": "world.advance",
+      "ms": 5531.565
+    },
+    {
+      "action": "world.advance",
+      "ms": 4528.416
+    },
+    {
+      "action": "world.advance",
+      "ms": 6356.622
+    },
+    {
+      "action": "world.advance",
+      "ms": 3688.223
+    },
+    {
+      "action": "prepare_commission",
+      "ms": 3943.072
+    },
+    {
+      "action": "finish_commission",
+      "ms": 3165.026
+    },
+    {
+      "action": "dispatch_commission",
+      "ms": 8540.975
+    },
+    {
+      "action": "actor.move",
+      "ms": 3161.572
+    },
+    {
+      "action": "world.advance",
+      "ms": 3100.793
+    },
+    {
+      "action": "collect_commission",
+      "ms": 3074.2
+    }
+  ],
+  "paid_gp": 8,
+  "status": "collected"
+}

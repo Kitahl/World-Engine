@@ -157,7 +157,7 @@ def runtime_audit() -> dict[str, Any]:
             }
         checks = {
             "dependency_pin": importlib.metadata.version("mapwright") == MAPWRIGHT_VERSION,
-            "schema_26": schema_version == 26 == WorldEngine.SCHEMA_VERSION,
+            "current_schema": schema_version == WorldEngine.SCHEMA_VERSION and schema_version >= 26,
             "validated": valid.get("valid") is True,
             "dry_run": dry.get("passed") is True,
             "promoted": promoted.get("status") == "promoted",

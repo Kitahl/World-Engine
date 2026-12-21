@@ -47,6 +47,23 @@
     "economy_routes": {"type": "array", "items": {"type": "object", "required": ["id", "from_location_id", "to_location_id"]}},
     "economy_supply_links": {"type": "array", "items": {"type": "object", "required": ["id", "source_market_id", "dest_market_id", "route_id", "item_id"]}},
     "settlement_profiles": {"type": "array", "items": {"type": "object", "required": ["location_id"]}},
-    "population_cohorts": {"type": "array", "items": {"type": "object", "required": ["id", "location_id", "count"]}}
+    "population_cohorts": {"type": "array", "items": {"type": "object", "required": ["id", "location_id", "count"]}},
+    "player_discovery_targets": {
+      "type": "array", "maxItems": 200,
+      "items": {
+        "type": "object", "additionalProperties": false,
+        "required": ["id", "location_id", "target_kind", "availability", "actions", "public_title", "public_summary"],
+        "properties": {
+          "id": {"type": "string"}, "location_id": {"type": "string"},
+          "anchor_kind": {"enum": ["npc", "town_service", "spatial_place", "scene_feature"]}, "anchor_id": {"type": "string"},
+          "target_kind": {"enum": ["person", "object", "building", "terrain", "clue", "document"]},
+          "availability": {"enum": ["public", "search_only", "private"]},
+          "actions": {"type": "array", "minItems": 1, "maxItems": 4, "uniqueItems": true, "items": {"enum": ["inspect", "read", "search", "listen"]}},
+          "public_title": {"type": "string", "maxLength": 200}, "public_summary": {"type": "string", "maxLength": 500}, "readable_text": {"type": "string", "maxLength": 4000},
+          "check_policy": {"type": "object", "additionalProperties": false, "properties": {"skill": {"type": "string"}, "dc": {"type": "integer", "minimum": 1, "maximum": 30}}},
+          "linked_fact_id": {"type": "string"}, "belief_status": {"enum": ["believes", "doubts", "rejects", "unknown"]}, "belief_confidence": {"type": "number", "minimum": 0, "maximum": 1}, "claim_kind": {"type": "string", "maxLength": 80}
+        }
+      }
+    }
   }
 }

@@ -11,7 +11,6 @@ import argparse
 import hashlib
 import json
 import platform
-import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -22,8 +21,13 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from scripts import headless_player_v511 as player
+# Match the application process: initialize the private SQLite runtime before
+# any import can bind CPython to the ambient Windows DLL.
 from world_engine import WorldEngine
+
+import sqlite3
+
+from scripts import headless_player_v511 as player
 from world_engine.turn_router import TurnRouter
 
 

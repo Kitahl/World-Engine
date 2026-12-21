@@ -90,7 +90,8 @@ class PopulationV470Tests(unittest.TestCase):
         view = self.e.population_dispatch(
             "public_snapshot", "c", {"location_id": "isolated"}
         )
-        self.assertEqual(0.0, view["settlement"]["population"])
+        self.assertEqual("uninhabited", view["settlement"]["settlement_scale"])
+        self.assertNotIn("population", view["settlement"])
         with self.e._db() as db:
             after = {
                 table: db.execute(f"SELECT COUNT(*) n FROM {table} WHERE campaign_id='c'").fetchone()["n"]
@@ -302,7 +303,11 @@ class PopulationV470Tests(unittest.TestCase):
         result = self.e.advance_world("c", 120, "shortage day")
         self.assertEqual(1.0, result["simulation"]["population_settlements"])
         view = self.e.population_dispatch("public_snapshot", "c", {"location_id": "origin"})
-        self.assertGreaterEqual(view["settlement"]["migration_pressure"], 0.2)
+        self.assertIn(
+            view["settlement"]["migration_outlook"],
+            {"some pressure to leave", "strong pressure to leave", "severe displacement pressure"},
+        )
+        self.assertNotIn("migration_pressure", view["settlement"])
 
     def test_active_environmental_hazard_reduces_safety(self):
         self.e.world_systems_dispatch(
@@ -319,8 +324,8 @@ class PopulationV470Tests(unittest.TestCase):
             },
         )
         view = self.e.population_dispatch("public_snapshot", "c", {"location_id": "origin"})
-        self.assertEqual(1.0, view["settlement"]["hazard"])
-        self.assertLess(view["settlement"]["safety"], 0.5)
+        self.assertEqual("extreme hazard", view["settlement"]["hazard"])
+        self.assertEqual("uneasy", view["settlement"]["safety"])
 
     def test_labor_supply_limits_opt_in_economic_production(self):
         self._settlement("origin")
@@ -404,9 +409,10 @@ class PopulationV470Tests(unittest.TestCase):
         view = self.e.population_dispatch(
             "public_snapshot", "c", {"location_id": "origin"}
         )
-        summary = view["settlement"]["household_summary"]
-        self.assertEqual("aggregate", summary["mode"])
-        self.assertEqual(100.0, summary["persons"])
+        summary = view["settlement"]["households"]
+        self.assertEqual("aggregate", summary["model"])
+        self.assertEqual("village", summary["scale"])
+        self.assertNotIn("persons", summary)
         with self.e._db() as db:
             generated = db.execute("SELECT state_json,status FROM population_households WHERE campaign_id='c' AND location_id='origin'").fetchone()
         self.assertTrue(self.e._loads(generated["state_json"])["generated_aggregate"])
@@ -425,7 +431,7 @@ class PopulationV470Tests(unittest.TestCase):
         self._prepare_migration(linked=True)
         self.e.advance_world("c", 120, "found outpost")
         view = self.e.population_dispatch("public_snapshot", "c", {"location_id": "destination"})
-        self.assertGreater(view["settlement"]["population"], 0)
+        self.assertNotEqual("uninhabited", view["settlement"]["settlement_scale"])
         self.assertNotEqual("empty", view["settlement"]["rank"])
 
     def test_population_inspect_alias_uses_actor_location(self):
@@ -441,14 +447,16 @@ class PopulationV470Tests(unittest.TestCase):
         self.assertEqual("completed", result["status"])
         step = result["steps"][0]
         self.assertEqual("population.inspect", step["capability_id"])
-        self.assertEqual(42.0, step["result"]["settlement"]["population"])
+        self.assertEqual("hamlet", step["result"]["settlement"]["settlement_scale"])
+        self.assertNotIn("population", step["result"]["settlement"])
 
     def test_world_and_compiled_context_project_population(self):
         self.e.world_systems_dispatch(
             "set_population", "c", {"location_id": "origin", "population": 88, "food_capacity": 88}
         )
         world = self.e.get_world_context("c", "origin")
-        self.assertEqual(88.0, world["population"]["settlement"]["population"])
+        self.assertEqual("hamlet", world["population"]["settlement"]["settlement_scale"])
+        self.assertNotIn("population", world["population"]["settlement"])
         compiled = self.e.compile_turn_context(
             "c",
             actor_kind="character",
@@ -471,7 +479,11 @@ class PopulationV470Tests(unittest.TestCase):
         result = self.e.advance_world("c", 120, "separate lifecycles")
         self.assertEqual(0, result["simulation"]["lifecycle"])
         self.assertTrue(self.e.get_npc_lifecycle("c", "elder")["alive"])
-        self.assertEqual(100.0, self.e.population_dispatch("public_snapshot", "c", {"location_id": "origin"})["settlement"]["population"])
+        with self.e._db() as db:
+            exact_population = PopulationKernel(self.e).snapshot_db(
+                db, "c", location_id="origin"
+            )["population_state"]["population"]
+        self.assertEqual(100.0, exact_population)
 
     def test_population_chunk_invariance(self):
         def run(path: Path, chunks: list[int]):
@@ -704,10 +716,26 @@ class PopulationV470Tests(unittest.TestCase):
         )
         self.assertEqual("origin", public["location_id"])
         self.assertNotIn("settlements", public)
-        self.assertEqual(12.0, public["settlement"]["population"])
-        self.assertTrue(public["settlement"]["cohorts"])
+        self.assertEqual("tiny settlement", public["settlement"]["settlement_scale"])
+        self.assertTrue(public["settlement"]["demographics"])
         self.assertTrue(
-            all("id" not in cohort for cohort in public["settlement"]["cohorts"])
+            all("id" not in cohort for cohort in public["settlement"]["demographics"])
+        )
+        self.assertFalse(
+            {
+                "population",
+                "housing_capacity",
+                "water_capacity",
+                "food_capacity",
+                "migration_pressure",
+                "cohorts",
+                "household_summary",
+                "service_gaps",
+            }
+            & public["settlement"].keys()
+        )
+        self.assertTrue(
+            all("count" not in cohort for cohort in public["settlement"]["demographics"])
         )
         self.assertNotIn("barons-assassin-roster", repr(public))
         self.assertNotIn("distant-roster", repr(public))

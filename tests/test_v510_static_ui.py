@@ -236,7 +236,7 @@ class AccessibilityTests(unittest.TestCase):
 
 class ShellIdentityTests(unittest.TestCase):
     def test_release_identity_is_updated(self) -> None:
-        self.assertIn("World Engine 5.5.2 Companion", HTML)
+        self.assertIn("World Engine 5.7.0 Companion", HTML)
         self.assertIn("WE-DESKTOP-5.1.0", HTML)
         self.assertNotIn("World Engine 5.0.1 Companion", HTML)
 
@@ -279,9 +279,12 @@ class ShellIdentityTests(unittest.TestCase):
 
     def test_settings_is_compact_and_routes_to_chatgpt_setup(self) -> None:
         settings = HTML[HTML.index('<dialog id="settings-dialog"'):HTML.index('<dialog id="gpt-setup-dialog"')]
-        for marker in ("ambience-profile", "ambience-volume", "settings-gpt-status", "settings-gpt-setup"):
+        for marker in ("ambience-profile", "ambience-volume", "settings-gpt-status", "settings-gpt-setup",
+                       "pbem-policy-toggle", "pbem-policy-status"):
             self.assertIn(marker, settings)
         self.assertIn("not a local chat client", settings)
+        self.assertIn("normal game rules", settings)
+        self.assertIn("window.pywebview.api.set_pbem_policy", JS)
         self.assertNotIn("forge-button", settings)
         self.assertNotIn("ngrok", settings.lower())
 

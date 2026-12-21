@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 import world_engine_permanent_endpoint as endpoint
 import world_engine_startup as startup
-from scripts import release_verify_v550 as release_verify
+from scripts import release_verify_v570 as release_verify
 
 VALID_TOKEN_A = "2abcdefghijk_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
 VALID_TOKEN_B = "3abcdefghijk_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
@@ -295,6 +295,68 @@ class AutomaticStartupTests(unittest.TestCase):
             self.assertIn("--supervise", text)
             self.assertFalse(result.get("requires_admin", False))
 
+    def test_managed_login_startup_is_removed_and_missing_preference_is_off(self):
+        with tempfile.TemporaryDirectory() as td:
+            temp = Path(td)
+            data = temp / "data"
+            data.mkdir()
+            appdata = temp / "AppData" / "Roaming"
+            startup_dir = (
+                appdata
+                / "Microsoft"
+                / "Windows"
+                / "Start Menu"
+                / "Programs"
+                / "Startup"
+            )
+            startup_dir.mkdir(parents=True)
+            for name in startup.MANAGED_USER_STARTUP_NAMES:
+                (startup_dir / name).write_text("World Engine managed entry\n", encoding="utf-8")
+
+            self.assertFalse(startup.launch_at_login_preference(data))
+            result = startup.remove_combined_user_startup(
+                platform_name="nt", appdata_dir=appdata
+            )
+            self.assertEqual("DISABLED_USER_STARTUP", result["status"])
+            self.assertEqual(3, len(result["removed"]))
+            self.assertTrue(all(not (startup_dir / name).exists() for name in startup.MANAGED_USER_STARTUP_NAMES))
+
+            startup.save_launch_at_login_preference(data, True)
+            self.assertTrue(startup.launch_at_login_preference(data))
+
+    def test_normal_startup_does_not_install_login_entry_or_start_supervisor(self):
+        with tempfile.TemporaryDirectory() as td:
+            temp = Path(td)
+            root = temp / "world-engine"
+            data = temp / "persistent"
+            root.mkdir()
+            (root / "app.py").write_text("", encoding="utf-8")
+            with patch.object(startup, "persistent_data_dir", return_value=data), \
+                 patch.object(startup, "migrate_legacy_data", return_value={"copied": []}), \
+                 patch.object(startup, "auto_migrate_from_previous_install", return_value={"status": "NONE"}), \
+                 patch.object(startup, "install_environment"), \
+                 patch.object(startup, "ensure_launcher_config", return_value=("world-engine-key", False)), \
+                 patch.object(startup, "ensure_runtime_python", return_value=Path("python.exe")), \
+                 patch.object(startup, "register_current_install"), \
+                 patch.object(startup, "start_backend", return_value={"status": "STARTED"}), \
+                 patch.object(startup, "ensure_endpoint_outcome", return_value={"status": "UNAVAILABLE"}), \
+                 patch.object(startup, "remove_combined_user_startup", return_value={"status": "DISABLED"}) as remove, \
+                 patch.object(startup, "install_combined_user_startup") as install, \
+                 patch.object(startup, "start_supervisor_process") as supervisor:
+                result = startup.automatic_startup(
+                    root,
+                    interactive=False,
+                    launch_ui=False,
+                    reveal_setup_artifacts=False,
+                    status=lambda _message: None,
+                )
+
+            remove.assert_called_once_with()
+            install.assert_not_called()
+            supervisor.assert_not_called()
+            self.assertFalse(result["launch_at_login"])
+            self.assertEqual("DISABLED", result["supervisor"]["status"])
+
     def test_automatic_startup_retrieves_key_starts_all_layers_and_writes_receipt(self):
         with tempfile.TemporaryDirectory() as td:
             temp = Path(td)
@@ -325,7 +387,9 @@ class AutomaticStartupTests(unittest.TestCase):
                  patch.object(startup, "clipboard_write", side_effect=lambda value: copied.append(value) or True), \
                  patch.object(startup, "reveal_file", return_value=True), \
                  patch.object(startup, "launch_launcher"):
-                result = startup.automatic_startup(root, status=logs.append)
+                result = startup.automatic_startup(
+                    root, launch_at_login=True, status=logs.append
+                )
             config = json.loads((data / "launcher_config.json").read_text(encoding="utf-8"))
             self.assertEqual("PASS", result["status"])
             self.assertEqual(config["api_key"], copied[0])
@@ -333,6 +397,8 @@ class AutomaticStartupTests(unittest.TestCase):
             self.assertEqual(f"World Engine {startup.VERSION} automatic startup", config["created_by"])
             endpoint_call.assert_called_once()
             supervisor.assert_called_once()
+            self.assertTrue(result["launch_at_login"])
+            self.assertTrue((data / startup.STARTUP_PREFERENCES).is_file())
             self.assertTrue((data / "last_startup_result.json").is_file())
             self.assertTrue((data / "GPT_ACTION_SETUP_READY.txt").is_file())
             self.assertTrue(result["api_key_copied_to_clipboard"])
@@ -384,7 +450,7 @@ class AutomaticStartupTests(unittest.TestCase):
     def test_release_verifier_audits_active_release_instructions(self):
         result = release_verify.identity_audit()
         self.assertTrue(result["passed"])
-        self.assertEqual("5.5.2", result["release"])
+        self.assertEqual("5.7.0", result["release"])
         self.assertEqual([], result["missing_files"])
         self.assertTrue(result["checks"]["active_instruction"])
         self.assertEqual(64, len(result["instruction_sha256"]))
@@ -412,7 +478,7 @@ class AutomaticStartupTests(unittest.TestCase):
         self.assertTrue((root / "INSTALL_PERMANENT_ENDPOINT_V399.py").is_file())
         self.assertIn(r".venv\Scripts\python.exe", companion)
         self.assertNotRegex(companion, r"(?mi)^python\s+scripts\\companion_worker\.py")
-        self.assertIn("World Engine 5.5.2", default_endpoint)
+        self.assertIn("World Engine 5.7.0", default_endpoint)
         self.assertIn("World Engine 5.3.2 permanent endpoint installer", legacy_installer)
 
 

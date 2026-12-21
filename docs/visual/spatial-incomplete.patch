@@ -1,0 +1,116 @@
+--- a/PLAYER_SOURCE_FILES.txt
++++ b/PLAYER_SOURCE_FILES.txt
+@@ -1086,5 +1086,6 @@
+ scripts/build_visual_client.py
+ scripts/visual_preflight.py
+ standalone_glyphs.py
++standalone_spatial.py
+ standalone_map.py
+ tests/test_visual_map.py
+--- a/standalone_map.py
++++ b/standalone_map.py
+@@ -16,6 +16,8 @@
+         self.timer = self.resize = None
+         self.motion = True
+         self.state = None
++        self.geometry_data = {}
++        self.layer = "schematic"
+         self.targets = []
+         self.generation = self.frame = 0
+         self.focused = -1
+@@ -39,6 +41,7 @@
+         self.story_button.pack(side="right")
+         self.effects = button(line, "Motion on", self.toggle_motion)
+         self.effects.pack(side="right", padx=3)
++        self.layers = button(line, "Region", self.switch_layer)
+         button(line, "Actions", owner._scene_actions).pack(side="right")
+         button(line, "Find  ↵", owner._suggest).pack(side="right", padx=4)
+         self.entry = tk.Entry(line, textvariable=owner.request_text, fg=PAPER, bg=PANEL,
+@@ -118,6 +121,9 @@
+         self.timer = self.resize = None
+         self.dismiss(False)
+         self.place_forget()
++        self.layers.pack_forget()
++        self.geometry_data = {}
++        self.layer = "schematic"
+         self.state = None
+         self.targets = []
+         self.focused = -1
+@@ -140,6 +146,25 @@
+         self.message()
+         self.draw()
+         self.animate()
++        if not is_demo_state(state) and not state.get("creature") and not state.get("watch_hold"):
++            snapshot = self.state
++            def loaded(data):
++                if self.active and self.state is snapshot and self.owner.view == snapshot and data:
++                    self.geometry_data = data
++                    self.layer = "local" if data.get("local") else "regional"
++                    if data.get("local") and data.get("regional"):
++                        self.layers.configure(text="Region")
++                        self.layers.pack(side="right", before=self.effects)
++                    self.redraw()
++            self.owner._submit(lambda: self.owner.session.map_geometry(snapshot), loaded)
++
++    def switch_layer(self):
++        other = "regional" if self.layer == "local" else "local"
++        if self.active and self.geometry_data.get(other):
++            self.layer = other
++            self.layers.configure(text="Town" if other == "regional" else "Region")
++            self.redraw()
++            self.canvas.focus_set()
+ 
+     def message(self):
+         if self.active:
+@@ -199,7 +224,10 @@
+             self.oy = (h-self.dy*self.rows)//2
+             self.message()
+         try:
+-            runs, self.targets = render(self.state, self.cols, self.rows, self.frame)
++            source = self.state
++            if self.geometry_data:
++                source = dict(source, _geometry=self.geometry_data, _layer=self.layer)
++            runs, self.targets = render(source, self.cols, self.rows, self.frame)
+         except Exception:
+             self.stop()
+             self.owner.status.set("Map unavailable. Continue in Story.")
+@@ -224,7 +252,7 @@
+         weather = (self.state.get("weather") or {}).get("condition","")
+         c.delete("hud")
+         for at,label,anchor in [(18,self.state.get("location","")[:28],"nw"),
+-                                (w-18,"  ·  ".join(filter(None,[clock,weather,"" if is_demo_state(self.state) else "Schematic"])),"ne")]:
++                                (w-18,"  ·  ".join(filter(None,[clock,weather,"" if is_demo_state(self.state) else self.layer.title()])),"ne")]:
+             t = c.create_text(at,9,text=label,anchor=anchor,font=self.hud,fill=PAPER,tags="hud")
+             l,u,r,b = c.bbox(t)
+             box = c.create_rectangle(l-8,u-4,r+8,b+4,outline=GOLD,fill=INK,tags="hud")
+--- a/player_entry.py
++++ b/player_entry.py
+@@ -33,7 +33,17 @@
+                 state = player.new_game("River", "River town", "Scout")
+                 win._show_state(state)
+                 win._toggle_map()
++                deadline = time.monotonic() + 45
++                while win.future is not None and time.monotonic() < deadline:
++                    root.update()
++                    time.sleep(.015)
+                 root.update()
++                if win.map_view.layer != "local":
++                    raise RuntimeError("Missing settlement")
++                win.map_view.switch_layer()
++                root.update()
++                if win.map_view.layer != "regional":
++                    raise RuntimeError("Missing atlas")
+                 if not win.map_view.active or not win.map_view.pool or not win.map_view.targets:
+                     raise RuntimeError("Missing map")
+             except Exception:
+--- a/scripts/package_local_player.py
++++ b/scripts/package_local_player.py
+@@ -26,6 +26,8 @@
+     archive = CArchiveReader(str(compiled / executable)).open_embedded_archive("PYZ.pyz")
+     for module, marker in (
+         ("standalone_map", b"Lamplight"),
++        ("standalone_map", b"switch_layer"),
++        ("standalone_player", b"map_geometry"),
+         ("standalone_player", b"watch_step"),
+         ("standalone_window", b"_start_watch"),
+         ("stdio_server", b"bridge"),

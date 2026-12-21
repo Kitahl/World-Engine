@@ -80,7 +80,7 @@ class PublicEconomyPopulationApiTests(unittest.TestCase):
                             "market_id": "shop",
                             "item_id": "bread",
                             "qty": 1,
-                            "transaction_key": "caller-replay-key",
+
                         },
                     }
                 ],
@@ -93,16 +93,19 @@ class PublicEconomyPopulationApiTests(unittest.TestCase):
         self.assertEqual("completed", body["status"])
         self.assertEqual("economy.interact", step["capability_id"])
         self.assertEqual("hero", step["result"]["actor_id"])
-        self.assertEqual("PBEM_ECONOMY_INTERACTION_ACTOR_BOUND", step["pbem"]["code"])
+        self.assertTrue(body["public_boundary_enforced"])
+        self.assertEqual([], body["action_boundary"]["rejections"])
+        self.assertFalse(body["pbem"]["enforced"])
+        self.assertEqual([], body["pbem"]["decisions"])
         self.assertEqual(10, step["action_time"]["applied_minutes"])
         with self.api.engine._db() as db:
             transaction = db.execute(
                 "SELECT tx_key,actor_kind,actor_id FROM economy_transactions WHERE campaign_id='c'"
             ).fetchone()
         self.assertEqual(("character", "hero"), (transaction["actor_kind"], transaction["actor_id"]))
-        self.assertNotEqual("caller-replay-key", transaction["tx_key"])
+        self.assertTrue(transaction["tx_key"].startswith("wetp:"))
 
-    def test_public_market_identity_override_is_rejected_by_pbem(self) -> None:
+    def test_public_market_identity_override_is_rejected_by_schema(self) -> None:
         self._seed_local_market()
         response = self.client.post(
             "/api/turn",
@@ -124,17 +127,25 @@ class PublicEconomyPopulationApiTests(unittest.TestCase):
             },
         )
 
-        self.assertEqual(200, response.status_code, response.text)
-        step = response.json()["steps"][0]
-        self.assertEqual("rejected_by_pbem", step["status"])
-        self.assertEqual("PBEM_ACTOR_SCOPE_MISMATCH", step["pbem"]["code"])
+        self.assertEqual(422, response.status_code, response.text)
+        self.assertEqual(
+            {
+                "code": "ACTION_SCHEMA_INVALID",
+                "stage": "schema",
+                "retryable": False,
+                "field": "buy.actor_id",
+                "intent_id": "intent_1",
+                "recovery": {"action": "correct_request_from_current_contract"},
+            },
+            response.json()["detail"],
+        )
         with self.api.engine._db() as db:
             count = db.execute(
                 "SELECT COUNT(*) FROM economy_transactions WHERE campaign_id='c'"
             ).fetchone()[0]
         self.assertEqual(0, count)
 
-    def test_public_population_alias_uses_actor_location_when_remote_location_is_requested(self) -> None:
+    def test_public_population_alias_rejects_explicit_remote_location(self) -> None:
         self.api.engine.world_systems_dispatch(
             "set_population", "c", {"location_id": "a", "population": 42, "food_capacity": 42}
         )
@@ -157,11 +168,30 @@ class PublicEconomyPopulationApiTests(unittest.TestCase):
         self.assertEqual(200, response.status_code, response.text)
         body = response.json()
         step = body["steps"][0]
-        self.assertEqual("completed", body["status"])
+        self.assertEqual("failed", body["status"])
         self.assertEqual("population.inspect", step["capability_id"])
-        self.assertEqual(42.0, step["result"]["settlement"]["population"])
-        self.assertEqual("PBEM_POPULATION_INSPECTION_ACTOR_LOCAL", step["pbem"]["code"])
-        self.assertTrue(step["pbem"]["audit"]["stripped_location_override"])
+        self.assertEqual("rejected_by_action_boundary", step["status"])
+        self.assertNotIn("result", step)
+        self.assertEqual(
+            {
+                "code": "ACTION_REFERENCE_NOT_AVAILABLE",
+                "stage": "availability",
+                "retryable": True,
+                "recovery": {"action": "refresh_authorized_state_and_replan"},
+            },
+            step["error"],
+        )
+        self.assertTrue(body["public_boundary_enforced"])
+        self.assertFalse(body["pbem"]["enforced"])
+        self.assertEqual([], body["pbem"]["decisions"])
+        self.assertEqual(
+            [{
+                "intent_id": "intent_1",
+                "capability_id": "population.inspect",
+                "error": step["error"],
+            }],
+            body["action_boundary"]["rejections"],
+        )
 
 
 if __name__ == "__main__":

@@ -218,6 +218,16 @@ def apply_succession(
         (campaign_id, dead_npc_id),
     ).fetchall()
     for faction in leader_rows:
+        from .political_succession import PoliticalSuccessionKernel
+
+        if PoliticalSuccessionKernel(engine).reconcile_faction_leader_death_db(
+            db, campaign_id, str(faction["id"]), dead_npc_id,
+            revision=revision, world_time=world_time,
+        ) is not None:
+            # Government role and faction authority must share one transition.
+            # The organization death cascade settles both; property inheritance
+            # above remains owned by this layer.
+            continue
         faction_successor = choose_successor(db, campaign_id, dead_npc_id, faction_id=faction["id"])
         db.execute(
             "UPDATE factions SET leader_id=?,updated_at=? WHERE campaign_id=? AND id=?",
@@ -407,12 +417,17 @@ class WorldLayerKernel:
             dematerialized: list[str] = []
             try:
                 npc_rows = db.execute(
-                    """SELECT n.id FROM scene_entities se JOIN npcs n ON n.campaign_id=se.campaign_id AND n.id=se.actor_id
+                    """SELECT n.id,n.stats_json FROM scene_entities se JOIN npcs n ON n.campaign_id=se.campaign_id AND n.id=se.actor_id
                        WHERE se.campaign_id=? AND se.scene_id=? AND se.actor_kind='npc' AND n.materialized=1 ORDER BY n.id""",
                     (campaign_id, scene_id),
                 ).fetchall()
                 for nr in npc_rows:
                     npc_id = str(nr["id"])
+                    # An explicitly withdrawn cohort member cannot be silently
+                    # deleted: v1 retains that named identity instead of guessing
+                    # a lossless return-to-cohort conversion.
+                    if "population_embedding" in self.e._loads(nr["stats_json"] or "{}"):
+                        continue
                     locked = db.execute("SELECT 1 FROM canon_locks WHERE campaign_id=? AND object_kind='npc' AND object_id=?", (campaign_id, npc_id)).fetchone()
                     used_event = db.execute("SELECT 1 FROM events WHERE campaign_id=? AND (actor_id=? OR target_id=?) LIMIT 1", (campaign_id, npc_id, npc_id)).fetchone()
                     used_rel = db.execute("SELECT 1 FROM relationships WHERE campaign_id=? AND (source_id=? OR target_id=?) LIMIT 1", (campaign_id, npc_id, npc_id)).fetchone()

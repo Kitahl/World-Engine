@@ -52,6 +52,21 @@ class ApiTests(unittest.TestCase):
         self.assertNotIn("setVisualPreferences", operation_ids)
         self.assertNotIn("generateNpcPortrait", operation_ids)
 
+    def test_public_action_schema_is_importable_and_not_an_action(self):
+        with patch.object(self.api, "load_json", return_value={}):
+            response = self.client.get("/action-schema.json")
+        self.assertEqual(200, response.status_code, response.text)
+        body = response.json()
+        self.assertEqual("http://testserver", body["servers"][0]["url"])
+        self.assertRegex(body["x-world-engine-action-schema-sha256"], r"^[0-9a-f]{64}$")
+        operation_ids = {
+            operation.get("operationId")
+            for path in body["paths"].values()
+            for operation in path.values()
+            if isinstance(operation, dict)
+        }
+        self.assertNotIn("publicActionSchema", operation_ids)
+
     def test_publish_presentation_rejects_model_owned_extension_fields(self):
         response = self.client.post(
             "/api/presentation",
@@ -204,7 +219,7 @@ class ApiTests(unittest.TestCase):
                 "player_text": "Check the empty road.",
                 "mode": "execute",
                 "idempotency_key": "http-whole-response-canary",
-                "intents": [{"type": "check", "parameters": {"modifier": 0, "dc": 10}}],
+                "intents": [{"type": "check", "parameters": {"ability": "wis", "dc": 10}}],
             },
         )
         self.assertEqual(200, response.status_code, response.text)
@@ -213,6 +228,10 @@ class ApiTests(unittest.TestCase):
         self.assertNotIn("context_packet", response.text)
         body = response.json()
         self.assertIn("_narrative_render_packet", body)
+        self.assertEqual(
+            {"freshness": "fresh", "backlog_remaining": False, "bounded": True},
+            body["quest_projection_freshness"],
+        )
     def test_key_error_http_body_does_not_reflect_resource_identifier(self):
         marker = "PRIVATE-MISSING-RESOURCE-CANARY"
         response = self.client.get(
@@ -302,16 +321,55 @@ class ApiTests(unittest.TestCase):
     def test_image_cue_roundtrip_via_api(self):
         loc = {"campaign_id": "api-campaign", "location_id": "Gate", "name": "North Gate", "region": "Frontier", "description": "A storm-beaten stone gate.", "tags": ["fortified"]}
         self.client.post("/api/setup/location", headers=self.headers, json=loc)
+        self.api.engine.upsert_character("api-campaign", "hero", "Hero", location="Gate")
+        self.api.engine.ensure_save_slot_for_campaign("api-campaign", active_character_id="hero")
         cue = self.client.post("/api/visual/cue", headers=self.headers, json={"campaign_id": "api-campaign", "trigger_type": "new_location", "location_id": "Gate", "scene_key": "api:test:image-cue-roundtrip:gate", "force": True})
         self.assertEqual(200, cue.status_code, cue.text)
         body = cue.json()
         self.assertTrue(body["should_generate"])
         rec = self.client.post("/api/visual/record", headers=self.headers, json={
-            "campaign_id": "api-campaign", "trigger_type": "new_location", "scene_key": body["scene_key"], "title": body["title"], "prompt": body["prompt"], "aspect_ratio": body["aspect_ratio"], "location_id": "Gate"
+            "campaign_id": "api-campaign", "trigger_type": "new_location", "scene_key": body["scene_key"],
+            "title": body["title"], "prompt": body["prompt"], "aspect_ratio": body["aspect_ratio"],
+            "location_id": "Gate", "visual_context": body["visual_context"],
+            "set_as_primary_reference": body["set_as_primary_reference"], "cue_token": body["cue_token"],
+            "observed_title": "North Gate at Dawn",
         })
         self.assertEqual(200, rec.status_code, rec.text)
+        self.assertEqual(
+            "subject_metadata_match",
+            rec.json()["visual_context"]["content_validation"]["status"],
+        )
         again = self.client.post("/api/visual/cue", headers=self.headers, json={"campaign_id": "api-campaign", "trigger_type": "new_location", "location_id": "Gate", "scene_key": "api:test:image-cue-roundtrip:gate"})
         self.assertFalse(again.json()["should_generate"])
+
+    def test_image_record_rejects_unrelated_native_result_and_bad_token(self):
+        loc = {"campaign_id": "api-campaign", "location_id": "ImageGate", "name": "Image Gate", "region": "Frontier", "description": "A distinct gate.", "tags": ["fortified"]}
+        self.client.post("/api/setup/location", headers=self.headers, json=loc)
+        self.api.engine.upsert_character("api-campaign", "hero", "Hero", location="ImageGate")
+        self.api.engine.ensure_save_slot_for_campaign("api-campaign", active_character_id="hero")
+        cue = self.client.post(
+            "/api/visual/cue", headers=self.headers,
+            json={"campaign_id": "api-campaign", "trigger_type": "new_location", "location_id": "ImageGate", "scene_key": "api:test:image-mismatch", "force": True},
+        )
+        self.assertEqual(200, cue.status_code, cue.text)
+        body = cue.json()
+        payload = {
+            "campaign_id": "api-campaign", "trigger_type": "new_location", "scene_key": body["scene_key"],
+            "title": body["title"], "prompt": body["prompt"], "aspect_ratio": body["aspect_ratio"],
+            "location_id": "ImageGate", "visual_context": body["visual_context"],
+            "set_as_primary_reference": body["set_as_primary_reference"], "cue_token": body["cue_token"],
+            "observed_title": "Dawn at an Unrelated River City",
+        }
+        mismatch = self.client.post("/api/visual/record", headers=self.headers, json=payload)
+        self.assertEqual(422, mismatch.status_code, mismatch.text)
+        self.assertEqual("IMAGE_OBSERVED_SUBJECT_MISMATCH", mismatch.json()["detail"]["code"])
+        self.assertIsNone(self.api.engine._get_image_generation("api-campaign", "new_location", body["scene_key"]))
+
+        payload["observed_title"] = "Image Gate in Morning Light"
+        payload["cue_token"] = "0" * 64
+        tampered = self.client.post("/api/visual/record", headers=self.headers, json=payload)
+        self.assertEqual(422, tampered.status_code, tampered.text)
+        self.assertEqual("IMAGE_CUE_TOKEN_INVALID", tampered.json()["detail"]["code"])
 
 
     def test_visual_profile_and_internal_state_api(self):
@@ -467,6 +525,8 @@ def _v392_test_auto_directives_and_receipts(self):
 
 def _v392_test_decision_after_image_api(self):
     cid = "api-v392-choice"
+    self.api.engine.upsert_character(cid, "hero", "Hero", location="gate")
+    self.api.engine.ensure_save_slot_for_campaign(cid, active_character_id="hero")
     self.client.post("/api/setup/location", headers=self.headers, json={"campaign_id":cid,"location_id":"gate","name":"Gate","region":"r","description":"A sealed gate."})
     cue = self.client.post("/api/visual/cue", headers=self.headers, json={
         "campaign_id":cid,"trigger_type":"event_choice","location_id":"gate","scene_key":"decision:rev1",

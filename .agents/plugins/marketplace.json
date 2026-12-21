@@ -1,0 +1,20 @@
+{
+  "name": "world-engine-local",
+  "interface": {
+    "displayName": "World Engine Local"
+  },
+  "plugins": [
+    {
+      "name": "world-engine-desktop",
+      "source": {
+        "source": "local",
+        "path": "./plugins/world-engine-desktop"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Productivity"
+    }
+  ]
+}

@@ -14,14 +14,14 @@ import hashlib
 import json
 import math
 import os
-import re
 import random
+import re
 import secrets
 import sys
-import time
 import tempfile
-from collections.abc import Iterator, Mapping, Sequence
 import threading
+import time
+from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
@@ -31,12 +31,23 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from world_engine import WorldEngine
-from world_engine.action_time import (
-    ActionTimeError,
-    STANDARD_PLAYER_TIME_ADVANCE_MAX_MINUTES,
-    public_action_time_policy,
+from world_engine.action_contracts import (
+    ACTION_CONTRACT_VERSION,
+    PUBLIC_ACTION_CAPABILITIES,
+    action_input_schema,
+    validate_action,
 )
+from world_engine.action_errors import ActionContractError
+from world_engine.action_time import ActionTimeError, public_action_time_policy
+from world_engine.agency import AgencyKernel
+from world_engine.civilization_defaults import new_game_civilization
 from world_engine.desktop import DesktopProjectionKernel
+from world_engine.item_defaults import new_game_items
+from world_engine.living_defaults import new_game_demographics, new_game_employment
+from world_engine.public_turn_contract import (
+    PUBLIC_TURN_ALIAS_TO_ACTION,
+    PUBLIC_TURN_ALIAS_TO_CAPABILITY,
+)
 
 ADAPTER_VERSION = "WE-HEADLESS-PLAYER-5.1.1"
 SESSION_VERSION = 1
@@ -58,39 +69,19 @@ DEFAULT_CONFIG: dict[str, int] = {
     "quest_count": 1,
 }
 
-# This is intentionally narrower than the engine manifest.  AUTHOR operations,
-# direct consequence writers, raw event commits, legacy caller-authored attacks,
-# state/config editors, and presentation/admin controls are absent by structure.
+# This surface stays intentionally narrower than the engine manifest. Its names
+# are the shared public aliases that also have a confined-player time policy;
+# authoring, direct consequence writers, and admin controls remain absent by
+# positive construction rather than a second capability routing table.
+_PLAYER_TIME_POLICY = public_action_time_policy()
 PLAYER_INTENT_CAPABILITIES: dict[str, str] = {
-    "advance_time": "world.advance",
-    "buy": "economy.interact",
-    "census": "population.inspect",
-    "check": "rules.check",
-    "community": "population.inspect",
-    "demography": "population.inspect",
-    "dialogue": "npc.dialogue.context",
-    "douse": "environment.interact",
-    "economy": "economy.interact",
-    "environment": "environment.interact",
-    "extinguish": "environment.interact",
-    "ignite": "environment.interact",
-    "interact": "npc.dialogue.context",
-    "market": "economy.interact",
-    "move": "actor.move",
-    "population": "population.inspect",
-    "quote": "economy.interact",
-    "route": "space.route",
-    "rules": "rules.generic",
-    "sell": "economy.interact",
-    "settlement": "population.inspect",
-    "shop": "economy.interact",
-    "talk": "npc.dialogue.context",
-    "trade": "economy.interact",
-    "travel": "actor.move",
+    alias: PUBLIC_TURN_ALIAS_TO_CAPABILITY[alias]
+    for alias in _PLAYER_TIME_POLICY["baselines"]
+    if (
+        alias in PUBLIC_TURN_ALIAS_TO_CAPABILITY
+        and PUBLIC_TURN_ALIAS_TO_CAPABILITY[alias] in PUBLIC_ACTION_CAPABILITIES
+    )
 }
-PLAYER_RULE_OPERATIONS = frozenset(
-    {"resolve_activity", "move", "rest", "death_save", "list_effects", "get_actor_rules"}
-)
 PLAYER_OBSERVATION_FIELDS = (
     "schema",
     "campaign_id",
@@ -137,6 +128,7 @@ TURN_FIELDS = (
     "turn_record_status",
     "retry_blocked",
     "recovery_required",
+    "public_boundary_enforced",
 )
 MECHANICAL_RESULT_FIELDS = frozenset(
     {"success", "roll", "total", "dc", "modifier", "mode", "status", "damage_applied"}
@@ -150,11 +142,43 @@ PRIVATE_BELIEF_PREFIX = "WE511_PRIVATE_BELIEF_CANARY_"
 class PlayerError(Exception):
     """A typed, non-secret error suitable for the player stdout boundary."""
 
-    def __init__(self, code: str, message: str, *, retryable: bool = False) -> None:
+    def __init__(
+        self,
+        code: str,
+        message: str,
+        *,
+        retryable: bool = False,
+        detail: Mapping[str, Any] | None = None,
+    ) -> None:
         super().__init__(message)
         self.code = code
         self.message = message
         self.retryable = retryable
+        self.detail = dict(detail or {})
+
+
+def _player_contract_error(
+    exc: ActionContractError, *, intent_id: str | None = None
+) -> PlayerError:
+    """Translate only the shared, player-safe contract envelope."""
+
+    detail = exc.public_detail()
+    if intent_id is not None and "intent_id" not in detail:
+        detail["intent_id"] = intent_id
+    message = {
+        "schema": "Intent parameters do not match the current public action contract.",
+        "dependency": "Intent dependencies do not form a valid public action plan.",
+        "revision": "Observation is stale; observe again before acting.",
+        "availability": "The requested action is not available in the current authorized state.",
+        "authorization": "The requested action is not authorized for this player.",
+        "feasibility": "The requested action is not currently feasible.",
+    }.get(str(detail.get("stage")), "The public action was rejected.")
+    return PlayerError(
+        str(detail["code"]),
+        message,
+        retryable=bool(detail.get("retryable")),
+        detail=detail,
+    )
 
 
 class _Parser(argparse.ArgumentParser):
@@ -236,33 +260,36 @@ def _normalize_intent(value: Mapping[str, Any], index: int) -> dict[str, Any]:
             "Intent contains a field outside the player action contract.",
         )
     intent_type = str(value.get("type") or "").strip().lower()
+    parameters = value.get("parameters", {})
+    if not isinstance(parameters, dict):
+        raise PlayerError("PLAYER_PARAMETERS_INVALID", "Intent parameters must be a JSON object.")
     capability = PLAYER_INTENT_CAPABILITIES.get(intent_type)
     if capability is None:
         raise PlayerError(
             "PLAYER_INTENT_NOT_ALLOWED",
             "That intent is not available on the confined player surface.",
         )
-    parameters = value.get("parameters", {})
-    if not isinstance(parameters, dict):
-        raise PlayerError("PLAYER_PARAMETERS_INVALID", "Intent parameters must be a JSON object.")
-    if capability == "rules.generic":
-        operation = str(parameters.get("operation") or "").strip().lower()
-        if operation not in PLAYER_RULE_OPERATIONS:
-            raise PlayerError(
-                "PLAYER_RULE_OPERATION_NOT_ALLOWED",
-                "That rules operation is not available on the confined player surface.",
-            )
-    if capability == "economy.interact" and any(
-        key in parameters
-        for key in ("actor_kind", "actor_id", "owner_kind", "owner_id", "transaction_key", "idempotency_key")
-    ):
-        raise PlayerError(
-            "PLAYER_IDENTITY_OVERRIDE_FORBIDDEN",
-            "Player market actions may not supply identity or replay authority.",
-        )
     intent_id = str(value.get("intent_id") or f"intent_{index}").strip()
     if not _ID_RE.fullmatch(intent_id):
         raise PlayerError("PLAYER_INTENT_ID_INVALID", "Intent ID is invalid.")
+
+    # Validate the server-effective shape without changing the submitted alias
+    # payload. TurnRouter remains the one authority that applies defaults.
+    effective_parameters = dict(parameters)
+    implied_action = PUBLIC_TURN_ALIAS_TO_ACTION.get(intent_type)
+    if implied_action is not None:
+        supplied_action = effective_parameters.get("action")
+        if supplied_action is not None and supplied_action != implied_action:
+            raise _player_contract_error(
+                ActionContractError("ACTION_SCHEMA_INVALID", field="action"),
+                intent_id=intent_id,
+            )
+        effective_parameters["action"] = implied_action
+    try:
+        validate_action(capability, effective_parameters)
+    except ActionContractError as exc:
+        raise _player_contract_error(exc, intent_id=intent_id) from None
+
     normalized: dict[str, Any] = {
         "intent_id": intent_id,
         "type": intent_type,
@@ -272,7 +299,7 @@ def _normalize_intent(value: Mapping[str, Any], index: int) -> dict[str, Any]:
     if "estimated_minutes" in value:
         estimate = value["estimated_minutes"]
         if isinstance(estimate, bool) or not isinstance(estimate, int):
-            raise PlayerError("ACTION_TIME_ESTIMATE_INVALID", "estimated_minutes must be an integer.")
+            raise PlayerError("ACTION_ESTIMATED_TIME_INVALID", "estimated_minutes must be an integer.")
         normalized["estimated_minutes"] = estimate
     for name in ("depends_on", "requires_success_of"):
         refs = value.get(name, [])
@@ -292,6 +319,11 @@ def _normalize_intent(value: Mapping[str, Any], index: int) -> dict[str, Any]:
         normalized["optional"] = bool(value["optional"])
     return normalized
 
+
+def _engine_intent(normalized: Mapping[str, Any]) -> dict[str, Any]:
+    """Keep the public alias authoritative when crossing into TurnRouter."""
+
+    return {key: value for key, value in normalized.items() if key != "capability"}
 
 def _session_dir(raw: Path) -> Path:
     if not str(raw).strip():
@@ -448,6 +480,33 @@ def _observation(engine: WorldEngine, metadata: Mapping[str, Any]) -> dict[str, 
         str(metadata["character_id"]),
     ).snapshot()
     observation = {key: raw[key] for key in PLAYER_OBSERVATION_FIELDS if key in raw}
+    # The confined text player needs known coordinates/routes, not tens of
+    # thousands of SVG characters intended for the graphical Companion.
+    # Keep the already-authorized map metadata and declare omitted artwork.
+    world_map = observation.get("world_map")
+    if isinstance(world_map, dict) and isinstance(world_map.get("spatial"), dict):
+        spatial = world_map["spatial"]
+        map_metadata = {key: value for key, value in spatial.items() if key not in {"regional_svg", "local_svg"}}
+        for layer in ("regional", "selected_local"):
+            if isinstance(map_metadata.get(layer), dict):
+                map_metadata[layer] = {key: value for key, value in map_metadata[layer].items() if key != "svg_text"}
+        observation["world_map"] = {**world_map, "spatial": {
+            **map_metadata,
+            "artwork_omitted": True,
+            "artwork_surface": "Companion Map",
+        }}
+    # Desktop's generic closed projection intentionally carries only stable
+    # affordance identity. The confined player contract additionally needs the
+    # exact server-reviewed invocation and authored elapsed cost so a listed
+    # affordance is actionable without guessing a dialogue shape.
+    observation["agency"] = AgencyKernel(engine).public_snapshot(
+        str(metadata["campaign_id"]),
+        "character",
+        str(metadata["character_id"]),
+    )
+    observation["projection_sha256"] = _fingerprint({
+        key: value for key, value in observation.items() if key != "projection_sha256"
+    })
     campaign = observation.get("campaign")
     if not isinstance(campaign, dict) or observation.get("projection_sequence") != campaign.get("revision"):
         raise PlayerError("OBSERVATION_REVISION_MISMATCH", "Player observation is not revision-coherent.")
@@ -466,30 +525,68 @@ def _session_public(metadata: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
-def _allowed_intents_public() -> dict[str, Any]:
-    return {
+def _allowed_intents_public(
+    engine: WorldEngine | None = None,
+    campaign_id: str | None = None,
+) -> dict[str, Any]:
+    capability_ids = sorted(set(PLAYER_INTENT_CAPABILITIES.values()))
+    schemas = {
+        capability_id: action_input_schema(capability_id)
+        for capability_id in capability_ids
+    }
+    alias_defaults = {
+        alias: {"action": action}
+        for alias, action in PUBLIC_TURN_ALIAS_TO_ACTION.items()
+        if alias in PLAYER_INTENT_CAPABILITIES
+    }
+    minutes_schema = schemas["world.advance"]["properties"]["minutes"]
+    result = {
         "types": dict(sorted(PLAYER_INTENT_CAPABILITIES.items())),
-        "rules_operations": sorted(PLAYER_RULE_OPERATIONS),
+        "action_contract_version": ACTION_CONTRACT_VERSION,
+        "input_schemas": schemas,
+        "alias_defaults": dict(sorted(alias_defaults.items())),
         "constraints": {
             "advance_time": {
                 "required_parameters": ["minutes"],
-                "minutes": {"type": "integer", "minimum": 0, "maximum": STANDARD_PLAYER_TIME_ADVANCE_MAX_MINUTES},
+                "minutes": {
+                    key: minutes_schema[key]
+                    for key in ("type", "minimum", "maximum")
+                },
                 "server_forced": {"simulate": True},
-                "ignored_player_overrides": ["weather", "season", "simulate"],
+                "forbidden_player_overrides": ["weather", "season", "simulate"],
             },
         },
         "time_policy": public_action_time_policy(),
         "contract": {
+            "version": ACTION_CONTRACT_VERSION,
             "intent": {
                 "type": "required",
-                "parameters": "object",
+                "parameters": "must match input_schemas[types[type]]",
                 "intent_id": "optional",
                 "estimated_minutes": "optional integer routing metadata",
             },
-            "act_requires": ["text", "intent_json", "expected_revision", "idempotency_key"],
+            "unknown_parameter_fields": "forbidden",
+            "actor_identity": (
+                "derived from the session; caller actor/owner overrides are forbidden"
+            ),
+            "alias_action_defaults": (
+                "injected by the server and rejected on conflict"
+            ),
+            "act_requires": [
+                "text", "intent_json", "expected_revision", "idempotency_key"
+            ],
+            "act_optional": ["expected_catalog_hash"],
         },
     }
-
+    if engine is not None and campaign_id is not None:
+        catalog = engine.resolve_turn(
+            campaign_id,
+            mode="capabilities",
+            enforce_pbem=True,
+        )
+        result["catalog_hash"] = catalog["catalog_hash"]
+        result["catalog_scope"] = catalog["catalog_scope"]
+    return result
 
 def _setup_request_fingerprint(
     *,
@@ -529,7 +626,9 @@ def _setup_response(
             "confidentiality": "pass",
         },
         "observation": _observation(engine, metadata),
-        "allowed_intents": _allowed_intents_public(),
+        "allowed_intents": _allowed_intents_public(
+            engine, str(metadata["campaign_id"])
+        ),
     }
     if generation is not None:
         response["generation"] = {
@@ -653,6 +752,11 @@ def _create_session_transaction(
             seed,
             config,
             namespace="headless",
+            spatial_spec={"mode": "original"},
+            demographic_profile=new_game_demographics(),
+            employment_profile=new_game_employment(),
+            civilization_profile=new_game_civilization(),
+            item_management_profile=new_game_items(),
             expected_revision=revision,
         )
         validation = engine.author_validate(campaign_id, "headless_bootstrap")
@@ -724,7 +828,13 @@ def _create_session_transaction(
         if db_path.exists() or metadata_path.exists() or db_path.is_symlink() or metadata_path.is_symlink():
             raise PlayerError("SESSION_CREATE_CONFLICT", "Session state appeared during publication.")
         try:
-            os.link(staged_db, db_path)
+            # Staging is inside the destination directory. Windows rename is
+            # same-volume and refuses an existing target even without hard-link
+            # privileges. POSIX rename can replace a save, so retain link there.
+            if os.name == "nt":
+                os.rename(staged_db, db_path)
+            else:
+                os.link(staged_db, db_path)
         except FileExistsError as exc:
             raise PlayerError("SESSION_CREATE_CONFLICT", "Session database already exists.") from exc
         except OSError as exc:
@@ -805,7 +915,9 @@ def player_observe(directory: Path) -> dict[str, Any]:
             "phase": "player",
             "session": _session_public(metadata),
             "observation": observation,
-            "allowed_intents": _allowed_intents_public(),
+            "allowed_intents": _allowed_intents_public(
+                engine, str(metadata["campaign_id"])
+            ),
         }
 
 
@@ -829,8 +941,379 @@ def _safe_mechanical_result(value: Any) -> dict[str, Any] | None:
     return result or None
 
 
+def _safe_investigation_result(value: Any) -> dict[str, Any] | None:
+    if not isinstance(value, dict) or not isinstance(value.get("discovery"), dict):
+        return None
+    source = value["discovery"]
+    result: dict[str, Any] = {
+        "contract_version": "WE-INVESTIGATION-RESULT-1.0",
+        "location_id": source.get("location_id"),
+        "location_name": source.get("location_name"),
+        "markets": [],
+        "services": [],
+    }
+    for key, limit in (("markets", 12), ("services", 24)):
+        for item in (source.get(key) or [])[:limit]:
+            if not isinstance(item, dict):
+                continue
+            safe = {
+                field: str(item[field])[:160]
+                for field in ("id", "name", "kind")
+                if isinstance(item.get(field), str)
+            }
+            if safe.get("id") and safe.get("name"):
+                result[key].append(safe)
+    # This profile surveys the public directory, not a private discovery ledger.
+    result["discovered_count"] = 0
+    result["observed_count"] = len(result["markets"]) + len(result["services"])
+    result["outcome"] = "no_new_discoveries"
+    return result
+
+
+MISSION_RESULT_CHAR_LIMIT = 8_000
+_INSTITUTION_ACTIONS = frozenset(
+    {
+        "mission_offers",
+        "accept_mission",
+        "training_offerings",
+        "start_teaching",
+        "cancel_teaching",
+        "get_teaching",
+    }
+)
+
+
+def _safe_public_mission(raw: Any) -> tuple[dict[str, Any] | None, bool]:
+    if not isinstance(raw, dict):
+        return None, True
+    proposal_id = raw.get("proposal_id")
+    quest_id = raw.get("quest_id")
+    if (
+        not isinstance(proposal_id, str)
+        or _ID_RE.fullmatch(proposal_id) is None
+        or not isinstance(quest_id, str)
+        or _ID_RE.fullmatch(quest_id) is None
+    ):
+        return None, True
+    mission: dict[str, Any] = {"proposal_id": proposal_id, "quest_id": quest_id}
+    omitted = False
+    for key, maximum in (
+        ("title", 500),
+        ("region", 100),
+        ("currency_key", 100),
+        ("status", 100),
+    ):
+        item = raw.get(key)
+        if isinstance(item, str):
+            mission[key] = item[:maximum]
+            omitted = omitted or len(item) > maximum
+        elif key == "region" and item is None:
+            mission[key] = None
+        else:
+            omitted = True
+    objectives = raw.get("objectives")
+    if isinstance(objectives, list):
+        mission["objectives"] = [
+            item[:500] for item in objectives[:20] if isinstance(item, str)
+        ]
+        omitted = omitted or len(objectives) > 20 or any(
+            not isinstance(item, str) or len(item) > 500
+            for item in objectives[:20]
+        )
+    else:
+        omitted = True
+    amount = raw.get("amount")
+    if not isinstance(amount, bool) and isinstance(amount, (int, float)):
+        try:
+            finite_amount = math.isfinite(float(amount))
+        except (OverflowError, TypeError, ValueError):
+            finite_amount = False
+        if finite_amount:
+            mission["amount"] = amount
+        else:
+            omitted = True
+    else:
+        omitted = True
+    return mission, omitted
+
+
+def _safe_mission_offers_result(
+    value: Any,
+    *,
+    char_limit: int = MISSION_RESULT_CHAR_LIMIT,
+) -> dict[str, Any] | None:
+    """Project the already-public mission catalogue without raw-result passthrough."""
+
+    if not isinstance(value, dict) or value.get("action") != "mission_offers":
+        return None
+    raw_missions = value.get("missions")
+    if not isinstance(raw_missions, list):
+        return None
+    missions: list[dict[str, Any]] = []
+    truncated = len(raw_missions) > 50
+    for raw in raw_missions[:50]:
+        mission, row_omitted = _safe_public_mission(raw)
+        truncated = truncated or row_omitted
+        if mission is None:
+            truncated = True
+            continue
+        candidate = {
+            "action": "mission_offers",
+            "missions": [*missions, mission],
+            # Reserve disclosure space in case this or a later row is omitted.
+            "truncated": True,
+        }
+        if len(_canonical(candidate)) > char_limit:
+            truncated = True
+            identity_only = {
+                "proposal_id": mission["proposal_id"],
+                "quest_id": mission["quest_id"],
+            }
+            identity_candidate = {
+                "action": "mission_offers",
+                "missions": [*missions, identity_only],
+                "truncated": True,
+            }
+            if len(_canonical(identity_candidate)) > char_limit:
+                break
+            missions.append(identity_only)
+        else:
+            missions.append(mission)
+    result: dict[str, Any] = {"action": "mission_offers", "missions": missions}
+    if truncated:
+        result["truncated"] = True
+    return result
+
+
+def _safe_actor_reference(value: Any, expected_kind: str) -> dict[str, str] | None:
+    if not isinstance(value, dict) or value.get("kind") != expected_kind:
+        return None
+    actor_id = value.get("id")
+    if not isinstance(actor_id, str) or _ID_RE.fullmatch(actor_id) is None:
+        return None
+    return {"kind": expected_kind, "id": actor_id}
+
+
+def _safe_public_offering(raw: Any) -> tuple[dict[str, Any] | None, bool]:
+    if not isinstance(raw, dict):
+        return None, True
+    offering_id = raw.get("id")
+    if not isinstance(offering_id, str) or _ID_RE.fullmatch(offering_id) is None:
+        return None, True
+    offering: dict[str, Any] = {"id": offering_id}
+    omitted = False
+    educator = _safe_actor_reference(raw.get("educator"), "npc")
+    if educator is not None:
+        offering["educator"] = educator
+    else:
+        omitted = True
+    for key in ("location_id", "rule_object_id", "currency_key"):
+        item = raw.get(key)
+        if isinstance(item, str) and _ID_RE.fullmatch(item) is not None:
+            offering[key] = item
+        else:
+            omitted = True
+    provider = raw.get("provider_faction_id")
+    if provider is None:
+        offering["provider_faction_id"] = None
+    elif isinstance(provider, str) and _ID_RE.fullmatch(provider) is not None:
+        offering["provider_faction_id"] = provider
+    else:
+        omitted = True
+    for key in ("required_minutes", "session_minutes"):
+        item = raw.get(key)
+        if not isinstance(item, bool) and isinstance(item, int) and item >= 0:
+            offering[key] = item
+        else:
+            omitted = True
+    price = raw.get("price")
+    if not isinstance(price, bool) and isinstance(price, (int, float)):
+        try:
+            finite_price = math.isfinite(float(price))
+        except (OverflowError, TypeError, ValueError):
+            finite_price = False
+        if finite_price:
+            offering["price"] = price
+        else:
+            omitted = True
+    else:
+        omitted = True
+    for key in ("waiver_available", "active"):
+        if isinstance(raw.get(key), bool):
+            offering[key] = raw[key]
+        else:
+            omitted = True
+    return offering, omitted
+
+
+def _safe_public_enrollment(raw: Any) -> tuple[dict[str, Any] | None, bool]:
+    if not isinstance(raw, dict):
+        return None, True
+    enrollment_id = raw.get("id")
+    offering_id = raw.get("offering_id")
+    if (
+        not isinstance(enrollment_id, str)
+        or _ID_RE.fullmatch(enrollment_id) is None
+        or not isinstance(offering_id, str)
+        or _ID_RE.fullmatch(offering_id) is None
+    ):
+        return None, True
+    enrollment: dict[str, Any] = {"id": enrollment_id, "offering_id": offering_id}
+    omitted = False
+    for key, kind in (("student", "character"), ("educator", "npc")):
+        actor = _safe_actor_reference(raw.get(key), kind)
+        if actor is not None:
+            enrollment[key] = actor
+        else:
+            omitted = True
+    for key in ("location_id", "rule_object_id", "status", "payment_mode", "currency_key"):
+        item = raw.get(key)
+        if isinstance(item, str) and _ID_RE.fullmatch(item) is not None:
+            enrollment[key] = item
+        else:
+            omitted = True
+    provider = raw.get("provider_faction_id")
+    if provider is None:
+        enrollment["provider_faction_id"] = None
+    elif isinstance(provider, str) and _ID_RE.fullmatch(provider) is not None:
+        enrollment["provider_faction_id"] = provider
+    else:
+        omitted = True
+    for key in (
+        "required_minutes",
+        "completed_minutes",
+        "session_minutes",
+        "attempt_count",
+        "max_attempts",
+        "revision",
+    ):
+        item = raw.get(key)
+        if not isinstance(item, bool) and isinstance(item, int) and item >= 0:
+            enrollment[key] = item
+        else:
+            omitted = True
+    for key in ("next_due_world_time", "next_retry_world_time", "terminal_receipt_id"):
+        item = raw.get(key)
+        if item is None:
+            enrollment[key] = None
+        elif isinstance(item, str) and len(item) <= 100:
+            enrollment[key] = item
+        else:
+            omitted = True
+    for key in ("created_world_time", "updated_world_time"):
+        item = raw.get(key)
+        if isinstance(item, str):
+            enrollment[key] = item[:100]
+            omitted = omitted or len(item) > 100
+        else:
+            omitted = True
+    amount = raw.get("amount")
+    if not isinstance(amount, bool) and isinstance(amount, (int, float)):
+        try:
+            finite_amount = math.isfinite(float(amount))
+        except (OverflowError, TypeError, ValueError):
+            finite_amount = False
+        if finite_amount:
+            enrollment["amount"] = amount
+        else:
+            omitted = True
+    else:
+        omitted = True
+    if isinstance(raw.get("waiver_authorized"), bool):
+        enrollment["waiver_authorized"] = raw["waiver_authorized"]
+    else:
+        omitted = True
+    return enrollment, omitted
+
+
+def _safe_institution_result(
+    value: Any,
+    *,
+    char_limit: int = MISSION_RESULT_CHAR_LIMIT,
+) -> dict[str, Any] | None:
+    if not isinstance(value, dict) or value.get("action") not in _INSTITUTION_ACTIONS:
+        return None
+    action = str(value["action"])
+    if action == "mission_offers":
+        return _safe_mission_offers_result(value, char_limit=char_limit)
+    if action == "training_offerings":
+        raw_offerings = value.get("offerings")
+        if not isinstance(raw_offerings, list):
+            return None
+        offerings: list[dict[str, Any]] = []
+        truncated = len(raw_offerings) > 50
+        for raw in raw_offerings[:50]:
+            offering, row_omitted = _safe_public_offering(raw)
+            truncated = truncated or row_omitted
+            if offering is None:
+                continue
+            candidate = {
+                "action": action,
+                "offerings": [*offerings, offering],
+                "truncated": True,
+            }
+            if len(_canonical(candidate)) > char_limit:
+                truncated = True
+                identity_candidate = {
+                    "action": action,
+                    "offerings": [*offerings, {"id": offering["id"]}],
+                    "truncated": True,
+                }
+                if len(_canonical(identity_candidate)) > char_limit:
+                    break
+                offerings.append({"id": offering["id"]})
+            else:
+                offerings.append(offering)
+        result: dict[str, Any] = {"action": action, "offerings": offerings}
+        if truncated:
+            result["truncated"] = True
+        return result
+
+    if action == "accept_mission":
+        item, omitted = _safe_public_mission(value.get("mission"))
+        key = "mission"
+        minimal = (
+            {"proposal_id": item["proposal_id"], "quest_id": item["quest_id"]}
+            if item is not None
+            else None
+        )
+    else:
+        item, omitted = _safe_public_enrollment(value.get("enrollment"))
+        key = "enrollment"
+        minimal = (
+            {"id": item["id"], "offering_id": item["offering_id"]}
+            if item is not None
+            else None
+        )
+    result = {"action": action, key: item}
+    revision = value.get("revision")
+    if not isinstance(revision, bool) and isinstance(revision, int) and revision >= 0:
+        result["revision"] = revision
+    elif action in {"accept_mission", "start_teaching", "cancel_teaching"}:
+        omitted = True
+    if omitted:
+        result["truncated"] = True
+    if len(_canonical(result)) <= char_limit:
+        return result
+    return {"action": action, key: minimal, "truncated": True}
+
+
 def _project_turn(result: Mapping[str, Any]) -> dict[str, Any]:
     public = {key: result[key] for key in TURN_FIELDS if key in result}
+    action_boundary = result.get("action_boundary")
+    if isinstance(action_boundary, dict):
+        public["action_boundary"] = {
+            key: action_boundary[key]
+            for key in ("version", "enforced")
+            if key in action_boundary
+        }
+    policy_current = result.get("pbem_policy_current")
+    if isinstance(policy_current, dict):
+        public["pbem_policy_current"] = {
+            key: policy_current[key]
+            for key in ("version", "enabled")
+            if key in policy_current
+        }
     if isinstance(result.get("recovery"), dict):
         public["recovery"] = {
             key: result["recovery"][key]
@@ -895,8 +1378,36 @@ def _project_turn(result: Mapping[str, Any]) -> dict[str, Any]:
             if isinstance(entry, dict)
         ]
         public["action_time"] = public_time
+    source_steps = list(result.get("steps") or [])[:MAX_INTENTS]
+    institution_result_count = sum(
+        1
+        for item in source_steps
+        if isinstance(item, dict)
+        and item.get("capability_id") == "institutions.interact"
+        and isinstance(item.get("result"), dict)
+        and item["result"].get("action") in _INSTITUTION_ACTIONS
+    )
+    minimal_truncated_size = max(
+        len(_canonical(value))
+        for value in (
+            {"action": "mission_offers", "missions": [], "truncated": True},
+            {"action": "training_offerings", "offerings": [], "truncated": True},
+            {
+                "action": "accept_mission",
+                "mission": {"proposal_id": "x" * 100, "quest_id": "x" * 100},
+                "truncated": True,
+            },
+            {
+                "action": "cancel_teaching",
+                "enrollment": {"id": "x" * 100, "offering_id": "x" * 100},
+                "truncated": True,
+            },
+        )
+    )
+    institution_result_seen = 0
+    institution_result_chars = 0
     steps = []
-    for item in list(result.get("steps") or [])[:MAX_INTENTS]:
+    for item in source_steps:
         if not isinstance(item, dict):
             continue
         step = {
@@ -914,13 +1425,42 @@ def _project_turn(result: Mapping[str, Any]) -> dict[str, Any]:
             if key in item
         }
         if isinstance(item.get("error"), dict):
-            step["error"] = {
-                "code": str(item["error"].get("code") or "ACTION_FAILED")[:100],
-                "retryable": bool(item["error"].get("retryable")),
+            source_error = item["error"]
+            safe_error = {
+                "code": str(source_error.get("code") or "ACTION_FAILED")[:100],
+                "retryable": bool(source_error.get("retryable")),
             }
+            for key in ("stage", "field", "intent_id"):
+                if isinstance(source_error.get(key), str):
+                    safe_error[key] = source_error[key][:100]
+            recovery = source_error.get("recovery")
+            if isinstance(recovery, dict) and isinstance(recovery.get("action"), str):
+                safe_error["recovery"] = {"action": recovery["action"][:100]}
+            step["error"] = safe_error
         mechanical = _safe_mechanical_result(item.get("result"))
         if mechanical:
             step["mechanical_result"] = mechanical
+        if item.get("capability_id") == "agency.affordance.execute":
+            investigation = _safe_investigation_result(item.get("result"))
+            if investigation is not None:
+                step["investigation_result"] = investigation
+        if item.get("capability_id") == "institutions.interact":
+            raw_result = item.get("result")
+            remaining_results = institution_result_count - institution_result_seen - 1
+            allowance = max(
+                minimal_truncated_size,
+                MISSION_RESULT_CHAR_LIMIT
+                - institution_result_chars
+                - minimal_truncated_size * max(0, remaining_results),
+            )
+            institution_result = _safe_institution_result(
+                raw_result,
+                char_limit=allowance,
+            )
+            if institution_result is not None:
+                step["institution_result"] = institution_result
+                institution_result_chars += len(_canonical(institution_result))
+                institution_result_seen += 1
         if isinstance(item.get("pbem"), dict):
             step["pbem"] = {
                 key: item["pbem"][key]
@@ -949,6 +1489,41 @@ def _project_turn(result: Mapping[str, Any]) -> dict[str, Any]:
     return public
 
 
+def _require_validated_public_turn(
+    result: Mapping[str, Any], metadata: Mapping[str, Any]
+) -> None:
+    """Fail closed unless the response is a current, actor-bound public turn."""
+    action_boundary = result.get("action_boundary")
+    pbem = result.get("pbem")
+    policy_current = result.get("pbem_policy_current")
+    expected_actor = f"character:{metadata['character_id']}"
+    valid = (
+        result.get("protocol_version") == "WETP-1.0"
+        and result.get("campaign_id") == metadata["campaign_id"]
+        and result.get("mode") == "execute"
+        and result.get("actor_key") == expected_actor
+        and result.get("authoritative") is True
+        and result.get("public_boundary_enforced") is True
+        and isinstance(action_boundary, Mapping)
+        and action_boundary.get("enforced") is True
+        and action_boundary.get("version") == ACTION_CONTRACT_VERSION
+        and isinstance(pbem, Mapping)
+        and isinstance(pbem.get("version"), str)
+        and bool(pbem.get("version"))
+        and isinstance(pbem.get("enforced"), bool)
+        and isinstance(policy_current, Mapping)
+        and isinstance(policy_current.get("version"), str)
+        and bool(policy_current.get("version"))
+        and isinstance(policy_current.get("enabled"), bool)
+        and pbem.get("version") == policy_current.get("version")
+    )
+    if not valid:
+        raise PlayerError(
+            "PUBLIC_ACTION_BOUNDARY_NOT_ENFORCED",
+            "Player action did not return a current actor-bound public action receipt.",
+        )
+
+
 def player_act(
     directory: Path,
     *,
@@ -956,6 +1531,7 @@ def player_act(
     intents: Sequence[Mapping[str, Any]],
     expected_revision: int,
     idempotency_key: str,
+    expected_catalog_hash: str | None = None,
 ) -> dict[str, Any]:
     directory = _session_dir(directory)
     if not text.strip() or len(text) > MAX_PLAYER_TEXT:
@@ -966,6 +1542,13 @@ def player_act(
         raise PlayerError("EXPECTED_REVISION_INVALID", "Expected revision must be a non-negative integer.")
     if not _KEY_RE.fullmatch(idempotency_key):
         raise PlayerError("IDEMPOTENCY_KEY_INVALID", "Idempotency key is invalid.")
+    if expected_catalog_hash is not None and not re.fullmatch(
+        r"[0-9a-f]{64}", expected_catalog_hash
+    ):
+        raise PlayerError(
+            "EXPECTED_CATALOG_HASH_INVALID",
+            "Expected catalog hash must be a lowercase SHA-256 digest.",
+        )
     normalized = [_normalize_intent(item, index) for index, item in enumerate(intents, start=1)]
     if len({item["intent_id"] for item in normalized}) != len(normalized):
         raise PlayerError("PLAYER_INTENT_ID_DUPLICATE", "Intent IDs must be unique within a turn.")
@@ -979,8 +1562,9 @@ def player_act(
                 actor_kind="character",
                 actor_id=str(metadata["character_id"]),
                 raw_player_text=text,
-                intents=normalized,
+                intents=[_engine_intent(item) for item in normalized],
                 expected_revision=expected_revision,
+                expected_catalog_hash=expected_catalog_hash,
                 idempotency_key=idempotency_key,
                 mode="execute",
                 max_context_chars=14_000,
@@ -989,6 +1573,8 @@ def player_act(
                 retry_failed=False,
                 enforce_pbem=True,
             )
+        except ActionContractError as exc:
+            raise _player_contract_error(exc) from None
         except ValueError as exc:
             message = str(exc)
             if "revision conflict" in message:
@@ -998,9 +1584,8 @@ def player_act(
             if isinstance(exc, ActionTimeError):
                 raise PlayerError(exc.code, exc.message) from exc
             raise PlayerError("ACTION_REJECTED", "The engine rejected the player action.") from exc
+        _require_validated_public_turn(result, metadata)
         public_turn = _project_turn(result)
-        if not bool((public_turn.get("pbem") or {}).get("enforced")):
-            raise PlayerError("PBEM_NOT_ENFORCED", "Player action did not pass through the PBEM boundary.")
         observation = _observation(engine, metadata)
         response = {
             "ok": True,
@@ -1042,20 +1627,26 @@ def _build_parser() -> argparse.ArgumentParser:
     act.add_argument("--text", required=True)
     act.add_argument("--intent-json", action="append", required=True)
     act.add_argument("--expected-revision", type=int, required=True)
+    act.add_argument("--expected-catalog-hash")
     act.add_argument("--idempotency-key", required=True)
     return parser
 
 
 def _error_response(exc: PlayerError, command: str | None) -> dict[str, Any]:
+    error = {"code": exc.code, "message": exc.message, "retryable": exc.retryable}
+    for key in ("stage", "field", "intent_id", "recovery"):
+        if key in exc.detail:
+            error[key] = exc.detail[key]
     return {
         "ok": False,
         "command": command,
-        "error": {"code": exc.code, "message": exc.message, "retryable": exc.retryable},
+        "error": error,
     }
 
 
-def _emit(value: dict[str, Any]) -> None:
+def _emit(value: dict[str, Any]) -> bool:
     encoded = _canonical(value)
+    within_limit = len(encoded) <= OUTPUT_CHAR_LIMIT
     if len(encoded) > OUTPUT_CHAR_LIMIT:
         encoded = _canonical(
             {
@@ -1071,6 +1662,7 @@ def _emit(value: dict[str, Any]) -> None:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")
     print(encoded)
+    return within_limit
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -1100,6 +1692,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 text=args.text,
                 intents=intents,
                 expected_revision=args.expected_revision,
+                expected_catalog_hash=args.expected_catalog_hash,
                 idempotency_key=args.idempotency_key,
             )
         else:  # pragma: no cover - argparse requires a known command
@@ -1117,8 +1710,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             )
         )
         return 1
-    _emit(response)
-    return 0
+    return 0 if _emit(response) else 2
 
 
 if __name__ == "__main__":

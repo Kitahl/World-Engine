@@ -260,9 +260,11 @@ class DesktopProjectionTests(unittest.TestCase):
                 "narration",
                 "choices",
                 "world_time",
+                "image_generation",
             },
             set(history[0]),
         )
+        self.assertIsNone(history[0]["image_generation"])
         self.assertNotIn("CHRONICLE_SECRET", json.dumps(snapshot, sort_keys=True))
 
     def test_projection_includes_only_public_market_and_local_population(self):
@@ -318,7 +320,11 @@ class DesktopProjectionTests(unittest.TestCase):
         self.assertEqual("WE-DESKTOP-5.1.0", snapshot["schema"])
         self.assertEqual("bread", snapshot["inventory"][0]["item_id"])
         self.assertEqual([{"currency_key": "gp", "amount": 7.0}], snapshot["balances"])
-        self.assertEqual(25.0, snapshot["population"]["settlement"]["population"])
+        self.assertEqual(
+            "hamlet", snapshot["population"]["settlement"]["settlement_scale"]
+        )
+        self.assertNotIn("population", snapshot["population"]["settlement"])
+        self.assertNotIn("migration_pressure", snapshot["population"]["settlement"])
         self.assertIn("Public Shop", encoded)
         self.assertNotIn("SECRET MARKET", encoded)
 
@@ -727,7 +733,7 @@ class DesktopAssetTests(unittest.TestCase):
         js = (ASSET_ROOT / "app.js").read_text(encoding="utf-8")
         audio = (ASSET_ROOT / "ambient_audio.js").read_text(encoding="utf-8")
         combined = html + css + js + audio
-        self.assertIn("World Engine 5.5.2 Companion", html)
+        self.assertIn("World Engine 5.7.0 Companion", html)
         for marker in (
             'id="session-feed"',
             'id="combat-context"',

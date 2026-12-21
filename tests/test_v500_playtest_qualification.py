@@ -38,6 +38,8 @@ import shutil
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 from world_engine import WorldEngine
 from world_engine.agency import AgencyKernel
 from world_engine.desktop import DESKTOP_PROJECTION_VERSION, DesktopProjectionKernel
@@ -490,7 +492,9 @@ def test_pbem_rejects_forged_quest_event_and_remote_dialogue(tmp_path: Path) -> 
 
     revision_before = forged.get_campaign(CAMPAIGN_ID)["revision"]
     movement_before = _event_count(forged, "movement")
-    forged_turn = forged.resolve_turn(
+    from world_engine.action_errors import ActionContractError
+    with pytest.raises(ActionContractError) as rejected:
+        forged.resolve_turn(
         CAMPAIGN_ID,
         actor_kind="character",
         actor_id=ids["hero"],
@@ -512,13 +516,8 @@ def test_pbem_rejects_forged_quest_event_and_remote_dialogue(tmp_path: Path) -> 
         idempotency_key="integrity-forged-arrival",
         enforce_pbem=True,
     )
-    assert forged_turn["status"] == "failed"
-    assert forged_turn["steps"][0]["status"] == "rejected_by_pbem"
-    assert (
-        forged_turn["steps"][0]["error"]["code"]
-        == "PBEM_DIRECT_CONSEQUENCE_WRITE_FORBIDDEN"
-    )
-    assert forged_turn["revision_delta"] == 0
+    assert rejected.value.code == "ACTION_CAPABILITY_NOT_CONTRACTED"
+    assert rejected.value.stage == "schema"
     assert forged.get_campaign(CAMPAIGN_ID)["revision"] == revision_before
     assert _event_count(forged, "movement") == movement_before
     assert forged.get_character(CAMPAIGN_ID, ids["hero"])["location"] == ids["start"]
@@ -559,11 +558,15 @@ def test_pbem_rejects_forged_quest_event_and_remote_dialogue(tmp_path: Path) -> 
         enforce_pbem=True,
     )
     assert remote_talk["status"] == "failed"
-    assert remote_talk["steps"][0]["status"] == "rejected_by_pbem"
+    step = remote_talk["steps"][0]
+    assert remote_talk["pbem"]["enforced"] is False
+    assert step["status"] == "rejected_by_action_boundary"
     assert (
-        remote_talk["steps"][0]["error"]["code"]
-        == "PBEM_DIALOGUE_TARGET_NOT_LOCAL"
+        step["error"]["code"]
+        == "ACTION_REFERENCE_NOT_AVAILABLE"
     )
+    assert "pbem" not in step
+    assert step["revision_delta"] == 0
     assert remote_talk["revision_delta"] == 0
     assert remote.get_campaign(CAMPAIGN_ID)["revision"] == revision_before
     assert _event_count(remote, "npc_interaction") == dialogue_before
@@ -616,7 +619,7 @@ def test_noop_move_and_unrelated_check_do_not_add_quest_revisions(
             {
                 "intent_id": "look-around",
                 "type": "check",
-                "parameters": {"modifier": 0, "dc": 10},
+                "parameters": {"ability": "wis", "dc": 10},
             }
         ],
         idempotency_key="integrity-unrelated-check",

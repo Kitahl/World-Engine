@@ -12,8 +12,7 @@ import math
 from dataclasses import dataclass
 from typing import Any, Mapping, Sequence
 
-
-ACTION_TIME_POLICY_VERSION = "WE-ACTION-TIME-1.0"
+ACTION_TIME_POLICY_VERSION = "WE-ACTION-TIME-1.1"
 STANDARD_PLAYER_TIME_ADVANCE_MAX_MINUTES = 24 * 60
 # Aggregate server-authored elapsed time may be larger than the public explicit
 # wait. This supports canonical multi-day travel without a model-forgeable flag.
@@ -71,6 +70,21 @@ class DurationRule:
                 "minimum_minutes": 0,
                 "maximum_minutes": 480,
             })
+        elif self.mode == "authored_exact":
+            result.update({
+                "default_minutes": 0,
+                "default_source": "stored reviewed affordance operator cost_hours",
+                "default_formula": "ceil(cost_hours * 60)",
+                "minimum_minutes": 0,
+                "maximum_minutes": MAX_PLAYER_TIME_ADVANCE_MINUTES,
+            })
+        elif self.mode == "registered_exact":
+            result.update({
+                "default_minutes": 0,
+                "default_source": "registered provider authoritative quote",
+                "minimum_minutes": 0,
+                "maximum_minutes": MAX_PLAYER_TIME_ADVANCE_MINUTES,
+            })
         return result
 
 
@@ -78,6 +92,12 @@ NO_TIME = DurationRule("no_time", basis="read_only_or_separate_clock")
 ROUTE_TIME = DurationRule("canonical_route", basis="location_links.travel_hours")
 EXPLICIT_TIME = DurationRule("explicit_wait", basis="parameters.minutes")
 KERNEL_TIME = DurationRule("kernel_owned", basis="canonical_rules_kernel")
+AUTHORED_AFFORDANCE_TIME = DurationRule(
+    "authored_exact", basis="reviewed_affordance_operator.cost_hours"
+)
+REGISTERED_EXACT_TIME = DurationRule(
+    "registered_exact", basis="registered_provider.quote"
+)
 
 CHECK_TIME = DurationRule("bounded_estimate", 5, 1, 60)
 DIALOGUE_TIME = DurationRule("bounded_estimate", 5, 1, 30)
@@ -93,6 +113,7 @@ def public_action_time_policy() -> dict[str, Any]:
     market_transaction = MARKET_TRANSACTION_TIME.public()
     by_intent = {
         "advance_time": EXPLICIT_TIME.public(),
+        "affordance": AUTHORED_AFFORDANCE_TIME.public(),
         "buy": market_transaction,
         "census": no_time,
         "check": CHECK_TIME.public(),
@@ -102,7 +123,16 @@ def public_action_time_policy() -> dict[str, Any]:
         "douse": environment_change,
         "economy": {
             **no_time,
-            "variants": {"buy": market_transaction, "sell": market_transaction},
+            "variants": {"buy": market_transaction, "sell": market_transaction, "barter": market_transaction},
+        },
+        "equipment": {
+            **no_time,
+            "variants": {
+                "equip": ACTIVITY_TIME.public(), "unequip": ACTIVITY_TIME.public(), "use": ACTIVITY_TIME.public(),
+                "repair": {**no_time, "basis": "service_job; progresses_on_world_clock"},
+                "recharge": {**no_time, "basis": "service_job; progresses_on_world_clock"},
+                "cancel_maintenance": no_time, "resume_maintenance": no_time,
+            },
         },
         "environment": {
             **no_time,
@@ -115,6 +145,7 @@ def public_action_time_policy() -> dict[str, Any]:
         "extinguish": environment_change,
         "ignite": environment_change,
         "interact": dialogue,
+        "institutions": {**no_time, "basis": "explicit_enrollment_only; lessons_progress_on_world_clock"},
         "market": no_time,
         "move": ROUTE_TIME.public(),
         "population": no_time,
@@ -143,6 +174,24 @@ def public_action_time_policy() -> dict[str, Any]:
         "trade": no_time,
         "travel": ROUTE_TIME.public(),
     }
+    # Registry-managed capabilities publish their timing contract from the
+    # same immutable descriptor used by planning.  This prevents discovery
+    # from describing a different owner/basis than the executable ledger.
+    from .public_action_providers import PUBLIC_ACTION_REGISTRY
+
+    registered_capabilities: dict[str, dict[str, Any]] = {}
+    for provider in PUBLIC_ACTION_REGISTRY:
+        rule = (
+            REGISTERED_EXACT_TIME
+            if provider.time_application == "router"
+            else KERNEL_TIME
+        )
+        registered_capabilities[provider.capability_id] = {
+            **rule.public(),
+            "provider": provider.time_quote_name,
+            "application": provider.time_application,
+            "description": provider.discovery.time,
+        }
     return {
         "version": ACTION_TIME_POLICY_VERSION,
         "estimate_field": "estimated_minutes",
@@ -155,6 +204,7 @@ def public_action_time_policy() -> dict[str, Any]:
             "maximum": ROUTE_ESTIMATE_MAX_FACTOR,
         },
         "baselines": by_intent,
+        "registered_capabilities": registered_capabilities,
         "semantics": [
             "omit estimated_minutes to use the server baseline",
             "estimates outside the advertised action range are rejected before mutation",
@@ -197,11 +247,13 @@ def _rule_for(capability_id: str, intent_type: str, parameters: Mapping[str, Any
         return ROUTE_TIME, None
     if capability_id == "rules.check":
         return CHECK_TIME, None
+    if capability_id == "equipment.interact":
+        return (ACTIVITY_TIME if parameters.get("action") in {"equip", "unequip", "use"} else NO_TIME), None
     if capability_id == "npc.dialogue.context":
         return DIALOGUE_TIME, None
     if capability_id == "economy.interact":
         action = _action(parameters, intent_type)
-        return (MARKET_TRANSACTION_TIME if action in {"buy", "sell"} else NO_TIME), None
+        return (MARKET_TRANSACTION_TIME if action in {"buy", "sell", "barter"} else NO_TIME), None
     if capability_id == "environment.interact":
         action = _action(parameters, intent_type)
         return (NO_TIME if action == "inspect" else ENVIRONMENT_TIME), None
@@ -241,16 +293,34 @@ def _route_decision(
     current_location: str,
     destination: str,
     estimate: Any,
+    *,
+    actor_kind: str | None = None,
+    actor_id: str | None = None,
+    pace: str | None = None,
 ) -> dict[str, Any]:
     if not destination:
         raise ActionTimeError("ACTION_TIME_ROUTE_REQUIRED", "Travel time requires a destination.")
-    route = engine.route_locations(campaign_id, current_location, destination)
+    route = (
+        engine.route_locations_for_actor(
+            campaign_id, actor_kind, actor_id, current_location, destination
+        )
+        if actor_kind and actor_id
+        else engine.route_locations(campaign_id, current_location, destination)
+    )
     if not route.get("reachable"):
         raise ActionTimeError("ACTION_TIME_ROUTE_UNREACHABLE", "The destination has no canonical route.")
     hours = float(route.get("travel_hours", 0.0))
     if not math.isfinite(hours) or hours < 0:
         raise ActionTimeError("ACTION_TIME_ROUTE_INVALID", "The canonical route duration is invalid.")
     baseline = int(math.ceil(hours * 60))
+    if actor_kind == "character" and actor_id:
+        from .travel_terms import journey_db
+        with engine._db() as db:
+            quote = journey_db(engine, db, campaign_id, actor_id, route)
+        requested = "walk" if pace is None else pace
+        # Preflight plans time only. Keep the canonical estimate if no offer
+        # exists so the provider can return a typed, uncharged denial.
+        baseline = next((o["minutes"] for o in quote["pace_options"] if o["pace"] == requested), baseline)
     if baseline == 0:
         if estimate not in (None, 0):
             raise ActionTimeError("ACTION_TIME_ESTIMATE_OUT_OF_RANGE", "Travel to the current location takes zero minutes.")
@@ -258,6 +328,8 @@ def _route_decision(
     else:
         minimum = max(1, int(math.floor(baseline * ROUTE_ESTIMATE_MIN_FACTOR)))
         maximum = min(MAX_PLAYER_TIME_ADVANCE_MINUTES, max(minimum, int(math.ceil(baseline * ROUTE_ESTIMATE_MAX_FACTOR))))
+        if pace:
+            minimum, maximum = baseline, min(baseline, MAX_PLAYER_TIME_ADVANCE_MINUTES)
         chosen = baseline if estimate is None else _strict_minutes(estimate, field="estimated_minutes")
         if not minimum <= chosen <= maximum:
             raise ActionTimeError(
@@ -274,6 +346,7 @@ def _route_decision(
             "to": destination,
             "travel_hours": hours,
             "hops": int(route.get("hops", 0)),
+            **({"pace": pace} if pace else {}),
             "path": list(route.get("path") or []),
             "canonical": True,
         },
@@ -285,6 +358,9 @@ def replan_route_from_actual(
     campaign_id: str,
     entry: Mapping[str, Any],
     actual_location: str,
+    *,
+    actor_kind: str,
+    actor_id: str,
 ) -> dict[str, Any]:
     """Resolve a route ledger entry again after an earlier branch changed outcome."""
 
@@ -296,6 +372,9 @@ def replan_route_from_actual(
         actual_location,
         destination,
         entry.get("requested_estimate_minutes"),
+        pace=route.get("pace"),
+        actor_kind=actor_kind,
+        actor_id=actor_id,
     )
     return {
         **decision,
@@ -352,9 +431,63 @@ def plan_action_times(
                 "preflight_denial_code": denied_code,
             })
             continue
-        rule, kernel_minutes = _rule_for(capability_id, intent_type, parameters)
+        affordance_quote: Mapping[str, Any] | None = None
+        from .public_action_providers import PUBLIC_ACTION_REGISTRY
 
-        if estimate is not None and rule.mode in {"no_time", "explicit_wait", "kernel_owned"}:
+        registered = PUBLIC_ACTION_REGISTRY.get(capability_id)
+        if registered is not None:
+            if registered.time_quote is None:
+                raise ActionTimeError(
+                    "ACTION_TIME_PROVIDER_MISSING",
+                    "The registered action has no authoritative time provider.",
+                )
+            raw_minutes = registered.time_quote(
+                engine, campaign_id, actor_kind, actor_id, parameters
+            )
+            if isinstance(raw_minutes, bool) or not isinstance(raw_minutes, int):
+                raise ActionTimeError(
+                    "ACTION_TIME_PROVIDER_INVALID",
+                    "The registered action returned an invalid duration.",
+                )
+            rule, kernel_minutes = (
+                REGISTERED_EXACT_TIME
+                if registered.time_application == "router"
+                else KERNEL_TIME,
+                raw_minutes,
+            )
+        elif capability_id == "player.interact":
+            from .player_interactions import PlayerInteractionKernel
+            interaction_quote = PlayerInteractionKernel(engine).quote(campaign_id, actor_id, parameters)
+            rule, kernel_minutes = AUTHORED_AFFORDANCE_TIME, int(interaction_quote["duration_minutes"])
+        elif capability_id == "agency.affordance.execute":
+            from .agency import AgencyKernel, PublicAffordanceError
+
+            try:
+                affordance_quote = AgencyKernel(engine).public_affordance_quote(
+                    campaign_id,
+                    actor_kind,
+                    actor_id,
+                    str(parameters.get("affordance_id") or ""),
+                )
+            except PublicAffordanceError as exc:
+                raise ActionTimeError(
+                    "ACTION_TIME_AFFORDANCE_NOT_AVAILABLE",
+                    "The affordance is not currently available to this actor.",
+                ) from exc
+            rule, kernel_minutes = (
+                AUTHORED_AFFORDANCE_TIME,
+                int(affordance_quote["cost_minutes"]),
+            )
+        else:
+            rule, kernel_minutes = _rule_for(capability_id, intent_type, parameters)
+
+        if estimate is not None and rule.mode in {
+            "no_time",
+            "explicit_wait",
+            "kernel_owned",
+            "authored_exact",
+            "registered_exact",
+        }:
             if not (rule.mode == "no_time" and estimate == 0):
                 raise ActionTimeError(
                     "ACTION_TIME_ESTIMATE_NOT_ALLOWED",
@@ -374,7 +507,7 @@ def plan_action_times(
         }
 
         if combat_id:
-            if rule.mode == "kernel_owned" and (kernel_minutes or 0) > 0:
+            if rule.mode in {"kernel_owned", "authored_exact", "registered_exact"} and (kernel_minutes or 0) > 0:
                 raise ActionTimeError("ACTION_TIME_NOT_ALLOWED_IN_COMBAT", "Waiting or resting is not allowed during active combat.")
             entry.update({"mode": "combat_clock", "basis": "active_combat_round_clock", "combat_id": combat_id})
         elif rule.mode == "canonical_route":
@@ -385,7 +518,16 @@ def plan_action_times(
                 if dependency in move_destinations
             ]
             route_from = dependency_locations[-1] if dependency_locations else guaranteed_location
-            route = _route_decision(engine, campaign_id, route_from, destination, estimate)
+            route = _route_decision(
+                engine,
+                campaign_id,
+                route_from,
+                destination,
+                estimate,
+                pace=parameters.get("pace"),
+                actor_kind=actor_kind,
+                actor_id=actor_id,
+            )
             entry.update(route)
             entry["automatic"] = route["planned_minutes"] > 0
             move_destinations[intent_id] = destination
@@ -402,6 +544,23 @@ def plan_action_times(
             })
         elif rule.mode in {"explicit_wait", "kernel_owned"}:
             entry["planned_minutes"] = int(kernel_minutes or 0)
+        elif rule.mode == "authored_exact":
+            entry.update({
+                "planned_minutes": int(kernel_minutes or 0),
+                "default_minutes": int(kernel_minutes or 0),
+                "minimum_minutes": int(kernel_minutes or 0),
+                "maximum_minutes": int(kernel_minutes or 0),
+                "automatic": int(kernel_minutes or 0) > 0,
+                "profile": str((affordance_quote or {}).get("profile") or ""),
+            })
+        elif rule.mode == "registered_exact":
+            entry.update({
+                "planned_minutes": int(kernel_minutes or 0),
+                "default_minutes": int(kernel_minutes or 0),
+                "minimum_minutes": int(kernel_minutes or 0),
+                "maximum_minutes": int(kernel_minutes or 0),
+                "automatic": int(kernel_minutes or 0) > 0,
+            })
 
         aggregate += int(entry["planned_minutes"])
         entries.append(entry)

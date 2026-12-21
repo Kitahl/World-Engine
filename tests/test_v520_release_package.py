@@ -136,7 +136,11 @@ def test_v520_bridge_audit_is_historically_pinned_and_v530_supersedes_it() -> No
 def test_action_time_benchmark_and_document_contracts_pass_independently_of_ui() -> None:
     assert release_verify_v520.action_time_audit()["passed"] is True
     benchmark = release_verify_v520.context_capacity_audit()
-    assert benchmark["passed"] is True
+    # Preserve the historical receipt; it must not qualify later routing code.
+    assert benchmark["passed"] is False
+    assert benchmark["checks"]["measured_code_hashes_current"] is False
+    assert all(value for key, value in benchmark["checks"].items()
+               if key != "measured_code_hashes_current")
     assert set(benchmark["qualification"]) == set(benchmark["expected_true_qualification_keys"])
     assert benchmark["qualification"]["source_private_canaries_seeded"] is True
     assert release_verify_v520.documentation_audit()["passed"] is True

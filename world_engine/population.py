@@ -3,7 +3,7 @@ from __future__ import annotations
 import hashlib
 import math
 import sqlite3
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
 
@@ -11,7 +11,7 @@ if TYPE_CHECKING:
     from .engine import WorldEngine
 
 
-POPULATION_SCHEMA = r'''
+POPULATION_SCHEMA = r"""
 CREATE TABLE IF NOT EXISTS population_config (
     campaign_id TEXT PRIMARY KEY,
     enabled INTEGER NOT NULL DEFAULT 1,
@@ -131,6 +131,28 @@ CREATE TABLE IF NOT EXISTS settlement_service_needs (
     FOREIGN KEY(campaign_id,location_id) REFERENCES locations(campaign_id,id) ON DELETE CASCADE
 );
 
+CREATE TABLE IF NOT EXISTS settlement_capacity_contributions (
+    campaign_id TEXT NOT NULL,
+    receipt_id TEXT NOT NULL,
+    capacity_kind TEXT NOT NULL CHECK(capacity_kind IN ('housing','water')),
+    project_id TEXT NOT NULL,
+    service_id TEXT NOT NULL,
+    location_id TEXT NOT NULL,
+    owner_faction_id TEXT NOT NULL,
+    capacity REAL NOT NULL CHECK(capacity > 0),
+    active INTEGER NOT NULL CHECK(active IN (0,1)),
+    applied_revision INTEGER NOT NULL,
+    applied_world_time TEXT NOT NULL,
+    reversed_revision INTEGER,
+    reversed_world_time TEXT,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY(campaign_id,receipt_id,capacity_kind),
+    FOREIGN KEY(campaign_id,location_id) REFERENCES locations(campaign_id,id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_settlement_capacity_contribution_active
+    ON settlement_capacity_contributions(campaign_id,location_id,capacity_kind,active);
+
 CREATE TABLE IF NOT EXISTS population_flows (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     campaign_id TEXT NOT NULL,
@@ -158,7 +180,58 @@ CREATE INDEX IF NOT EXISTS idx_population_flows_time
     ON population_flows(campaign_id,world_time,id);
 CREATE INDEX IF NOT EXISTS idx_settlement_service_gap
     ON settlement_service_needs(campaign_id,location_id,gap DESC,service_kind);
-'''
+"""
+
+
+# These tables hold only aggregate, explicitly public affiliation projections.
+# They intentionally are not a second person/NPC model and contain no belief,
+# memory, or knowledge fields. Culture policy owns when a projection changes;
+# Population owns the bounded persistence and cohort-state mutation.
+POPULATION_PUBLIC_AFFILIATION_SCHEMA = r"""
+CREATE TABLE IF NOT EXISTS population_public_affiliation_boundaries (
+    campaign_id TEXT NOT NULL,
+    boundary_world_time TEXT NOT NULL,
+    location_count INTEGER NOT NULL CHECK(location_count >= 0),
+    created_at TEXT NOT NULL,
+    PRIMARY KEY(campaign_id,boundary_world_time),
+    FOREIGN KEY(campaign_id) REFERENCES campaigns(id) ON DELETE CASCADE
+);
+CREATE TABLE IF NOT EXISTS population_public_affiliation_snapshots (
+    campaign_id TEXT NOT NULL,
+    boundary_world_time TEXT NOT NULL,
+    location_id TEXT NOT NULL,
+    payload_json TEXT NOT NULL,
+    input_digest TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY(campaign_id,boundary_world_time,location_id),
+    FOREIGN KEY(campaign_id) REFERENCES campaigns(id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_population_public_affiliation_snapshot_boundary
+    ON population_public_affiliation_snapshots(campaign_id,boundary_world_time,location_id);
+CREATE TABLE IF NOT EXISTS population_public_affiliation_receipts (
+    campaign_id TEXT NOT NULL,
+    decision_key TEXT NOT NULL,
+    scope_id TEXT NOT NULL,
+    location_id TEXT NOT NULL,
+    dimension TEXT NOT NULL,
+    boundary_world_time TEXT NOT NULL,
+    before_json TEXT NOT NULL,
+    after_json TEXT NOT NULL,
+    observed_json TEXT NOT NULL,
+    input_digest TEXT NOT NULL,
+    revision INTEGER NOT NULL,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY(campaign_id,decision_key),
+    FOREIGN KEY(campaign_id) REFERENCES campaigns(id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_population_public_affiliation_receipt_location
+    ON population_public_affiliation_receipts(campaign_id,location_id,dimension,boundary_world_time);
+"""
+
+PUBLIC_AFFILIATION_DIMENSIONS = frozenset({"culture_affiliations", "public_faith_affiliations"})
+PUBLIC_AFFILIATION_MAX_LABELS = 8
+PUBLIC_AFFILIATION_MAX_LOCATIONS = 128
+PUBLIC_AFFILIATION_MAX_COHORTS = 8192
 
 
 # Engineering defaults, not claims about historical settlement requirements.
@@ -181,6 +254,10 @@ DEFAULT_RANK_THRESHOLDS: tuple[tuple[float, str], ...] = (
     (0.0, "empty"),
 )
 
+# Generated cohorts are opt-in. Old saves keep their ``mixed``/unknown-age
+# aggregate rows unless a generator explicitly asks for this profile's values.
+GENERATED_DEMOGRAPHIC_PROFILE_STATE_KEY = "generated_demographic_profile"
+_GENERATED_DEMOGRAPHIC_AGE_BANDS = ("child", "adult", "elder")
 DANGEROUS_EFFECTS: dict[str, float] = {
     "fire": 1.0,
     "smoke": 0.45,
@@ -213,6 +290,213 @@ class PopulationKernel:
 
     def __init__(self, engine: WorldEngine):
         self.e = engine
+
+    def install_public_affiliation_schema_db(self, db: sqlite3.Connection) -> None:
+        """Install storage for bounded public aggregate affiliation projections."""
+        self.e._execute_script_db(db, POPULATION_PUBLIC_AFFILIATION_SCHEMA)
+
+    @classmethod
+    def _public_affiliation_distribution(cls, value: Any, field: str) -> dict[str, float]:
+        if not isinstance(value, dict) or not 1 <= len(value) <= PUBLIC_AFFILIATION_MAX_LABELS:
+            raise ValueError(f"{field} must have 1..{PUBLIC_AFFILIATION_MAX_LABELS} labels")
+        result: dict[str, float] = {}
+        for raw_label, raw_share in value.items():
+            if not isinstance(raw_label, str) or not raw_label.strip() or len(raw_label) > 100:
+                raise ValueError(f"{field} labels must be non-empty strings up to 100 characters")
+            if raw_label in result:
+                raise ValueError(f"{field} labels must be unique")
+            result[raw_label] = cls._finite_number(raw_share, f"{field}.{raw_label}", minimum=0.0, maximum=1.0)
+        total = sum(result.values())
+        if abs(total - 1.0) > 1e-9:
+            raise ValueError(f"{field} shares must sum to one")
+        return {label: result[label] for label in sorted(result)}
+
+    @classmethod
+    def _public_affiliations(cls, value: Any, field: str = "state.public_affiliations") -> dict[str, dict[str, float]]:
+        if not isinstance(value, dict) or set(value) - PUBLIC_AFFILIATION_DIMENSIONS:
+            raise ValueError(f"{field} has unsupported dimensions")
+        return {
+            dimension: cls._public_affiliation_distribution(shares, f"{field}.{dimension}")
+            for dimension, shares in sorted(value.items())
+        }
+
+    def prepare_public_affiliation_boundary_db(
+        self, db: sqlite3.Connection, campaign_id: str, when: datetime,
+    ) -> dict[str, Any]:
+        """Freeze public cohort aggregates for a culture decision boundary.
+
+        Exactly the current and immediately preceding boundaries are retained per
+        campaign.  The retained prior boundary makes interrupted/reopened cycles
+        reproducible without allowing an unbounded historical cache.
+        """
+        if not isinstance(when, datetime) or when.tzinfo is None:
+            raise ValueError("public affiliation boundary must be timezone-aware")
+        boundary = when.astimezone(timezone.utc).isoformat()
+        existing = db.execute(
+            "SELECT location_count FROM population_public_affiliation_boundaries WHERE campaign_id=? AND boundary_world_time=?",
+            (campaign_id, boundary),
+        ).fetchone()
+        if existing is not None:
+            return {"status": "replayed", "boundary": boundary, "locations": int(existing["location_count"])}
+        rows = db.execute(
+            """SELECT id,location_id,count,state_json FROM population_cohorts
+               WHERE campaign_id=? AND count>0 ORDER BY location_id,id LIMIT ?""",
+            (campaign_id, PUBLIC_AFFILIATION_MAX_COHORTS + 1),
+        ).fetchall()
+        if len(rows) > PUBLIC_AFFILIATION_MAX_COHORTS:
+            raise ValueError("public affiliation cohort scan exceeds bound")
+        by_location: dict[str, dict[str, Any]] = {}
+        for row in rows:
+            location_id = str(row["location_id"])
+            if location_id not in by_location and len(by_location) >= PUBLIC_AFFILIATION_MAX_LOCATIONS:
+                raise ValueError("public affiliation location scan exceeds bound")
+            state = self.e._loads(row["state_json"] or "{}")
+            if not isinstance(state, dict):
+                raise ValueError("population cohort state must be an object")
+            public = state.get("public_affiliations", {})
+            public = self._public_affiliations(public) if public else {}
+            item = by_location.setdefault(location_id, {"population": 0.0, "weighted": {}, "represented": {}, "inputs": []})
+            count = float(row["count"])
+            item["population"] += count
+            # The snapshot digest deliberately contains only public projection
+            # inputs, not the cohort's culture, beliefs, or other state.
+            item["inputs"].append({"cohort_id": str(row["id"]), "count": count, "public_affiliations": public})
+            for dimension, shares in public.items():
+                represented = item["represented"].get(dimension, 0.0) + count
+                item["represented"][dimension] = represented
+                weights = item["weighted"].setdefault(dimension, {})
+                for label, share in shares.items():
+                    weights[label] = weights.get(label, 0.0) + count * share
+        for location_id, item in by_location.items():
+            dimensions = {
+                dimension: {label: weight / item["represented"][dimension] for label, weight in sorted(weights.items())}
+                for dimension, weights in sorted(item["weighted"].items())
+                if item["represented"][dimension] > 0.0
+            }
+            payload = {"location_id": location_id, "population": item["population"], "dimensions": dimensions}
+            digest = hashlib.sha256(self.e._dumps(item["inputs"]).encode("utf-8")).hexdigest()
+            db.execute(
+                """INSERT INTO population_public_affiliation_snapshots
+                   (campaign_id,boundary_world_time,location_id,payload_json,input_digest,created_at)
+                   VALUES(?,?,?,?,?,?)""",
+                (campaign_id, boundary, location_id, self.e._dumps(payload), digest, self.e._now()),
+            )
+        db.execute(
+            "INSERT INTO population_public_affiliation_boundaries(campaign_id,boundary_world_time,location_count,created_at) VALUES(?,?,?,?)",
+            (campaign_id, boundary, len(by_location), self.e._now()),
+        )
+        boundaries = [row[0] for row in db.execute(
+            "SELECT boundary_world_time FROM population_public_affiliation_boundaries WHERE campaign_id=? ORDER BY boundary_world_time DESC",
+            (campaign_id,),
+        ).fetchall()]
+        for stale in boundaries[2:]:
+            db.execute(
+                "DELETE FROM population_public_affiliation_snapshots WHERE campaign_id=? AND boundary_world_time=?",
+                (campaign_id, stale),
+            )
+            db.execute(
+                "DELETE FROM population_public_affiliation_boundaries WHERE campaign_id=? AND boundary_world_time=?",
+                (campaign_id, stale),
+            )
+        return {"status": "prepared", "boundary": boundary, "locations": len(by_location)}
+
+    def public_affiliation_snapshot_db(
+        self, db: sqlite3.Connection, campaign_id: str, location_id: str, when: datetime,
+    ) -> dict[str, Any] | None:
+        if not isinstance(when, datetime) or when.tzinfo is None:
+            raise ValueError("public affiliation boundary must be timezone-aware")
+        row = db.execute(
+            """SELECT payload_json,input_digest FROM population_public_affiliation_snapshots
+               WHERE campaign_id=? AND boundary_world_time=? AND location_id=?""",
+            (campaign_id, when.astimezone(timezone.utc).isoformat(), location_id),
+        ).fetchone()
+        if row is None:
+            return None
+        payload = self.e._loads(row["payload_json"])
+        if not isinstance(payload, dict):
+            raise ValueError("public affiliation snapshot payload is invalid")
+        return {"payload": payload, "input_digest": str(row["input_digest"])}
+
+    def apply_public_affiliation_distributions_db(
+        self, db: sqlite3.Connection, campaign_id: str, *, scope_id: str,
+        location_id: str, distributions: Any, boundary: datetime,
+        decision_key: str, revision: int, observed: Any,
+    ) -> dict[str, Any]:
+        """Atomically set public projections without changing cohort identity/count."""
+        if not isinstance(distributions, Mapping) or not distributions or set(distributions) - PUBLIC_AFFILIATION_DIMENSIONS:
+            raise ValueError("public affiliation dimensions are invalid")
+        desired = {
+            dimension: self._public_affiliation_distribution(distribution, f"public affiliation {dimension}")
+            for dimension, distribution in sorted(distributions.items())
+        }
+        if not isinstance(scope_id, str) or not scope_id or not isinstance(decision_key, str) or not decision_key:
+            raise ValueError("public affiliation receipt identity is invalid")
+        if isinstance(revision, bool) or not isinstance(revision, int) or revision < 0:
+            raise ValueError("public affiliation revision is invalid")
+        if not isinstance(boundary, datetime) or boundary.tzinfo is None:
+            raise ValueError("public affiliation boundary must be timezone-aware")
+        observed_json = self.e._dumps(observed)
+        input_digest = hashlib.sha256(observed_json.encode("utf-8")).hexdigest()
+        prior = db.execute(
+            """SELECT after_json FROM population_public_affiliation_receipts
+               WHERE campaign_id=? AND decision_key=?""", (campaign_id, decision_key),
+        ).fetchone()
+        if prior is not None:
+            stored = self.e._loads(prior["after_json"])
+            if not isinstance(stored, dict):
+                raise ValueError("public affiliation receipt is invalid")
+            return {"status": "adopted", "replayed": True, "distributions": stored}
+        rows = db.execute(
+            "SELECT id,state_json FROM population_cohorts WHERE campaign_id=? AND location_id=? AND count>0 ORDER BY id",
+            (campaign_id, location_id),
+        ).fetchall()
+        if not rows:
+            return {"status": "blocked", "reason": "location has no aggregate cohorts"}
+        before = self.public_affiliation_snapshot_db(db, campaign_id, location_id, boundary)
+        if before is None:
+            raise ValueError("public affiliation boundary was not prepared")
+        for row in rows:
+            state = self.e._loads(row["state_json"] or "{}")
+            if not isinstance(state, dict):
+                raise ValueError("population cohort state must be an object")
+            public = self._public_affiliations(state.get("public_affiliations", {})) if state.get("public_affiliations") else {}
+            public.update(desired)
+            state["public_affiliations"] = public
+            self._validate_cohort_state(state)
+            # No count, culture, cohort identity, or private state column changes.
+            db.execute(
+                "UPDATE population_cohorts SET state_json=?,updated_at=? WHERE campaign_id=? AND id=?",
+                (self.e._dumps(state), self.e._now(), campaign_id, row["id"]),
+            )
+        before_payload = before["payload"]
+        db.execute(
+            """INSERT INTO population_public_affiliation_receipts
+               (campaign_id,decision_key,scope_id,location_id,dimension,boundary_world_time,
+                before_json,after_json,observed_json,input_digest,revision,created_at)
+               VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""",
+            (campaign_id, decision_key, scope_id, location_id, ",".join(sorted(desired)),
+             boundary.astimezone(timezone.utc).isoformat(), self.e._dumps(before_payload),
+             self.e._dumps(desired), observed_json, input_digest, revision, self.e._now()),
+        )
+        return {"status": "adopted", "replayed": False, "distributions": desired,
+                "observed_input_digest": input_digest, "cohorts": len(rows)}
+
+    def apply_public_affiliation_distribution_db(
+        self, db: sqlite3.Connection, campaign_id: str, *, scope_id: str,
+        location_id: str, dimension: str, distribution: Any, boundary: datetime,
+        decision_key: str, revision: int, observed: Any,
+    ) -> dict[str, Any]:
+        """Compatibility wrapper for callers changing exactly one dimension."""
+        if dimension not in PUBLIC_AFFILIATION_DIMENSIONS:
+            raise ValueError("unsupported public affiliation dimension")
+        result = self.apply_public_affiliation_distributions_db(
+            db, campaign_id, scope_id=scope_id, location_id=location_id,
+            distributions={dimension: distribution}, boundary=boundary,
+            decision_key=decision_key, revision=revision, observed=observed,
+        )
+        if result["status"] == "adopted":
+            return {**result, "distribution": result["distributions"][dimension]}
+        return result
 
     @staticmethod
     def _finite_number(
@@ -284,7 +568,9 @@ class PopulationKernel:
             for raw_key, child in value.items():
                 key = str(raw_key).strip().lower()
                 if key in private_keys:
-                    raise ValueError(f"{path}.{raw_key} is not allowed in generated population state")
+                    raise ValueError(
+                        f"{path}.{raw_key} is not allowed in generated population state"
+                    )
                 if key == "visibility" and str(child).strip().lower() != "public":
                     raise ValueError(f"{path}.{raw_key} must be public")
                 cls._validate_promoted_state(child, f"{path}.{raw_key}")
@@ -345,7 +631,9 @@ class PopulationKernel:
                         minimum=0.0,
                     )
                 else:
-                    per = raw.get("people_per_unit", 1) if isinstance(raw, dict) else raw
+                    per = (
+                        raw.get("people_per_unit", 1) if isinstance(raw, dict) else raw
+                    )
                     cls._finite_number(
                         per,
                         f"state.service_requirements.{kind}.people_per_unit",
@@ -355,12 +643,135 @@ class PopulationKernel:
     @classmethod
     def _validate_cohort_state(cls, state: dict[str, Any]) -> None:
         cls._validate_state_numbers(state)
+        if "public_affiliations" in state:
+            cls._public_affiliations(state["public_affiliations"])
         if "child_death_rate_annual" in state:
             cls._finite_number(
                 state["child_death_rate_annual"],
                 "state.child_death_rate_annual",
                 minimum=0.0,
             )
+
+    @classmethod
+    def _validate_generated_demographic_profile(cls, profile: Any) -> dict[str, Any]:
+        """Validate explicit aggregate-stage data used only by future generators.
+
+        ``expected_residence_days`` models a mean aggregate stage residence via
+        a daily expected flow. It is not a minimum age or an exact birthday.
+        """
+        if not isinstance(profile, dict):
+            raise ValueError("generated demographic profile must be an object")
+        if set(profile) != {"stages"}:
+            raise ValueError("generated demographic profile supports only stages")
+        raw_stages = profile.get("stages")
+        if not isinstance(raw_stages, list) or len(raw_stages) != len(
+            _GENERATED_DEMOGRAPHIC_AGE_BANDS
+        ):
+            raise ValueError(
+                "generated demographic profile requires child, adult, and elder stages"
+            )
+
+        canonical: list[dict[str, Any]] = []
+        seen: set[str] = set()
+        for index, expected_band in enumerate(_GENERATED_DEMOGRAPHIC_AGE_BANDS):
+            raw_stage = raw_stages[index]
+            if not isinstance(raw_stage, dict):
+                raise ValueError(f"stages[{index}] must be an object")
+            allowed = {
+                "id",
+                "age_band",
+                "initial_share",
+                "labor_participation",
+                "birth_rate_annual",
+                "death_rate_annual",
+                "expected_residence_days",
+            }
+            unknown = set(raw_stage) - allowed
+            if unknown:
+                raise ValueError(
+                    f"stages[{index}] has unsupported fields: {sorted(unknown)}"
+                )
+            stage_id = str(raw_stage.get("id", "")).strip()
+            if not stage_id or len(stage_id) > 80:
+                raise ValueError(
+                    f"stages[{index}].id must be a non-empty string up to 80 characters"
+                )
+            if stage_id in seen:
+                raise ValueError(f"duplicate generated demographic stage: {stage_id}")
+            seen.add(stage_id)
+            age_band = str(raw_stage.get("age_band", "")).strip().lower()
+            if age_band != expected_band:
+                raise ValueError(
+                    "generated demographic stages must be ordered child, adult, elder"
+                )
+            if "initial_share" not in raw_stage:
+                raise ValueError(f"stages[{index}] requires explicit initial_share")
+            initial_share = cls._finite_number(
+                raw_stage["initial_share"],
+                f"stages[{index}].initial_share",
+                minimum=0.0,
+                maximum=1.0,
+            )
+            if "labor_participation" not in raw_stage:
+                raise ValueError(
+                    f"stages[{index}] requires explicit labor_participation"
+                )
+            labor_participation = cls._finite_number(
+                raw_stage["labor_participation"],
+                f"stages[{index}].labor_participation",
+                minimum=0.0,
+                maximum=1.0,
+            )
+            if (
+                "birth_rate_annual" not in raw_stage
+                or "death_rate_annual" not in raw_stage
+            ):
+                raise ValueError(
+                    f"stages[{index}] requires explicit birth_rate_annual and death_rate_annual"
+                )
+            birth_rate = cls._finite_number(
+                raw_stage["birth_rate_annual"],
+                f"stages[{index}].birth_rate_annual",
+                minimum=0.0,
+            )
+            death_rate = cls._finite_number(
+                raw_stage["death_rate_annual"],
+                f"stages[{index}].death_rate_annual",
+                minimum=0.0,
+            )
+            if age_band != "adult" and birth_rate != 0.0:
+                raise ValueError(
+                    "only the adult generated demographic stage may have births"
+                )
+            stage: dict[str, Any] = {
+                "id": stage_id,
+                "age_band": age_band,
+                "initial_share": initial_share,
+                "labor_participation": labor_participation,
+                "birth_rate_annual": birth_rate,
+                "death_rate_annual": death_rate,
+            }
+            if age_band == "elder":
+                if "expected_residence_days" in raw_stage:
+                    raise ValueError(
+                        "the elder generated demographic stage must not transition"
+                    )
+            else:
+                if "expected_residence_days" not in raw_stage:
+                    raise ValueError(
+                        f"stages[{index}] requires expected_residence_days"
+                    )
+                stage["expected_residence_days"] = cls._finite_integer(
+                    raw_stage["expected_residence_days"],
+                    f"stages[{index}].expected_residence_days",
+                    minimum=1,
+                )
+            canonical.append(stage)
+        if not math.isclose(
+            sum(stage["initial_share"] for stage in canonical), 1.0, abs_tol=1e-9
+        ):
+            raise ValueError("generated demographic initial_share values must sum to 1")
+        return {"stages": canonical}
 
     @staticmethod
     def _utc(value: datetime) -> datetime:
@@ -369,16 +780,21 @@ class PopulationKernel:
         return value.astimezone(timezone.utc)
 
     def _campaign_time_db(self, db: sqlite3.Connection, campaign_id: str) -> datetime:
-        row = db.execute("SELECT world_time FROM campaigns WHERE id=?", (campaign_id,)).fetchone()
+        row = db.execute(
+            "SELECT world_time FROM campaigns WHERE id=?", (campaign_id,)
+        ).fetchone()
         if not row:
             raise KeyError(f"unknown campaign: {campaign_id}")
         return self._utc(datetime.fromisoformat(str(row["world_time"])))
 
     @staticmethod
     def _table_exists_db(db: sqlite3.Connection, table: str) -> bool:
-        return db.execute(
-            "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (table,)
-        ).fetchone() is not None
+        return (
+            db.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (table,)
+            ).fetchone()
+            is not None
+        )
 
     def seed_defaults_db(self, db: sqlite3.Connection, campaign_id: str) -> None:
         now = self.e._now()
@@ -461,6 +877,117 @@ class PopulationKernel:
                 "SELECT * FROM population_config WHERE campaign_id=?", (campaign_id,)
             ).fetchone()
         return self._decode_config(row)
+
+    def configure_generated_demographic_profile(
+        self, campaign_id: str, profile: dict[str, Any] | None
+    ) -> dict[str, Any] | None:
+        """Set or clear the profile consumed by future procedural cohorts only."""
+        canonical = (
+            None
+            if profile is None
+            else self._validate_generated_demographic_profile(profile)
+        )
+        with self.e._write_db() as db:
+            config = self._config_db(db, campaign_id)
+            state = self.e._loads(config["state_json"] or "{}")
+            if not isinstance(state, dict):
+                raise ValueError("population config state must be an object")
+            if canonical is None:
+                state.pop(GENERATED_DEMOGRAPHIC_PROFILE_STATE_KEY, None)
+            else:
+                state[GENERATED_DEMOGRAPHIC_PROFILE_STATE_KEY] = canonical
+            self._validate_state_numbers(state)
+            db.execute(
+                "UPDATE population_config SET state_json=?,updated_at=? WHERE campaign_id=?",
+                (self.e._dumps(state), self.e._now(), campaign_id),
+            )
+        return canonical
+
+    def generated_demographic_profile(self, campaign_id: str) -> dict[str, Any] | None:
+        """Read an opt-in profile without seeding or mutating campaign state."""
+        campaign_id = self.e._clean_id(campaign_id)
+        with self.e._db() as db:
+            if not db.execute(
+                "SELECT 1 FROM campaigns WHERE id=?", (campaign_id,)
+            ).fetchone():
+                raise KeyError(f"unknown campaign: {campaign_id}")
+            row = db.execute(
+                "SELECT state_json FROM population_config WHERE campaign_id=?",
+                (campaign_id,),
+            ).fetchone()
+        if row is None:
+            return None
+        state = self.e._loads(row["state_json"] or "{}")
+        if not isinstance(state, dict):
+            raise ValueError("population config state must be an object")
+        raw = state.get(GENERATED_DEMOGRAPHIC_PROFILE_STATE_KEY)
+        return (
+            None if raw is None else self._validate_generated_demographic_profile(raw)
+        )
+
+    @classmethod
+    def generated_cohort_stage_values(
+        cls,
+        profile: dict[str, Any],
+        stage_id: str,
+        cohort_ids: dict[str, str],
+    ) -> dict[str, Any]:
+        """Return generator-ready values for one stage of an explicit profile.
+
+        The generator owns cohort IDs and must create every target before it
+        promotes rows with the resulting link. This helper does not inspect or
+        rewrite legacy cohorts and does not materialize named people.
+        """
+        canonical = cls._validate_generated_demographic_profile(profile)
+        stages = canonical["stages"]
+        selected_index = next(
+            (index for index, stage in enumerate(stages) if stage["id"] == stage_id),
+            None,
+        )
+        if selected_index is None:
+            raise KeyError(f"unknown generated demographic stage: {stage_id}")
+        expected_ids = {str(stage["id"]) for stage in stages}
+        if set(cohort_ids) != expected_ids:
+            raise ValueError(
+                "cohort_ids must contain exactly one id for every generated stage"
+            )
+        normalized_ids: dict[str, str] = {}
+        for key, value in cohort_ids.items():
+            if not isinstance(value, str) or not value.strip():
+                raise ValueError(
+                    "generated demographic cohort ids must be non-empty strings"
+                )
+            normalized_ids[key] = value.strip()
+        if len(set(normalized_ids.values())) != len(normalized_ids):
+            raise ValueError("generated demographic cohort ids must be distinct")
+        stage = dict(stages[selected_index])
+        next_stage = (
+            stages[selected_index + 1] if selected_index + 1 < len(stages) else None
+        )
+        values: dict[str, Any] = {
+            "age_band": stage["age_band"],
+            "labor_participation": stage["labor_participation"],
+            "birth_rate_annual": stage["birth_rate_annual"],
+            "death_rate_annual": stage["death_rate_annual"],
+            "next_cohort_id": None
+            if next_stage is None
+            else normalized_ids[str(next_stage["id"])],
+            "transition_rate_annual": 0.0,
+            "state": {"generated_demographic_stage": stage["id"]},
+        }
+        if stage["age_band"] == "adult":
+            child_stage = stages[0]
+            values["state"].update(
+                {
+                    "child_cohort_id": normalized_ids[str(child_stage["id"])],
+                    "child_death_rate_annual": child_stage["death_rate_annual"],
+                }
+            )
+        if next_stage is not None:
+            residence_days = int(stage["expected_residence_days"])
+            values["transition_rate_annual"] = 365.0 / residence_days
+            values["state"]["expected_residence_days"] = residence_days
+        return values
 
     def _decode_config(self, row: sqlite3.Row) -> dict[str, Any]:
         data = dict(row)
@@ -578,13 +1105,25 @@ class PopulationKernel:
             "updated_at": None,
         }
 
+    def _capacity_deltas_db(self, db: sqlite3.Connection, campaign_id: str, location_id: str) -> dict[str, float]:
+        rows = db.execute("SELECT capacity_kind,COALESCE(SUM(capacity),0) AS capacity FROM settlement_capacity_contributions WHERE campaign_id=? AND location_id=? AND active=1 GROUP BY capacity_kind", (campaign_id, location_id)).fetchall()
+        return {str(row["capacity_kind"]): max(0.0, float(row["capacity"])) for row in rows}
+
     def _profile_view_db(
-        self, db: sqlite3.Connection, campaign_id: str, location_id: str, population: float
+        self,
+        db: sqlite3.Connection,
+        campaign_id: str,
+        location_id: str,
+        population: float,
     ) -> dict[str, Any]:
         """Return a read-only settlement profile, synthesizing neutral defaults."""
         row = self._profile_db(db, campaign_id, location_id)
         if row is not None:
-            return dict(row)
+            data = dict(row)
+            deltas = self._capacity_deltas_db(db, campaign_id, location_id)
+            data["housing_capacity"] = float(data["housing_capacity"]) + deltas.get("housing", 0.0)
+            data["water_capacity"] = float(data["water_capacity"]) + deltas.get("water", 0.0)
+            return data
         world_time = self._campaign_time_db(db, campaign_id).isoformat()
         population = self._finite_number(population, "population", minimum=0.0)
         return {
@@ -620,7 +1159,9 @@ class PopulationKernel:
             return row
         ps = self._population_state_db(db, campaign_id, location_id)
         pop = self._finite_number(
-            population_hint if population_hint is not None else (ps["population"] if ps else 0.0),
+            population_hint
+            if population_hint is not None
+            else (ps["population"] if ps else 0.0),
             "population_hint",
             minimum=0.0,
         )
@@ -646,6 +1187,35 @@ class PopulationKernel:
         if result is None:
             raise RuntimeError("settlement profile installation failed")
         return result
+
+    def apply_construction_capacity_db(self, db: sqlite3.Connection, campaign_id: str, location_id: str, *, project_id: str, receipt_id: str, service_id: str, service_kind: str, capacity: float, owner_faction_id: str, active: bool, revision: int, when: datetime) -> dict[str, Any]:
+        """Apply or reverse one receipt-backed housing/water contribution."""
+        location_id = self.e._clean_id(location_id); project_id = self.e._clean_id(project_id); receipt_id = self.e._clean_id(receipt_id); service_id = self.e._clean_id(service_id); owner_faction_id = self.e._clean_id(owner_faction_id)
+        kind = str(service_kind).strip().lower()
+        if kind not in {"housing", "water"} or not isinstance(active, bool): raise ValueError("construction capacity kind/active is invalid")
+        capacity = self._finite_number(capacity, "construction capacity", minimum=1e-9)
+        project = db.execute("SELECT location_id,owner_faction_id,project_kind,progress,work_required,metadata_json FROM politics_projects WHERE campaign_id=? AND id=?", (campaign_id, project_id)).fetchone()
+        if not project or str(project["project_kind"]) != "construction.v1" or str(project["location_id"]) != location_id or str(project["owner_faction_id"]) != owner_faction_id or float(project["progress"]) + 1e-9 < float(project["work_required"]): raise ValueError("construction capacity project is not completed locally")
+        metadata = self.e._loads(project["metadata_json"] or "{}"); contract = metadata.get("construction", {}) if isinstance(metadata, dict) else {}; service = contract.get("service", {}) if isinstance(contract, dict) else {}; receipt = contract.get("receipt", {}) if isinstance(contract, dict) else {}
+        if not isinstance(service, dict) or not isinstance(receipt, dict) or str(service.get("id")) != service_id or str(service.get("kind")).lower() != kind or float(service.get("capacity", -1)) != capacity or str(receipt.get("id")) != receipt_id: raise ValueError("construction capacity receipt binding mismatch")
+        row = db.execute("SELECT location_id,kind,state_json FROM town_services WHERE campaign_id=? AND id=?", (campaign_id, service_id)).fetchone()
+        if not row or str(row["location_id"]) != location_id or str(row["kind"]).lower() != kind: raise ValueError("construction capacity service mismatch")
+        state = self.e._loads(row["state_json"] or "{}"); bound = state.get("construction", {}) if isinstance(state, dict) else {}
+        if not isinstance(bound, dict) or str(bound.get("receipt_id")) != receipt_id or str(bound.get("project_id")) != project_id: raise ValueError("construction capacity service receipt mismatch")
+        destroyed = bool(receipt.get("destroyed")); valid_state = bool(state.get("active")) and float(state.get("capacity", 0)) == capacity
+        if active and (destroyed or not valid_state): raise ValueError("construction capacity activation is not canonical")
+        if not active and (not destroyed or bool(state.get("active")) or float(state.get("capacity", 0)) != 0): raise ValueError("construction capacity reversal is not canonical")
+        existing = db.execute("SELECT * FROM settlement_capacity_contributions WHERE campaign_id=? AND receipt_id=? AND capacity_kind=?", (campaign_id, receipt_id, kind)).fetchone()
+        if existing is None:
+            if not active: return {"status": "noop", "receipt_id": receipt_id, "capacity_kind": kind}
+            self._ensure_profile_db(db, campaign_id, location_id)
+            db.execute("INSERT INTO settlement_capacity_contributions(campaign_id,receipt_id,capacity_kind,project_id,service_id,location_id,owner_faction_id,capacity,active,applied_revision,applied_world_time,reversed_revision,reversed_world_time,updated_at) VALUES(?,?,?,?,?,?,?,?,1,?,?,NULL,NULL,?)", (campaign_id,receipt_id,kind,project_id,service_id,location_id,owner_faction_id,capacity,int(revision),when.isoformat(),self.e._now()))
+            return {"status":"applied","receipt_id":receipt_id,"capacity_kind":kind,"capacity":capacity}
+        immutable = (str(existing["project_id"]),str(existing["service_id"]),str(existing["location_id"]),str(existing["owner_faction_id"]),float(existing["capacity"]))
+        if immutable != (project_id,service_id,location_id,owner_faction_id,capacity): raise ValueError("construction capacity replay conflicts")
+        if bool(existing["active"]) == active: return {"status":"replayed","receipt_id":receipt_id,"capacity_kind":kind}
+        db.execute("UPDATE settlement_capacity_contributions SET active=?,reversed_revision=?,reversed_world_time=?,updated_at=? WHERE campaign_id=? AND receipt_id=? AND capacity_kind=?", (int(active),None if active else int(revision),None if active else when.isoformat(),self.e._now(),campaign_id,receipt_id,kind))
+        return {"status":"applied" if active else "reversed","receipt_id":receipt_id,"capacity_kind":kind,"capacity":capacity}
 
     def save_settlement(
         self,
@@ -692,7 +1262,9 @@ class PopulationKernel:
                 minimum=0.0,
             )
             now_world = self._campaign_time_db(db, campaign_id).isoformat()
-            founded = founded_world_time or (current["founded_world_time"] if current else now_world)
+            founded = founded_world_time or (
+                current["founded_world_time"] if current else now_world
+            )
             datetime.fromisoformat(str(founded))
             db.execute(
                 """INSERT INTO settlement_profiles(
@@ -715,11 +1287,21 @@ class PopulationKernel:
                     rank,
                     housing,
                     water,
-                    self._finite_number(sanitation, "sanitation", minimum=0.0, maximum=1.0),
-                    self._finite_number(healthcare, "healthcare", minimum=0.0, maximum=1.0),
-                    self._finite_number(prosperity, "prosperity", minimum=0.0, maximum=1.0),
-                    self._finite_number(stability, "stability", minimum=0.0, maximum=1.0),
-                    self._finite_number(attractiveness, "attractiveness", minimum=0.0, maximum=1.0),
+                    self._finite_number(
+                        sanitation, "sanitation", minimum=0.0, maximum=1.0
+                    ),
+                    self._finite_number(
+                        healthcare, "healthcare", minimum=0.0, maximum=1.0
+                    ),
+                    self._finite_number(
+                        prosperity, "prosperity", minimum=0.0, maximum=1.0
+                    ),
+                    self._finite_number(
+                        stability, "stability", minimum=0.0, maximum=1.0
+                    ),
+                    self._finite_number(
+                        attractiveness, "attractiveness", minimum=0.0, maximum=1.0
+                    ),
                     int(self._require_bool(auto_rank, "auto_rank")),
                     founded,
                     current["last_processed_world_time"] if current else now_world,
@@ -736,7 +1318,11 @@ class PopulationKernel:
                 "settlement_profile_saved",
                 f"Settlement profile saved: {location_id}",
                 region=location_id,
-                payload={"location_id": location_id, "rank": rank, "settlement_type": settlement_type},
+                payload={
+                    "location_id": location_id,
+                    "rank": rank,
+                    "settlement_type": settlement_type,
+                },
             )
             snapshot = self._snapshot_location_db(db, campaign_id, location_id)
             snapshot["revision"] = rev
@@ -806,9 +1392,7 @@ class PopulationKernel:
         )
 
     @staticmethod
-    def _canonical_row_matches(
-        row: sqlite3.Row, expected: dict[str, Any]
-    ) -> bool:
+    def _canonical_row_matches(row: sqlite3.Row, expected: dict[str, Any]) -> bool:
         return all(row[key] == value for key, value in expected.items())
 
     def promote_records_db(
@@ -884,19 +1468,27 @@ class PopulationKernel:
                     )
                 raw_location = record.pop("location_id", record.pop("id", None))
                 if raw_location is None:
-                    raise ValueError(f"settlement_profiles[{index}] requires location_id")
+                    raise ValueError(
+                        f"settlement_profiles[{index}] requires location_id"
+                    )
                 location_id = self.e._clean_id(str(raw_location))
                 self._validate_location_db(db, campaign_id, location_id)
                 state = record.pop("state", {}) or {}
                 if not isinstance(state, dict):
-                    raise ValueError(f"settlement_profiles[{index}].state must be an object")
-                self._validate_promoted_state(state, f"settlement_profiles[{index}].state")
+                    raise ValueError(
+                        f"settlement_profiles[{index}].state must be an object"
+                    )
+                self._validate_promoted_state(
+                    state, f"settlement_profiles[{index}].state"
+                )
                 self._validate_profile_state(state)
                 founded = str(record.pop("founded_world_time", now_world))
                 datetime.fromisoformat(founded)
                 expected = {
                     "location_id": location_id,
-                    "settlement_type": str(record.pop("settlement_type", "settlement") or "settlement")[:80],
+                    "settlement_type": str(
+                        record.pop("settlement_type", "settlement") or "settlement"
+                    )[:80],
                     "rank": str(record.pop("rank", "unranked") or "unranked")[:80],
                     "housing_capacity": self._finite_number(
                         record.pop("housing_capacity", 0),
@@ -986,8 +1578,12 @@ class PopulationKernel:
                 "SELECT * FROM population_config WHERE campaign_id=?",
                 (campaign_id,),
             ).fetchone()
-            default_birth_rate = float(config["default_birth_rate_annual"]) if config else 0.0
-            default_death_rate = float(config["default_death_rate_annual"]) if config else 0.0
+            default_birth_rate = (
+                float(config["default_birth_rate_annual"]) if config else 0.0
+            )
+            default_death_rate = (
+                float(config["default_death_rate_annual"]) if config else 0.0
+            )
             next_references: list[str] = []
             for index, raw_record in enumerate(cohort_rows):
                 if not isinstance(raw_record, dict):
@@ -1020,19 +1616,30 @@ class PopulationKernel:
                     )
                 visibility = str(record.pop("visibility", "public")).strip().lower()
                 if visibility != "public":
-                    raise ValueError(f"population_cohorts[{index}].visibility must be public")
+                    raise ValueError(
+                        f"population_cohorts[{index}].visibility must be public"
+                    )
                 if "location_id" not in record:
-                    raise ValueError(f"population_cohorts[{index}] requires location_id")
+                    raise ValueError(
+                        f"population_cohorts[{index}] requires location_id"
+                    )
                 location_id = self.e._clean_id(str(record.pop("location_id")))
                 self._validate_location_db(db, campaign_id, location_id)
-                species = str(record.pop("species", "unspecified") or "unspecified")[:100]
-                culture = str(record.pop("culture", "unspecified") or "unspecified")[:100]
+                species = str(record.pop("species", "unspecified") or "unspecified")[
+                    :100
+                ]
+                culture = str(record.pop("culture", "unspecified") or "unspecified")[
+                    :100
+                ]
                 faction_raw = record.pop("faction_id", None)
                 faction_id = self.e._clean_id(str(faction_raw)) if faction_raw else None
-                if faction_id and not db.execute(
-                    "SELECT 1 FROM factions WHERE campaign_id=? AND id=?",
-                    (campaign_id, faction_id),
-                ).fetchone():
+                if (
+                    faction_id
+                    and not db.execute(
+                        "SELECT 1 FROM factions WHERE campaign_id=? AND id=?",
+                        (campaign_id, faction_id),
+                    ).fetchone()
+                ):
                     raise KeyError(f"unknown faction: {faction_id}")
                 age_band = str(record.pop("age_band", "mixed"))
                 if age_band not in {"child", "adult", "elder", "mixed"}:
@@ -1043,7 +1650,14 @@ class PopulationKernel:
                     self.e._clean_id(str(raw_id))
                     if raw_id is not None
                     else self._auto_cohort_id(
-                        (location_id, species, culture, faction_id, age_band, livelihood),
+                        (
+                            location_id,
+                            species,
+                            culture,
+                            faction_id,
+                            age_band,
+                            livelihood,
+                        ),
                         "cohort",
                     )
                 )
@@ -1051,8 +1665,12 @@ class PopulationKernel:
                 next_cohort_id = self.e._clean_id(str(next_raw)) if next_raw else None
                 state = record.pop("state", {}) or {}
                 if not isinstance(state, dict):
-                    raise ValueError(f"population_cohorts[{index}].state must be an object")
-                self._validate_promoted_state(state, f"population_cohorts[{index}].state")
+                    raise ValueError(
+                        f"population_cohorts[{index}].state must be an object"
+                    )
+                self._validate_promoted_state(
+                    state, f"population_cohorts[{index}].state"
+                )
                 self._validate_cohort_state(state)
                 expected = {
                     "id": cohort_id,
@@ -1115,7 +1733,9 @@ class PopulationKernel:
                 ).fetchone()
                 if existing:
                     if not self._canonical_row_matches(existing, expected):
-                        raise ValueError(f"population cohort conflict for id {cohort_id}")
+                        raise ValueError(
+                            f"population cohort conflict for id {cohort_id}"
+                        )
                     result["population_cohorts_replayed"] += 1
                 else:
                     self._ensure_population_state_db(db, campaign_id, location_id)
@@ -1198,10 +1818,13 @@ class PopulationKernel:
         self._validate_location_db(db, campaign_id, location_id)
         if age_band not in {"child", "adult", "elder", "mixed"}:
             raise ValueError("age_band must be child, adult, elder, or mixed")
-        if faction_id and not db.execute(
-            "SELECT 1 FROM factions WHERE campaign_id=? AND id=?",
-            (campaign_id, faction_id),
-        ).fetchone():
+        if (
+            faction_id
+            and not db.execute(
+                "SELECT 1 FROM factions WHERE campaign_id=? AND id=?",
+                (campaign_id, faction_id),
+            ).fetchone()
+        ):
             raise KeyError(f"unknown faction: {faction_id}")
         cfg = self._config_db(db, campaign_id)
         existing = db.execute(
@@ -1215,12 +1838,16 @@ class PopulationKernel:
             else now_world
         )
         birth_rate = self._finite_number(
-            cfg["default_birth_rate_annual"] if birth_rate_annual is None else birth_rate_annual,
+            cfg["default_birth_rate_annual"]
+            if birth_rate_annual is None
+            else birth_rate_annual,
             "birth_rate_annual",
             minimum=0.0,
         )
         death_rate = self._finite_number(
-            cfg["default_death_rate_annual"] if death_rate_annual is None else death_rate_annual,
+            cfg["default_death_rate_annual"]
+            if death_rate_annual is None
+            else death_rate_annual,
             "death_rate_annual",
             minimum=0.0,
         )
@@ -1255,19 +1882,27 @@ class PopulationKernel:
                 self._finite_number(count, "count", minimum=0.0),
                 birth_rate,
                 death_rate,
-                self._finite_number(labor_participation, "labor_participation", minimum=0.0, maximum=1.0),
-                self._finite_number(migration_affinity, "migration_affinity", minimum=0.0, maximum=2.0),
+                self._finite_number(
+                    labor_participation, "labor_participation", minimum=0.0, maximum=1.0
+                ),
+                self._finite_number(
+                    migration_affinity, "migration_affinity", minimum=0.0, maximum=2.0
+                ),
                 self._finite_number(health, "health", minimum=0.0, maximum=1.0),
                 self._finite_number(wealth, "wealth", minimum=0.0, maximum=1.0),
                 next_cohort_id,
-                self._finite_number(transition_rate_annual, "transition_rate_annual", minimum=0.0),
+                self._finite_number(
+                    transition_rate_annual, "transition_rate_annual", minimum=0.0
+                ),
                 self.e._dumps(state or {}),
                 cursor,
                 self.e._now(),
             ),
         )
 
-    def save_cohort(self, campaign_id: str, cohort_id: str, location_id: str, **values: Any) -> dict[str, Any]:
+    def save_cohort(
+        self, campaign_id: str, cohort_id: str, location_id: str, **values: Any
+    ) -> dict[str, Any]:
         campaign_id = self.e._clean_id(campaign_id)
         cohort_id = self.e._clean_id(cohort_id)
         location_id = self.e._clean_id(location_id)
@@ -1281,9 +1916,7 @@ class PopulationKernel:
                     "DELETE FROM population_cohorts WHERE campaign_id=? AND location_id=? AND json_extract(state_json,'$.legacy_aggregate')=1",
                     (campaign_id, location_id),
                 )
-            self._upsert_cohort_db(
-                db, campaign_id, cohort_id, location_id, **values
-            )
+            self._upsert_cohort_db(db, campaign_id, cohort_id, location_id, **values)
             self._sync_population_summary_db(db, campaign_id, location_id)
             rev = self.e._next_revision(db, campaign_id)
             self.e._insert_event(
@@ -1376,10 +2009,13 @@ class PopulationKernel:
         self._validate_state_numbers(state or {})
         with self.e._write_db() as db:
             self._validate_location_db(db, campaign_id, location_id)
-            if cohort_id and not db.execute(
-                "SELECT 1 FROM population_cohorts WHERE campaign_id=? AND id=?",
-                (campaign_id, cohort_id),
-            ).fetchone():
+            if (
+                cohort_id
+                and not db.execute(
+                    "SELECT 1 FROM population_cohorts WHERE campaign_id=? AND id=?",
+                    (campaign_id, cohort_id),
+                ).fetchone()
+            ):
                 raise KeyError(f"unknown population cohort: {cohort_id}")
             db.execute(
                 """INSERT INTO population_households(
@@ -1398,14 +2034,18 @@ class PopulationKernel:
                     household_id,
                     location_id,
                     cohort_id,
-                    self._finite_number(household_count, "household_count", minimum=0.0),
+                    self._finite_number(
+                        household_count, "household_count", minimum=0.0
+                    ),
                     self._finite_number(persons, "persons", minimum=0.0),
                     self._finite_number(adults, "adults", minimum=0.0),
                     self._finite_number(children, "children", minimum=0.0),
                     self._finite_number(elders, "elders", minimum=0.0),
                     self._finite_number(housing_units, "housing_units", minimum=0.0),
                     self._finite_number(wealth, "wealth", minimum=0.0, maximum=1.0),
-                    self._finite_number(food_reserve_days, "food_reserve_days", minimum=0.0),
+                    self._finite_number(
+                        food_reserve_days, "food_reserve_days", minimum=0.0
+                    ),
                     str(livelihood or "mixed")[:100],
                     status,
                     self.e._dumps(state or {}),
@@ -1429,6 +2069,218 @@ class PopulationKernel:
             result = self._household_dict(row)
             result["revision"] = rev
             return result
+
+    def _named_embedding_db(self, npc_row: sqlite3.Row) -> dict[str, Any] | None:
+        """Read the one authoritative named-person classification from NPC metadata."""
+        stats = self.e._loads(npc_row["stats_json"] or "{}")
+        if not isinstance(stats, dict):
+            raise TypeError("NPC stats metadata must be an object")
+        raw = stats.get("population_embedding")
+        if raw is None:
+            return None
+        if not isinstance(raw, dict) or raw.get("version") != 1:
+            raise ValueError("NPC population embedding metadata is corrupt")
+        origin = raw.get("origin")
+        if origin == "cohort_materialization":
+            cohort_id = raw.get("cohort_id")
+            if not isinstance(cohort_id, str) or not cohort_id:
+                raise ValueError("cohort materialization metadata is corrupt")
+            self.e._clean_id(cohort_id)
+        elif origin == "named_birth":
+            if raw.get("cohort_id") is not None:
+                raise ValueError("named birth metadata is corrupt")
+        else:
+            raise ValueError("NPC population embedding origin is invalid")
+        if raw.get("age_band") not in {"child", "adult", "elder", "mixed"}:
+            raise ValueError("NPC population embedding age band is invalid")
+        return raw
+
+    def _named_population_audit_db(
+        self,
+        db: sqlite3.Connection,
+        campaign_id: str,
+        revision: int,
+        world_time: str,
+        event_type: str,
+        *,
+        npc_id: str,
+        cohort_id: str | None,
+        faction_id: str | None,
+    ) -> None:
+        self.e._insert_event(
+            db,
+            campaign_id,
+            revision,
+            event_type,
+            "Private named population classification changed.",
+            actor_id=npc_id,
+            payload={
+                "npc_id": npc_id,
+                "cohort_id": cohort_id,
+                "perceivable": False,
+            },
+            world_time_override=world_time,
+            sensitivity="PRIVATE",
+            scope_type="ENTITY" if faction_id else "SYSTEM",
+            principal_kind="faction" if faction_id else None,
+            principal_id=faction_id,
+        )
+
+    def _sync_named_embedding_derivatives_db(
+        self,
+        db: sqlite3.Connection,
+        campaign_id: str,
+        location_id: str,
+        world_time: str,
+    ) -> None:
+        """Refresh only existing aggregate projections; no separate named ledger."""
+        when = self._utc(datetime.fromisoformat(world_time))
+        self._sync_population_summary_db(db, campaign_id, location_id)
+        self.refresh_labor_db(db, campaign_id, location_id, when)
+        self.reconcile_households_db(
+            db,
+            campaign_id,
+            location_id,
+            when,
+            self._config_db(db, campaign_id),
+        )
+
+    def _embed_newly_authored_npc_from_cohort_db(
+        self,
+        db: sqlite3.Connection,
+        campaign_id: str,
+        cohort_id: str,
+        npc_id: str,
+        *,
+        revision: int,
+        world_time: str,
+    ) -> dict[str, Any]:
+        """Consume one residual cohort member for a newly authored named NPC.
+
+        Internal authoring seam only: callers must have just created this
+        materialized NPC in the same outer transaction. Existing unknown NPCs
+        are deliberately never inferred to be cohort members.
+        """
+        campaign_id = self.e._clean_id(campaign_id)
+        cohort_id = self.e._clean_id(cohort_id)
+        npc_id = self.e._clean_id(npc_id)
+        if not isinstance(revision, int) or isinstance(revision, bool) or revision < 0:
+            raise ValueError("revision must be a non-negative integer")
+        self._utc(datetime.fromisoformat(world_time))
+        cohort = db.execute(
+            "SELECT * FROM population_cohorts WHERE campaign_id=? AND id=?",
+            (campaign_id, cohort_id),
+        ).fetchone()
+        if cohort is None:
+            raise KeyError(f"unknown population cohort: {cohort_id}")
+        npc = db.execute(
+            "SELECT * FROM npcs WHERE campaign_id=? AND id=?", (campaign_id, npc_id)
+        ).fetchone()
+        if npc is None:
+            raise KeyError(f"unknown NPC: {npc_id}")
+        if not bool(npc["materialized"]):
+            raise ValueError("cohort embedding is restricted to newly authored materialized NPCs")
+        existing = self._named_embedding_db(npc)
+        if existing is not None:
+            if (
+                existing.get("origin") == "cohort_materialization"
+                and existing.get("cohort_id") == cohort_id
+            ):
+                return {"npc_id": npc_id, "cohort_id": cohort_id, "embedded": False}
+            raise ValueError("NPC already has a different population classification")
+        if str(npc["location"]) != str(cohort["location_id"]) or npc["faction_id"] != cohort["faction_id"]:
+            raise ValueError("new NPC location and faction must match its source cohort")
+        if float(cohort["count"]) < 1.0:
+            raise ValueError("source cohort has no whole resident available for embedding")
+        stats = self.e._loads(npc["stats_json"] or "{}")
+        if not isinstance(stats, dict):
+            raise TypeError("NPC stats metadata must be an object")
+        stats["population_embedding"] = {
+            "version": 1,
+            "origin": "cohort_materialization",
+            "cohort_id": cohort_id,
+            "age_band": str(cohort["age_band"]),
+        }
+        changed = db.execute(
+            "UPDATE population_cohorts SET count=count-1,updated_at=? WHERE campaign_id=? AND id=? AND count>=1",
+            (self.e._now(), campaign_id, cohort_id),
+        )
+        if changed.rowcount != 1:
+            raise ValueError("source cohort has no whole resident available for embedding")
+        db.execute(
+            "UPDATE npcs SET stats_json=?,updated_at=? WHERE campaign_id=? AND id=?",
+            (self.e._dumps(stats), self.e._now(), campaign_id, npc_id),
+        )
+        self._sync_named_embedding_derivatives_db(
+            db, campaign_id, str(cohort["location_id"]), world_time
+        )
+        self._named_population_audit_db(
+            db,
+            campaign_id,
+            revision,
+            world_time,
+            "population_named_embedded",
+            npc_id=npc_id,
+            cohort_id=cohort_id,
+            faction_id=cohort["faction_id"],
+        )
+        return {"npc_id": npc_id, "cohort_id": cohort_id, "embedded": True}
+
+    def _register_named_birth_db(
+        self,
+        db: sqlite3.Connection,
+        campaign_id: str,
+        child_npc_id: str,
+        parent_npc_ids: tuple[str, ...] | list[str],
+        *,
+        revision: int,
+        world_time: str,
+    ) -> dict[str, Any]:
+        """Classify a named birth only when a parent is explicitly classified.
+
+        This never creates or increments an aggregate cohort, preventing a named
+        birth from being counted twice.
+        """
+        campaign_id = self.e._clean_id(campaign_id)
+        child_npc_id = self.e._clean_id(child_npc_id)
+        if not isinstance(parent_npc_ids, (list, tuple)) or not parent_npc_ids or len(parent_npc_ids) > 2:
+            raise ValueError("parent_npc_ids must contain one or two parent IDs")
+        if not all(isinstance(parent_id, str) for parent_id in parent_npc_ids):
+            raise TypeError("parent_npc_ids must contain text identifiers")
+        parent_ids = [self.e._clean_id(parent_id) for parent_id in parent_npc_ids]
+        if len(parent_ids) != len(set(parent_ids)):
+            raise ValueError("parent_npc_ids must be unique")
+        child = db.execute("SELECT * FROM npcs WHERE campaign_id=? AND id=?", (campaign_id, child_npc_id)).fetchone()
+        if child is None:
+            raise KeyError(f"unknown NPC: {child_npc_id}")
+        existing = self._named_embedding_db(child)
+        if existing is not None:
+            if existing.get("origin") == "named_birth":
+                return {"npc_id": child_npc_id, "registered": False}
+            raise ValueError("child NPC already has a different population classification")
+        parents = [
+            db.execute("SELECT * FROM npcs WHERE campaign_id=? AND id=?", (campaign_id, parent_id)).fetchone()
+            for parent_id in parent_ids
+        ]
+        if any(parent is None for parent in parents):
+            raise KeyError("unknown parent NPC")
+        if not any(self._named_embedding_db(parent) is not None for parent in parents):
+            return {"npc_id": child_npc_id, "registered": False}
+        stats = self.e._loads(child["stats_json"] or "{}")
+        if not isinstance(stats, dict):
+            raise TypeError("NPC stats metadata must be an object")
+        stats["population_embedding"] = {
+            "version": 1,
+            "origin": "named_birth",
+            "cohort_id": None,
+            "age_band": "child",
+        }
+        db.execute("UPDATE npcs SET stats_json=?,updated_at=? WHERE campaign_id=? AND id=?", (self.e._dumps(stats), self.e._now(), campaign_id, child_npc_id))
+        self._named_population_audit_db(
+            db, campaign_id, revision, world_time, "population_named_birth_registered",
+            npc_id=child_npc_id, cohort_id=None, faction_id=child["faction_id"],
+        )
+        return {"npc_id": child_npc_id, "registered": True}
 
     def _cohort_dict(self, row: sqlite3.Row) -> dict[str, Any]:
         data = dict(row)
@@ -1501,30 +2353,38 @@ class PopulationKernel:
             for row in rows
         }
         hazard = max(
-            (intensity * DANGEROUS_EFFECTS.get(kind, 0.25) for kind, intensity in effects.items()),
+            (
+                intensity * DANGEROUS_EFFECTS.get(kind, 0.25)
+                for kind, intensity in effects.items()
+            ),
             default=0.0,
         )
         return self._clamp(hazard), effects
 
     def _configured_food_units_db(
-        self, db: sqlite3.Connection, campaign_id: str, location_id: str
+        self, db: sqlite3.Connection, campaign_id: str, location_id: str,
+        *, public_markets_only: bool = False,
     ) -> float:
         """Count only inventory units with explicit population_food_units metadata.
 
-        This avoids inventing a conversion between arbitrary RPG items and a
-        settlement's daily carrying capacity.
+        Public presentation uses only inventory already listed at public
+        markets. The simulation also uses controlled and privately held stock.
         """
         rows = db.execute(
             """SELECT i.qty,d.metadata_json
                FROM inventories i JOIN item_defs d
                  ON d.campaign_id=i.campaign_id AND d.id=i.item_id
                WHERE i.campaign_id=? AND i.qty>0 AND (
-                    (i.owner_kind='location' AND i.owner_id=?) OR
+                    (NOT ? AND i.owner_kind='location' AND i.owner_id=?) OR
                     EXISTS(SELECT 1 FROM economy_markets m
                            WHERE m.campaign_id=i.campaign_id AND m.location_id=?
-                             AND m.owner_kind=i.owner_kind AND m.owner_id=i.owner_id AND m.active=1)
+                             AND m.owner_kind=i.owner_kind AND m.owner_id=i.owner_id AND m.active=1
+                             AND (NOT ? OR (m.visibility='public' AND EXISTS(
+                                 SELECT 1 FROM economy_market_items AS listing
+                                 WHERE listing.campaign_id=m.campaign_id AND listing.market_id=m.id
+                                   AND listing.item_id=i.item_id AND listing.enabled=1))))
                )""",
-            (campaign_id, location_id, location_id),
+            (campaign_id, public_markets_only, location_id, location_id, public_markets_only),
         ).fetchall()
         total = 0.0
         for row in rows:
@@ -1538,6 +2398,86 @@ class PopulationKernel:
                 continue
         return total
 
+    def controlled_food_reserve_db(
+        self, db: sqlite3.Connection, campaign_id: str, location_id: str,
+        daily_units_per_person: float,
+    ) -> dict[str, Any]:
+        """Project only real location-held food; market stock is not a reserve."""
+        location_id = self.e._clean_id(location_id)
+        daily_units_per_person = self._finite_number(daily_units_per_person, "daily_units_per_person", minimum=1e-9)
+        self._validate_location_db(db, campaign_id, location_id)
+        population = max(0.0, float(self._population_state_view_db(db, campaign_id, location_id)["population"]))
+        rows = db.execute(
+            """SELECT i.item_id,i.qty,d.metadata_json FROM inventories i
+               JOIN item_defs d ON d.campaign_id=i.campaign_id AND d.id=i.item_id
+               WHERE i.campaign_id=? AND i.owner_kind='location' AND i.owner_id=?
+                 AND i.qty>0 ORDER BY i.item_id""",
+            (campaign_id, location_id),
+        ).fetchall()
+        items: list[dict[str, float | str]] = []
+        food_units = 0.0
+        for row in rows:
+            metadata = self.e._loads(row["metadata_json"] or "{}")
+            try:
+                units = self._finite_number(metadata.get("population_food_units"), "population_food_units", minimum=1e-9)
+            except (TypeError, ValueError):
+                continue
+            qty = max(0.0, float(row["qty"]))
+            units_total = qty * units
+            food_units += units_total
+            items.append({"item_id": str(row["item_id"]), "qty": qty, "units_per_item": units, "food_units": units_total})
+        daily_need = population * daily_units_per_person
+        reserve_days = food_units / daily_need if daily_need > 1e-9 else 0.0
+        return {"location_id": location_id, "population": population, "daily_need": daily_need, "food_units": food_units, "reserve_days": reserve_days, "items": items}
+
+    def update_controlled_food_feedback_db(
+        self, db: sqlite3.Connection, campaign_id: str, location_id: str,
+        daily_units_per_person: float, when: datetime,
+    ) -> dict[str, Any]:
+        """Persist derived coverage without converting real stock into capacity.
+
+        The next Population daily pass reads the remaining location inventory
+        through ``_configured_food_units_db``. This helper deliberately records
+        only a projection on household/state rows; it never increases authored
+        ``food_capacity`` or creates inventory.
+        """
+        reserve = self.controlled_food_reserve_db(db, campaign_id, location_id, daily_units_per_person)
+        reserve_days = max(0.0, float(reserve["reserve_days"]))
+        db.execute(
+            "UPDATE population_households SET food_reserve_days=?,updated_at=? WHERE campaign_id=? AND location_id=? AND status='active'",
+            (reserve_days, self.e._now(), campaign_id, location_id),
+        )
+        state_row = self._ensure_population_state_db(db, campaign_id, location_id, population=float(reserve["population"]))
+        state = self.e._loads(state_row["state_json"] or "{}")
+        state["civilization_food"] = {"last_world_time": self._utc(when).isoformat(), "food_units": round(float(reserve["food_units"]), 6), "daily_need": round(float(reserve["daily_need"]), 6), "reserve_days": round(reserve_days, 6)}
+        db.execute("UPDATE population_state SET state_json=?,updated_at=? WHERE campaign_id=? AND location_id=?", (self.e._dumps(state), self.e._now(), campaign_id, location_id))
+        return reserve
+
+    def consume_controlled_food_db(
+        self, db: sqlite3.Connection, campaign_id: str, location_id: str,
+        requested_food_units: float, daily_units_per_person: float, when: datetime,
+    ) -> dict[str, Any]:
+        """Consume actual location inventory in deterministic item order."""
+        requested = self._finite_number(requested_food_units, "requested_food_units", minimum=0.0)
+        before = self.controlled_food_reserve_db(db, campaign_id, location_id, daily_units_per_person)
+        remaining = min(requested, float(before["food_units"]))
+        consumed = 0.0
+        if remaining > 1e-9:
+            from .economy import EconomyKernel
+            economy = EconomyKernel(self.e)
+            for item in before["items"]:
+                units = float(item["units_per_item"])
+                take_qty = min(float(item["qty"]), remaining / units)
+                if take_qty <= 1e-9:
+                    continue
+                economy._adjust_inventory_db(db, campaign_id, "location", location_id, str(item["item_id"]), -take_qty)
+                served = take_qty * units
+                consumed += served
+                remaining = max(0.0, remaining - served)
+                if remaining <= 1e-9:
+                    break
+        after = self.update_controlled_food_feedback_db(db, campaign_id, location_id, daily_units_per_person, when)
+        return {"requested_food_units": requested, "consumed_food_units": consumed, "unserved_food_units": max(0.0, requested - consumed), "before_food_units": float(before["food_units"]), "remaining_food_units": float(after["food_units"]), "reserve_days": float(after["reserve_days"])}
     def _settlement_metrics_db(
         self, db: sqlite3.Connection, campaign_id: str, location_id: str
     ) -> dict[str, Any]:
@@ -1551,19 +2491,33 @@ class PopulationKernel:
         configured_inventory_food = self._configured_food_units_db(
             db, campaign_id, location_id
         )
-        food_known = explicit_food > 0 or configured_inventory_food > 0 or bool(
-            pstate.get("food_capacity_known")
+        food_known = (
+            explicit_food > 0
+            or configured_inventory_food > 0
+            or bool(pstate.get("food_capacity_known"))
         )
         food_capacity = max(0.0, explicit_food + configured_inventory_food)
-        food_ratio = 1.0 if not food_known or population <= 0 else food_capacity / population
+        food_ratio = (
+            1.0 if not food_known or population <= 0 else food_capacity / population
+        )
 
         housing_capacity = max(0.0, float(profile["housing_capacity"]))
-        housing_known = housing_capacity > 0 or bool(profile_state.get("housing_capacity_known"))
-        housing_ratio = 1.0 if not housing_known or population <= 0 else housing_capacity / population
+        housing_known = housing_capacity > 0 or bool(
+            profile_state.get("housing_capacity_known")
+        )
+        housing_ratio = (
+            1.0
+            if not housing_known or population <= 0
+            else housing_capacity / population
+        )
 
         water_capacity = max(0.0, float(profile["water_capacity"]))
-        water_known = water_capacity > 0 or bool(profile_state.get("water_capacity_known"))
-        water_ratio = 1.0 if not water_known or population <= 0 else water_capacity / population
+        water_known = water_capacity > 0 or bool(
+            profile_state.get("water_capacity_known")
+        )
+        water_ratio = (
+            1.0 if not water_known or population <= 0 else water_capacity / population
+        )
 
         hazard, effect_levels = self._hazard_db(db, campaign_id, location_id)
         safety = self._clamp(float(ps["safety"]))
@@ -1647,7 +2601,9 @@ class PopulationKernel:
                             f"service_requirements.{key}.people_per_unit",
                             minimum=1e-9,
                         )
-                        required = math.ceil(population / per) if population > 0 else 0.0
+                        required = (
+                            math.ceil(population / per) if population > 0 else 0.0
+                        )
                 else:
                     per = self._finite_number(
                         raw,
@@ -1661,7 +2617,9 @@ class PopulationKernel:
             return {}
         for kind, people_per_unit in DEFAULT_SERVICE_PEOPLE_PER_UNIT.items():
             requirements[kind] = (
-                float(math.ceil(population / people_per_unit)) if population > 0 else 0.0
+                float(math.ceil(population / people_per_unit))
+                if population > 0
+                else 0.0
             )
         return requirements
 
@@ -1686,6 +2644,7 @@ class PopulationKernel:
             "bathhouse": "sanitation",
             "sewer": "sanitation",
         }
+        represented_food_market_ids: set[str] = set()
         for row in rows:
             raw_kind = str(row["kind"]).strip().lower()
             kind = aliases.get(raw_kind, raw_kind)
@@ -1696,6 +2655,26 @@ class PopulationKernel:
                 minimum=0.0,
             )
             available[kind] = available.get(kind, 0.0) + capacity
+            if kind == "food_market":
+                represented_food_market_ids.add(str(row["id"]))
+        # Economy markets are already concrete infrastructure. Count each
+        # active public local market once, without fabricating a town-service or
+        # construction receipt and without reading its prices or inventory.
+        market_count = sum(
+            1
+            for row in db.execute(
+                """SELECT id FROM economy_markets
+                   WHERE campaign_id=? AND location_id=?
+                     AND visibility='public' AND active=1
+                   ORDER BY id""",
+                (campaign_id, location_id),
+            )
+            if str(row["id"]) not in represented_food_market_ids
+        )
+        if market_count:
+            available["food_market"] = (
+                available.get("food_market", 0.0) + float(market_count)
+            )
         return available
 
     def _service_gap_ratio_db(
@@ -1779,7 +2758,11 @@ class PopulationKernel:
             )
             if not old or abs(float(old["gap"]) - gap) > 1e-9:
                 changed += 1
-            if gap > 0 and emit and bool(profile_state.get("emit_service_events", False)):
+            if (
+                gap > 0
+                and emit
+                and bool(profile_state.get("emit_service_events", False))
+            ):
                 due = True
                 if last_event:
                     last = self._utc(datetime.fromisoformat(str(last_event)))
@@ -1844,9 +2827,11 @@ class PopulationKernel:
             if age_band == "child":
                 continue
             age_factor = 0.25 if age_band == "elder" else 1.0
-            supply = max(0.0, float(row["count"])) * self._clamp(
-                float(row["labor_participation"])
-            ) * age_factor
+            supply = (
+                max(0.0, float(row["count"]))
+                * self._clamp(float(row["labor_participation"]))
+                * age_factor
+            )
             livelihood = str(row["livelihood"] or "mixed")
             if livelihood in {"mixed", "general", "unassigned", "none"}:
                 general += supply
@@ -1879,21 +2864,36 @@ class PopulationKernel:
                     (campaign_id, location_id),
                 ).fetchall()
             }
+        general_supply_before_reservations = general_remaining
         general_reserved = reserved_labor.get("general", 0.0)
+        general_reserved_filled = min(general_supply_before_reservations, general_reserved)
         general_remaining = max(0.0, general_remaining - general_reserved)
         rows: dict[str, float] = {}
+        labor_occupations = set(demand) | set(reserved_labor)
+        # A settlement with an unallocated mixed/general cohort must expose that
+        # genuine availability before a first producer or construction commitment
+        # exists. This records capacity; it neither creates nor allocates workers.
+        if general_supply_before_reservations > 1e-9:
+            labor_occupations.add("general")
         total_supply = general_remaining + sum(dedicated.values())
         total_filled = 0.0
-        for occupation in sorted(demand):
-            need = max(0.0, demand[occupation])
+        # Reservations need a durable row even without ordinary producer demand:
+        # collective construction validation must see an underfilled reservation.
+        for occupation in sorted(labor_occupations):
+            need = max(0.0, demand.get(occupation, 0.0))
             specific = max(0.0, dedicated.get(occupation, 0.0))
             occupation_reserved = reserved_labor.get(occupation, 0.0)
-            reserved_specific = min(specific, occupation_reserved)
-            specific -= reserved_specific
-            reserved_general = min(
-                general_remaining, max(0.0, occupation_reserved - reserved_specific)
-            )
-            general_remaining -= reserved_general
+            if occupation == "general":
+                reserved_specific = 0.0
+                reserved_general = general_reserved_filled
+            else:
+                reserved_specific = min(specific, occupation_reserved)
+                specific -= reserved_specific
+                reserved_general = min(
+                    general_remaining,
+                    max(0.0, occupation_reserved - reserved_specific),
+                )
+                general_remaining -= reserved_general
             use_specific = min(need, specific)
             remaining_need = max(0.0, need - use_specific)
             use_general = min(remaining_need, general_remaining)
@@ -1902,6 +2902,8 @@ class PopulationKernel:
             total_filled += filled
             productivity = 1.0 if need <= 0 else self._clamp(filled / need)
             available_supply = specific + use_general
+            if occupation == "general" and need <= 0:
+                available_supply = general_remaining
             wage_index = self._clamp(
                 need / max(1e-9, specific + general_remaining + use_general), 0.5, 3.0
             )
@@ -1924,14 +2926,20 @@ class PopulationKernel:
                     filled,
                     productivity,
                     wage_index,
-                    self.e._dumps({
-                        "general_labor_used": use_general,
-                        "politics_labor_reserved": round(
-                            general_reserved if occupation == "general"
-                            else occupation_reserved,
-                            6,
-                        ),
-                    }),
+                    self.e._dumps(
+                        {
+                            "general_labor_used": use_general,
+                            "politics_labor_reserved": round(
+                                general_reserved
+                                if occupation == "general"
+                                else occupation_reserved,
+                                6,
+                            ),
+                            "politics_labor_reserved_filled": round(
+                                reserved_specific + reserved_general, 6
+                            ),
+                        }
+                    ),
                     when.isoformat(),
                     self.e._now(),
                 ),
@@ -1987,11 +2995,11 @@ class PopulationKernel:
                 ),
             )
         # Remove obsolete occupation rows so stale labour shortages do not affect production.
-        if demand:
-            placeholders = ",".join("?" for _ in demand)
+        if labor_occupations:
+            placeholders = ",".join("?" for _ in labor_occupations)
             db.execute(
                 f"DELETE FROM settlement_labor WHERE campaign_id=? AND location_id=? AND occupation NOT IN ({placeholders})",
-                (campaign_id, location_id, *sorted(demand)),
+                (campaign_id, location_id, *sorted(labor_occupations)),
             )
         else:
             db.execute(
@@ -2008,9 +3016,7 @@ class PopulationKernel:
         occupation: str = "general",
         workers_required: float = 0,
     ) -> float:
-        workers = self._finite_number(
-            workers_required, "workers_required", minimum=0.0
-        )
+        workers = self._finite_number(workers_required, "workers_required", minimum=0.0)
         if workers <= 0 or not self._table_exists_db(db, "settlement_labor"):
             return 1.0
         row = db.execute(
@@ -2068,8 +3074,14 @@ class PopulationKernel:
             return int(cur.rowcount > 0)
 
         profile = self._profile_view_db(
-            db, campaign_id, location_id,
-            float(self._population_state_view_db(db, campaign_id, location_id)["population"]),
+            db,
+            campaign_id,
+            location_id,
+            float(
+                self._population_state_view_db(db, campaign_id, location_id)[
+                    "population"
+                ]
+            ),
         )
         profile_state = self.e._loads(profile["state_json"] or "{}")
         if str(profile_state.get("household_model", "derived")).lower() == "off":
@@ -2110,14 +3122,34 @@ class PopulationKernel:
             "SELECT household_count,persons,adults,children,elders,housing_units,status,state_json FROM population_households WHERE campaign_id=? AND id=?",
             (campaign_id, generated_id),
         ).fetchone()
-        new_tuple = (household_count, persons, adults, children, elders, housing_units, status)
-        changed = old is None or any(
-            abs(float(old[key]) - float(value)) > 1e-9
-            for key, value in zip(
-                ("household_count", "persons", "adults", "children", "elders", "housing_units"),
-                new_tuple[:6],
+        new_tuple = (
+            household_count,
+            persons,
+            adults,
+            children,
+            elders,
+            housing_units,
+            status,
+        )
+        changed = (
+            old is None
+            or any(
+                abs(float(old[key]) - float(value)) > 1e-9
+                for key, value in zip(
+                    (
+                        "household_count",
+                        "persons",
+                        "adults",
+                        "children",
+                        "elders",
+                        "housing_units",
+                    ),
+                    new_tuple[:6],
+                )
             )
-        ) or str(old["status"]) != status or self.e._loads(old["state_json"] or "{}") != state
+            or str(old["status"]) != status
+            or self.e._loads(old["state_json"] or "{}") != state
+        )
         db.execute(
             """INSERT INTO population_households(
                    campaign_id,id,location_id,cohort_id,household_count,persons,adults,children,elders,
@@ -2129,8 +3161,18 @@ class PopulationKernel:
                    housing_units=excluded.housing_units,status=excluded.status,state_json=excluded.state_json,
                    updated_at=excluded.updated_at""",
             (
-                campaign_id, generated_id, location_id, household_count, persons, adults,
-                children, elders, housing_units, status, self.e._dumps(state), self.e._now(),
+                campaign_id,
+                generated_id,
+                location_id,
+                household_count,
+                persons,
+                adults,
+                children,
+                elders,
+                housing_units,
+                status,
+                self.e._dumps(state),
+                self.e._now(),
             ),
         )
         return int(changed)
@@ -2145,8 +3187,10 @@ class PopulationKernel:
         row = db.execute(
             "SELECT seed FROM sim_config WHERE campaign_id=?", (campaign_id,)
         ).fetchone()
-        seed = int(row["seed"]) if row else int(
-            hashlib.sha256(campaign_id.encode("utf-8")).hexdigest()[:16], 16
+        seed = (
+            int(row["seed"])
+            if row
+            else int(hashlib.sha256(campaign_id.encode("utf-8")).hexdigest()[:16], 16)
         )
         digest = hashlib.sha256(
             f"population|{seed}|{campaign_id}|{namespace}".encode()
@@ -2164,7 +3208,14 @@ class PopulationKernel:
         expected = max(0.0, float(expected))
         whole = math.floor(expected + 1e-12)
         frac = max(0.0, min(1.0, expected - whole))
-        value = float(whole + (1 if frac and self._rand_keyed_db(db, campaign_id, namespace) < frac else 0))
+        value = float(
+            whole
+            + (
+                1
+                if frac and self._rand_keyed_db(db, campaign_id, namespace) < frac
+                else 0
+            )
+        )
         if maximum is not None:
             value = min(value, max(0.0, float(maximum)))
         return value
@@ -2297,12 +3348,16 @@ class PopulationKernel:
 
         for row in rows:
             cohort_id = str(row["id"])
-            last_processed = self._utc(datetime.fromisoformat(str(row["last_processed_world_time"])))
+            last_processed = self._utc(
+                datetime.fromisoformat(str(row["last_processed_world_time"]))
+            )
             if last_processed >= when:
                 continue
             count = max(0.0, float(row["count"]))
             health = self._clamp(float(row["health"]))
-            age_multiplier = {"child": 1.15, "adult": 1.0, "elder": 3.5, "mixed": 1.0}[str(row["age_band"])]
+            age_multiplier = {"child": 1.15, "adult": 1.0, "elder": 3.5, "mixed": 1.0}[
+                str(row["age_band"])
+            ]
             deprivation = max(
                 0.0,
                 1.0 - min(1.0, float(metrics["food_ratio"])),
@@ -2366,7 +3421,10 @@ class PopulationKernel:
                     )
 
             remaining = max(0.0, count - deaths)
-            if bool(config["births_enabled"]) and str(row["age_band"]) in {"adult", "mixed"}:
+            if bool(config["births_enabled"]) and str(row["age_band"]) in {
+                "adult",
+                "mixed",
+            }:
                 fertility_modifier = (
                     min(1.1, max(0.0, float(metrics["food_ratio"])))
                     * min(1.1, max(0.0, float(metrics["housing_ratio"])))
@@ -2629,14 +3687,20 @@ class PopulationKernel:
                 if not dest_metrics:
                     continue
                 travel_penalty = min(0.25, max(0.0, travel_hours) / (24.0 * 30.0) * 0.1)
-                delta = float(dest_metrics["pull_score"]) - float(origin_metrics["pull_score"]) - travel_penalty
+                delta = (
+                    float(dest_metrics["pull_score"])
+                    - float(origin_metrics["pull_score"])
+                    - travel_penalty
+                )
                 if delta >= float(config["minimum_pull_delta"]):
                     candidates.append((delta, -travel_hours, destination))
             if not candidates:
                 continue
             candidates.sort(reverse=True)
             pull_delta, _neg_hours, destination = candidates[0]
-            spare = self._capacity_spare(metrics[destination]) - reserved.get(destination, 0.0)
+            spare = self._capacity_spare(metrics[destination]) - reserved.get(
+                destination, 0.0
+            )
             if spare <= 0:
                 continue
             rows = db.execute(
@@ -2758,9 +3822,7 @@ class PopulationKernel:
             self._sync_population_summary_db(db, campaign_id, location_id)
         return total
 
-    def _rank_for_population(
-        self, population: float, state: dict[str, Any]
-    ) -> str:
+    def _rank_for_population(self, population: float, state: dict[str, Any]) -> str:
         raw = state.get("rank_thresholds")
         thresholds: list[tuple[float, str]] = []
         if isinstance(raw, dict):
@@ -2941,14 +4003,10 @@ class PopulationKernel:
         # so row order cannot make migrants move twice in the same day.
         if bool(config["migration_enabled"]):
             metrics = {
-                location_id: self._settlement_metrics_db(
-                    db, campaign_id, location_id
-                )
+                location_id: self._settlement_metrics_db(db, campaign_id, location_id)
                 for location_id in locations
             }
-            plans = self._plan_migration_db(
-                db, campaign_id, metrics, when, config
-            )
+            plans = self._plan_migration_db(db, campaign_id, metrics, when, config)
             tally["migration"] = self._apply_migration_db(
                 db, campaign_id, revision, plans, when, emit
             )
@@ -2956,9 +4014,7 @@ class PopulationKernel:
         # settlement after its first daily rank/service pass, so recompute every
         # derived projection from the committed post-migration cohort totals.
         for location_id in locations:
-            population = self._sync_population_summary_db(
-                db, campaign_id, location_id
-            )
+            population = self._sync_population_summary_db(db, campaign_id, location_id)
             self.refresh_labor_db(db, campaign_id, location_id, when)
             tally["service_updates"] += float(
                 self._update_services_db(
@@ -2972,13 +4028,9 @@ class PopulationKernel:
                 )
             )
             tally["household_updates"] += float(
-                self.reconcile_households_db(
-                    db, campaign_id, location_id, when, config
-                )
+                self.reconcile_households_db(db, campaign_id, location_id, when, config)
             )
-            final_metrics = self._settlement_metrics_db(
-                db, campaign_id, location_id
-            )
+            final_metrics = self._settlement_metrics_db(db, campaign_id, location_id)
             ps = self._population_state_db(db, campaign_id, location_id)
             pstate = self.e._loads(ps["state_json"] or "{}") if ps else {}
             pstate.update(
@@ -3025,7 +4077,9 @@ class PopulationKernel:
         pstate = dict(ps)
         pstate["state"] = self.e._loads(pstate.pop("state_json") or "{}")
         profile = self._profile_dict(
-            self._profile_view_db(db, campaign_id, location_id, float(pstate["population"]))
+            self._profile_view_db(
+                db, campaign_id, location_id, float(pstate["population"])
+            )
         )
         cohorts = [
             self._cohort_dict(row)
@@ -3035,28 +4089,30 @@ class PopulationKernel:
             ).fetchall()
         ]
         if not cohorts and float(pstate["population"]) > 0:
-            cohorts = [{
-                "campaign_id": campaign_id,
-                "id": self._legacy_cohort_id(location_id),
-                "location_id": location_id,
-                "species": "unspecified",
-                "culture": "unspecified",
-                "faction_id": None,
-                "age_band": "mixed",
-                "livelihood": "mixed",
-                "count": float(pstate["population"]),
-                "birth_rate_annual": 0.0,
-                "death_rate_annual": 0.0,
-                "labor_participation": 0.55,
-                "migration_affinity": 1.0,
-                "health": 0.75,
-                "wealth": 0.5,
-                "next_cohort_id": None,
-                "transition_rate_annual": 0.0,
-                "last_processed_world_time": profile["last_processed_world_time"],
-                "updated_at": None,
-                "state": {"virtual_legacy_aggregate": True},
-            }]
+            cohorts = [
+                {
+                    "campaign_id": campaign_id,
+                    "id": self._legacy_cohort_id(location_id),
+                    "location_id": location_id,
+                    "species": "unspecified",
+                    "culture": "unspecified",
+                    "faction_id": None,
+                    "age_band": "mixed",
+                    "livelihood": "mixed",
+                    "count": float(pstate["population"]),
+                    "birth_rate_annual": 0.0,
+                    "death_rate_annual": 0.0,
+                    "labor_participation": 0.55,
+                    "migration_affinity": 1.0,
+                    "health": 0.75,
+                    "wealth": 0.5,
+                    "next_cohort_id": None,
+                    "transition_rate_annual": 0.0,
+                    "last_processed_world_time": profile["last_processed_world_time"],
+                    "updated_at": None,
+                    "state": {"virtual_legacy_aggregate": True},
+                }
+            ]
         households = [
             self._household_dict(row)
             for row in db.execute(
@@ -3130,57 +4186,172 @@ class PopulationKernel:
         }
 
     @staticmethod
-    def _public_location_snapshot(snapshot: dict[str, Any]) -> dict[str, Any]:
+    def _public_location_snapshot(
+        snapshot: dict[str, Any], *, visible_food_capacity: float,
+    ) -> dict[str, Any]:
         ps = snapshot["population_state"]
         settlement = snapshot["settlement"]
         metrics = snapshot["metrics"]
+
+        def coefficient_label(
+            value: Any, labels: tuple[str, str, str, str]
+        ) -> str:
+            score = max(0.0, min(1.0, float(value)))
+            if score < 0.25:
+                return labels[0]
+            if score < 0.5:
+                return labels[1]
+            if score < 0.75:
+                return labels[2]
+            return labels[3]
+
+        population = max(0.0, float(ps["population"]))
+
+        def settlement_scale() -> str:
+            if population < 1:
+                return "uninhabited"
+            if population < 25:
+                return "tiny settlement"
+            if population < 100:
+                return "hamlet"
+            if population < 500:
+                return "village"
+            if population < 2_500:
+                return "large village"
+            if population < 10_000:
+                return "town"
+            if population < 50_000:
+                return "city"
+            return "major city"
+
+        def capacity_label(capacity: Any) -> str:
+            available = max(0.0, float(capacity))
+            if population < 1:
+                return "not under pressure"
+            if available <= 0:
+                return "unavailable"
+            pressure = population / available
+            if pressure <= 0.5:
+                return "ample"
+            if pressure <= 0.85:
+                return "available"
+            if pressure <= 1.0:
+                return "adequate"
+            if pressure <= 1.25:
+                return "strained"
+            return "critically strained"
+
+        def relative_presence(count: Any) -> str:
+            if population <= 0:
+                return "not evident"
+            share = max(0.0, float(count)) / population
+            if share >= 0.5:
+                return "dominant"
+            if share >= 0.2:
+                return "common"
+            if share >= 0.05:
+                return "noticeable"
+            return "small presence"
+
+        def labor_condition(row: dict[str, Any]) -> str:
+            demand = max(0.0, float(row["demand"]))
+            supply = max(0.0, float(row["supply"]))
+            if demand <= 0:
+                return "no notable demand"
+            if supply <= 0:
+                return "workers unavailable"
+            ratio = supply / demand
+            if ratio < 0.6:
+                return "severe worker shortage"
+            if ratio < 0.9:
+                return "worker shortage"
+            if ratio <= 1.15:
+                return "roughly balanced"
+            return "worker surplus"
+
+        def service_access(row: dict[str, Any]) -> str:
+            required = max(0.0, float(row["required_capacity"]))
+            available = max(0.0, float(row["available_capacity"]))
+            if required <= 0:
+                return "not currently needed"
+            ratio = available / required
+            if ratio <= 0:
+                return "unavailable"
+            if ratio < 0.4:
+                return "scarce"
+            if ratio < 0.8:
+                return "limited"
+            return "mostly available"
+
         return {
             "location_id": snapshot["location_id"],
-            "population": ps["population"],
+            "presentation_version": "WE-POPULATION-PUBLIC-2.0",
+            "epistemic_basis": "Player-facing qualitative estimate derived from authoritative local settlement state; it is not an eyewitness headcount or a raw simulation readout.",
+            "settlement_scale": settlement_scale(),
             "settlement_type": settlement["settlement_type"],
             "rank": settlement["rank"],
-            "housing_capacity": settlement["housing_capacity"],
-            "water_capacity": settlement["water_capacity"],
-            "food_capacity": ps["food_capacity"],
-            "safety": round(float(metrics["safety"]), 6),
-            "employment": round(float(metrics["employment"]), 6),
-            "migration_pressure": round(float(metrics["migration_pressure"]), 6),
-            "prosperity": round(float(metrics["prosperity"]), 6),
-            "stability": round(float(metrics["stability"]), 6),
-            "hazard": round(float(metrics["hazard"]), 6),
-            "cohorts": [
+            "crowding": capacity_label(settlement["housing_capacity"]),
+            "housing": capacity_label(settlement["housing_capacity"]),
+            "water": capacity_label(settlement["water_capacity"]),
+            "food": capacity_label(visible_food_capacity),
+            "safety": coefficient_label(
+                metrics["safety"],
+                ("dangerous", "uneasy", "generally safe", "secure"),
+            ),
+            "employment": coefficient_label(
+                metrics["employment"],
+                ("work is scarce", "limited work", "steady work", "work is plentiful"),
+            ),
+            "migration_outlook": coefficient_label(
+                metrics["migration_pressure"],
+                ("settled", "some pressure to leave", "strong pressure to leave", "severe displacement pressure"),
+            ),
+            "prosperity": coefficient_label(
+                metrics["prosperity"],
+                ("struggling", "modest", "comfortable", "prosperous"),
+            ),
+            "stability": coefficient_label(
+                metrics["stability"],
+                ("volatile", "unsettled", "stable", "deeply stable"),
+            ),
+            "hazard": coefficient_label(
+                metrics["hazard"],
+                ("no prominent hazard", "noticeable hazards", "severe hazards", "extreme hazard"),
+            ),
+            "demographics": [
                 {
                     "species": c["species"],
                     "culture": c["culture"],
                     "age_band": c["age_band"],
                     "livelihood": c["livelihood"],
-                    "count": c["count"],
+                    "presence": relative_presence(c["count"]),
                 }
                 for c in snapshot["cohorts"][:30]
             ],
-            "household_summary": snapshot["household_summary"],
+            "households": {
+                "model": snapshot["household_summary"]["mode"],
+                "scale": settlement_scale(),
+            },
             "labor": [
                 {
                     "occupation": row["occupation"],
-                    "demand": row["demand"],
-                    "supply": row["supply"],
-                    "filled": row["filled"],
-                    "productivity": row["productivity"],
-                    "wage_index": row["wage_index"],
+                    "availability": labor_condition(row),
+                    "productivity": coefficient_label(
+                        row["productivity"],
+                        ("stalled", "limited", "steady", "strong"),
+                    ),
                 }
                 for row in snapshot["labor"][:30]
             ],
-            "service_gaps": [
+            "service_access": [
                 {
                     "service_kind": row["service_kind"],
-                    "required_capacity": row["required_capacity"],
-                    "available_capacity": row["available_capacity"],
-                    "gap": row["gap"],
+                    "access": service_access(row),
                 }
                 for row in snapshot["service_needs"]
                 if float(row["gap"]) > 0
             ][:30],
-            "authority_note": "Aggregate cohort/settlement state is authoritative; named residents are materialized separately and are not fabricated by this projection.",
+            "authority_note": "Qualitative categories are derived from authoritative aggregate state. Named residents are materialized separately and are not fabricated by this projection.",
         }
 
     def public_snapshot_db(
@@ -3199,45 +4370,49 @@ class PopulationKernel:
         # corresponding row in `locations`. World-context compilation must remain
         # read-only and backward compatible, so expose an explicit unregistered
         # projection rather than materializing state or raising from a legacy label.
-        if location_id and not db.execute(
-            "SELECT 1 FROM locations WHERE campaign_id=? AND id=?",
-            (campaign_id, location_id),
-        ).fetchone():
+        if (
+            location_id
+            and not db.execute(
+                "SELECT 1 FROM locations WHERE campaign_id=? AND id=?",
+                (campaign_id, location_id),
+            ).fetchone()
+        ):
             return {
                 "campaign_id": campaign_id,
                 "location_id": location_id,
                 "settlement": {
                     "location_id": location_id,
-                    "population": 0.0,
+                    "presentation_version": "WE-POPULATION-PUBLIC-2.0",
+                    "epistemic_basis": "No registered location/population authority exists for this legacy location label; no estimate was fabricated.",
+                    "settlement_scale": "unknown",
                     "settlement_type": "unregistered",
                     "rank": "unregistered",
-                    "housing_capacity": 0.0,
-                    "water_capacity": 0.0,
-                    "food_capacity": 0.0,
-                    "safety": 0.5,
-                    "employment": 0.5,
-                    "migration_pressure": 0.0,
-                    "prosperity": 0.5,
-                    "stability": 0.5,
-                    "hazard": 0.0,
-                    "cohorts": [],
-                    "household_summary": {
-                        "mode": "unregistered",
-                        "groups": 0,
-                        "households": 0.0,
-                        "persons": 0.0,
-                        "housing_units": 0.0,
-                    },
+                    "crowding": "unknown",
+                    "housing": "unknown",
+                    "water": "unknown",
+                    "food": "unknown",
+                    "safety": "unknown",
+                    "employment": "unknown",
+                    "migration_outlook": "unknown",
+                    "prosperity": "unknown",
+                    "stability": "unknown",
+                    "hazard": "unknown",
+                    "demographics": [],
+                    "households": {"model": "unregistered", "scale": "unknown"},
                     "labor": [],
-                    "service_gaps": [],
+                    "service_access": [],
                     "authority_note": "No registered location/population authority exists for this legacy location label; no state was fabricated.",
                 },
             }
         snap = self.snapshot_db(db, campaign_id, location_id=location_id, limit=limit)
+        visible_food_capacity = float(snap["population_state"]["food_capacity"])
+        visible_food_capacity += self._configured_food_units_db(
+            db, campaign_id, location_id, public_markets_only=True
+        )
         return {
             "campaign_id": campaign_id,
             "location_id": location_id,
-            "settlement": self._public_location_snapshot(snap),
+            "settlement": self._public_location_snapshot(snap, visible_food_capacity=visible_food_capacity),
         }
 
     def snapshot(self, campaign_id: str, **kwargs: Any) -> dict[str, Any]:
@@ -3267,14 +4442,14 @@ class PopulationKernel:
                 self.refresh_labor_db(db, campaign_id, location_id, when)
                 cfg = self._config_db(db, campaign_id)
                 pop = float(
-                    self._population_state_db(db, campaign_id, location_id)["population"]
+                    self._population_state_db(db, campaign_id, location_id)[
+                        "population"
+                    ]
                 )
                 self._update_services_db(
                     db, campaign_id, location_id, pop, when, cfg, None
                 )
-                self.reconcile_households_db(
-                    db, campaign_id, location_id, when, cfg
-                )
+                self.reconcile_households_db(db, campaign_id, location_id, when, cfg)
             revision = self.e._next_revision(db, campaign_id)
             self.e._insert_event(
                 db,
@@ -3324,9 +4499,7 @@ class PopulationKernel:
             if not household_id:
                 raise ValueError("save_household requires household_id")
             location_id = p.pop("location_id")
-            return self.save_household(
-                campaign_id, household_id, location_id, **p
-            )
+            return self.save_household(campaign_id, household_id, location_id, **p)
         if operation == "refresh":
             return self.refresh(campaign_id)
         if operation == "snapshot":

@@ -70,6 +70,34 @@
     notice.classList.toggle("hidden", !message);
   }
 
+  function renderPbemPolicy(value) {
+    var enabled = safeObject(value).enabled === true;
+    var toggle = byId("pbem-policy-toggle");
+    toggle.checked = enabled;
+    byId("pbem-policy-label").textContent = enabled ? "On" : "Off";
+    byId("pbem-policy-status").textContent = enabled
+      ? "PBEM compatibility policy on"
+      : "PBEM policy off · normal game rules active";
+  }
+
+  async function setPbemPolicy(enabled) {
+    var toggle = byId("pbem-policy-toggle");
+    toggle.disabled = true;
+    try {
+      if (!apiReady() || !window.pywebview.api.set_pbem_policy) { throw new Error("unavailable"); }
+      var result = await window.pywebview.api.set_pbem_policy(enabled === true);
+      if (!result || !result.ok) { throw new Error("rejected"); }
+      bootstrapState.pbem_policy = result;
+      renderPbemPolicy(result);
+      showNotice(result.message || "PBEM policy setting saved.");
+    } catch (_error) {
+      renderPbemPolicy(safeObject(bootstrapState).pbem_policy);
+      showNotice("The PBEM policy setting could not be changed.");
+    } finally {
+      toggle.disabled = false;
+    }
+  }
+
   function renderHeader(data) {
     var campaign = safeObject(data.campaign);
     var slot = safeObject(data.save_slot);
@@ -507,7 +535,29 @@
     var inventory = node("div", "tag-row");
     safeArray(data.inventory).forEach(function (item) { inventory.appendChild(node("span", "tag", inventoryLabel(item))); });
     if (!inventory.childNodes.length) { inventory.appendChild(node("span", "muted", "Inventory is empty.")); }
-    root.append(inventory, sectionTitle("Balances"));
+    root.append(inventory);
+    var gear = safeObject(player.equipment);
+    var equipment = node("div", "tag-row");
+    safeArray(gear.units).forEach(function (item) {
+      var details = String(item.name || "Item") + (item.maintenance_locked ? " (at service)" : (item.equipped ? " (equipped)" : " (carried)"));
+      if (item.charges_remaining !== null && item.charges_remaining !== undefined) { details += " · charges " + numberText(item.charges_remaining); }
+      if (item.durability_remaining !== null && item.durability_remaining !== undefined) { details += " · condition " + numberText(item.durability_remaining); }
+      equipment.appendChild(node("span", "tag", details));
+    });
+    if (equipment.childNodes.length) {
+      root.append(sectionTitle("Equipment"), equipment, node("p", "muted", "Ask ChatGPT to inspect, equip, use, repair, or recharge your items. Only engine-defined options are available."));
+    }
+    var maintenance = safeObject(gear.maintenance);
+    var jobs = node("div", "tag-row");
+    safeArray(maintenance.jobs).forEach(function (job) {
+      var label = String(job.action || "Item service") + " · " + String(job.status || "pending");
+      if (job.due_world_time) { label += " · due " + formatWorldTime(job.due_world_time); }
+      jobs.appendChild(node("span", "tag", label));
+    });
+    if (jobs.childNodes.length) {
+      root.append(sectionTitle("Item services"), jobs, node("p", "muted", "Service work follows game time. You can keep playing; ask ChatGPT to resume or cancel an interrupted job."));
+    }
+    root.append(sectionTitle("Balances"));
     var balances = node("div", "tag-row");
     safeArray(data.balances).forEach(function (balance) {
       balances.appendChild(node("span", "tag", numberText(balance.amount) + " " + String(balance.currency_key || "")));
@@ -1511,6 +1561,9 @@
       if (!byId("create-game-button").disabled) { pendingNewGameRequestId = null; }
     });
     byId("show-archived").addEventListener("change", renderCampaignList);
+    byId("pbem-policy-toggle").addEventListener("change", function (event) {
+      setPbemPolicy(event.currentTarget.checked);
+    });
     byId("forge-fields").addEventListener("input", resetForge);
     byId("forge-fields").addEventListener("change", resetForge);
     byId("promote-confirm").addEventListener("change", syncForge);
@@ -1531,6 +1584,7 @@
       try {
         var boot = await window.pywebview.api.bootstrap();
         bootstrapState = safeObject(boot);
+        renderPbemPolicy(bootstrapState.pbem_policy);
         gptEntrySaved = gptSetupComplete({});
         var defaults = safeObject(boot.generation_defaults);
         var config = safeObject(defaults.config);

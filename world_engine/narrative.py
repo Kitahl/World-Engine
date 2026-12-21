@@ -10,6 +10,7 @@ from statistics import mean, pvariance
 from typing import Any, Iterable, Sequence, TYPE_CHECKING, TypedDict
 
 from .turn_policy import narrative_policy
+from .public_infrastructure import public_local_infrastructure_db
 
 if TYPE_CHECKING:
     import sqlite3
@@ -249,6 +250,26 @@ CREATE TABLE IF NOT EXISTS we43_narrative_packet_acceptances (
     FOREIGN KEY(campaign_id,semantic_attestation_id)
         REFERENCES we43_narrative_semantic_attestations(campaign_id,attestation_id)
 );
+
+-- An optional visual artifact is deliberately outside the immutable narrative
+-- envelope.  It may be attached after the accepted prose exists without
+-- changing its digest, receipt, or delivery payload.
+CREATE TABLE IF NOT EXISTS we43_presentation_image_associations (
+    campaign_id TEXT NOT NULL,
+    packet_id TEXT NOT NULL,
+    presentation_id TEXT NOT NULL,
+    image_generation_id INTEGER NOT NULL,
+    actor_key TEXT NOT NULL,
+    attached_at TEXT NOT NULL,
+    PRIMARY KEY(campaign_id,packet_id),
+    FOREIGN KEY(campaign_id,packet_id)
+        REFERENCES we43_narrative_packet_acceptances(campaign_id,packet_id) ON DELETE CASCADE,
+    FOREIGN KEY(campaign_id,presentation_id)
+        REFERENCES we_companion_presentations(campaign_id,presentation_id) ON DELETE CASCADE,
+    FOREIGN KEY(image_generation_id) REFERENCES image_generations(id) ON DELETE RESTRICT
+);
+CREATE INDEX IF NOT EXISTS idx_we43_presentation_image_generation
+    ON we43_presentation_image_associations(campaign_id,image_generation_id);
 """
 
 
@@ -1720,6 +1741,37 @@ class NarrativeKernel:
                 return current
         return (npc.get("stats") or {}).get("mood") or "not explicitly recorded"
 
+    def _public_local_dialogue_infrastructure(
+        self,
+        campaign_id: str,
+        npc: dict[str, Any],
+        actor_kind: str | None,
+        actor_id: str | None,
+    ) -> dict[str, Any] | None:
+        """Ground a live local conversation in public observable rows only."""
+
+        if actor_kind not in {"character", "npc"} or not actor_id:
+            return None
+        speaker_location = npc.get("location")
+        if not isinstance(speaker_location, str) or not speaker_location:
+            return None
+        table = "characters" if actor_kind == "character" else "npcs"
+        with self.e._db() as db:
+            listener = db.execute(
+                f"SELECT location FROM {table} WHERE campaign_id=? AND id=?",
+                (campaign_id, actor_id),
+            ).fetchone()
+            if listener is None or str(listener["location"]) != speaker_location:
+                return None
+            return public_local_infrastructure_db(
+                self.e,
+                db,
+                campaign_id,
+                speaker_location,
+                market_limit=12,
+                service_limit=12,
+            )
+
     def _build_dialogue_plan(
         self,
         campaign_id: str,
@@ -1774,6 +1826,9 @@ class NarrativeKernel:
         voice_record = self.get_voice_profile(campaign_id, speaker_id)
         voice_profile = voice_record["profile"]
         voice_anchors = self._select_voice_examples(voice_profile, scene_function, topic)
+        public_local_infrastructure = self._public_local_dialogue_infrastructure(
+            campaign_id, npc, actor_kind, actor_id
+        )
         plan_core = {
             "speaker": speaker_key,
             "speaker_name": npc.get("name"),
@@ -1782,6 +1837,7 @@ class NarrativeKernel:
             "objective": objective,
             "topic": topic,
             "facts_authorized_to_reveal": authorized_reveal_records,
+            "public_local_infrastructure": public_local_infrastructure,
             "known_fact_count": len(beliefs),
             "facts_to_reveal": accepted_reveal,
             "requested_but_unknown_fact_ids": rejected_reveal,
@@ -1934,11 +1990,63 @@ class NarrativeKernel:
                 result.add(str(item["capability_id"]))
         return result
 
-    def _authoritative_result_projection(self, turn_result: dict[str, Any]) -> dict[str, Any]:
-        steps = []
-        for step in turn_result.get("steps") or []:
-            if not isinstance(step, dict):
+    @classmethod
+    def _bounded_route_result(cls, value: Any, max_chars: int) -> Any:
+        """Keep canonical travel totals and uncertainty before itinerary detail.
+
+        The spatial owner already applies knowledge/access filtering. This only
+        budgets that safe result; it never calculates a route or fills missing
+        distance from the illustration or narrative.
+        """
+        if not isinstance(value, dict) or value.get("mode") != "travel":
+            return cls._bounded(value, max_chars)
+        if len(cls._canonical(value)) <= max_chars:
+            return value
+        summary = {key: item for key, item in value.items() if key not in {"path", "legs"}}
+        summary.update({"_truncated": True, "path_complete": False, "legs_truncated": True})
+        summary.setdefault("route_detail", "details_omitted")
+        if len(cls._canonical(summary)) > max_chars:
+            return cls._bounded(summary, max_chars)
+        for key in ("path", "legs"):
+            source = value.get(key)
+            if not isinstance(source, list):
                 continue
+            candidate = {**summary, key: source}
+            if key == "path":
+                candidate["path_complete"] = value.get("path_complete", False)
+            else:
+                candidate["legs_truncated"] = value.get("legs_truncated", False)
+            if len(cls._canonical(candidate)) <= max_chars:
+                summary = candidate
+                continue
+            # An omitted path must not masquerade as a direct two-node edge.
+            if key == "legs":
+                if len(cls._canonical({**summary, key: []})) > max_chars:
+                    continue
+                summary[key] = []
+                for leg in source:
+                    candidate = {**summary, key: [*summary[key], leg]}
+                    if len(cls._canonical(candidate)) > max_chars:
+                        break
+                    summary[key].append(leg)
+        return summary
+
+    def _authoritative_result_projection(self, turn_result: dict[str, Any]) -> dict[str, Any]:
+        from .public_action_providers import PUBLIC_ACTION_REGISTRY
+
+        source_steps = [step for step in turn_result.get("steps") or [] if isinstance(step, dict)]
+        # The public turn contract admits at most 20 intents. Reuse its existing
+        # 20 * 2,600 result allowance as a shared pool rather than discarding a
+        # single larger registered-provider menu while 19 allowances go unused.
+        # Legacy/trusted results retain their old cap and all output still goes
+        # through the same private-field and forbidden-literal packet projection.
+        sizes = [len(self._canonical(step.get("result"))) if step.get("status") == "completed" else 0
+                 for step in source_steps]
+        error_reserve = sum(min(500, len(self._canonical(step["error"])))
+                            for step in source_steps if step.get("status") != "completed" and step.get("error"))
+        spare = max(0, 52_000 - error_reserve - sum(min(size, 2600) for size in sizes))
+        steps = []
+        for step, size in zip(source_steps, sizes):
             item = {
                 "intent_id": step.get("intent_id"),
                 "capability_id": step.get("capability_id"),
@@ -1946,7 +2054,18 @@ class NarrativeKernel:
                 "revision_delta": step.get("revision_delta", 0),
             }
             if step.get("status") == "completed":
-                item["result"] = self._bounded(step.get("result"), 2600)
+                allowance = 2600
+                if (
+                    turn_result.get("public_boundary_enforced") is True
+                    and PUBLIC_ACTION_REGISTRY.get(str(step.get("capability_id") or "")) is not None
+                ):
+                    extra = min(spare, max(0, size - allowance))
+                    allowance += extra
+                    spare -= extra
+                if step.get("capability_id") == "space.route":
+                    item["result"] = self._bounded_route_result(step.get("result"), allowance)
+                else:
+                    item["result"] = self._bounded(step.get("result"), allowance)
             elif step.get("error"):
                 item["error"] = self._bounded(step.get("error"), 500)
             steps.append(item)

@@ -1,0 +1,2350 @@
+{
+  "contract": "WE-ACTION-CONTRACT-2.26",
+  "scope": "Diagnostic, multiple development revisions. One published choice per operation. No original database or private parameter values included.",
+  "observations": {
+    "actor.move": {
+      "operation": "actor.move",
+      "test": "tests/test_travel_settlement.py::test_public_map_leg_preview_and_committed_arrival",
+      "stage": "completed",
+      "attached_legacy_slot": true,
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "agency.affordance.execute": {
+      "operation": "agency.affordance.execute",
+      "test": "tests/test_c1_legacy_paths.py::test_investigate_visible_affordance_once",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "combat.end": {
+      "operation": "combat.end",
+      "test": "tests/test_c1_legacy_paths.py::test_duel_response_and_controlled_withdrawal",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "combat.next": {
+      "operation": "combat.next",
+      "test": "tests/test_c1_legacy_paths.py::test_duel_response_and_controlled_withdrawal",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "combat.start": {
+      "operation": "combat.start",
+      "test": "tests/test_c1_legacy_paths.py::test_duel_response_and_controlled_withdrawal",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": false,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "economy.interact:barter": {
+      "operation": "economy.interact:barter",
+      "test": "tests/test_public_market_barter.py::test_public_barter_reopens_replays_and_projects_no_market_private_state",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": false,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "economy.interact:borrow": {
+      "operation": "economy.interact:borrow",
+      "test": "tests/test_finance_223.py::test_tax_loans_replay_and_conservation",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "economy.interact:browse": {
+      "operation": "economy.interact:browse",
+      "test": "tests/test_unified_player_action_discovery.py::test_public_enforce_discovers_and_executes_direct_market_call",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "economy.interact:buy": {
+      "operation": "economy.interact:buy",
+      "test": "tests/test_standalone_production.py::test_standalone_harvest_to_public_sale",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_previous_c"
+    },
+    "economy.interact:collect": {
+      "operation": "economy.interact:collect",
+      "test": "tests/test_finance_223.py::test_tax_loans_replay_and_conservation",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "economy.interact:finances": {
+      "operation": "economy.interact:finances",
+      "test": "tests/test_finance_223.py::test_tax_loans_replay_and_conservation",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "economy.interact:inspect": {
+      "operation": "economy.interact:inspect",
+      "test": "tests/test_c1_legacy_paths.py::test_local_population_environment_market_and_private_market",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "economy.interact:lend": {
+      "operation": "economy.interact:lend",
+      "test": "tests/test_finance_223.py::test_tax_loans_replay_and_conservation",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "economy.interact:market": {
+      "operation": "economy.interact:market",
+      "test": "tests/test_c12_public_reads.py::test_market_read_uses_the_visible_stall",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "economy.interact:pay_tax": {
+      "operation": "economy.interact:pay_tax",
+      "test": "tests/test_finance_223.py::test_tax_loans_replay_and_conservation",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "economy.interact:quote": {
+      "operation": "economy.interact:quote",
+      "test": "tests/test_pbem_off_gameplay_chains.py::test_dialogue_move_trade_wait_and_context_reopen_work_with_policy_off",
+      "stage": "completed",
+      "selected_existing_slot": true,
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "economy.interact:repay": {
+      "operation": "economy.interact:repay",
+      "test": "tests/test_finance_223.py::test_tax_loans_replay_and_conservation",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "economy.interact:sell": {
+      "operation": "economy.interact:sell",
+      "test": "tests/test_standalone_production.py::test_standalone_harvest_to_public_sale",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_previous_c"
+    },
+    "environment.interact:douse": {
+      "operation": "environment.interact:douse",
+      "test": "tests/test_c12_outdoor_operations.py::test_public_environment_uses_owned_items_and_persists_the_effect",
+      "stage": "completed",
+      "selected_existing_slot": true,
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "environment.interact:extinguish": {
+      "operation": "environment.interact:extinguish",
+      "test": "tests/test_c12_outdoor_operations.py::test_public_environment_uses_owned_items_and_persists_the_effect",
+      "stage": "completed",
+      "selected_existing_slot": true,
+      "published": true,
+      "exact_parameters": false,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "environment.interact:ignite": {
+      "operation": "environment.interact:ignite",
+      "test": "tests/test_c12_outdoor_operations.py::test_public_environment_uses_owned_items_and_persists_the_effect",
+      "stage": "completed",
+      "selected_existing_slot": true,
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "environment.interact:inspect": {
+      "operation": "environment.interact:inspect",
+      "test": "tests/test_c1_legacy_paths.py::test_local_population_environment_market_and_private_market",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "equipment.interact:cancel_maintenance": {
+      "operation": "equipment.interact:cancel_maintenance",
+      "test": "tests/test_c12_interruptions.py::test_public_maintenance_resume_then_cancel_preserves_material_accounting",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "equipment.interact:equip": {
+      "operation": "equipment.interact:equip",
+      "test": "tests/test_c12_interruptions.py::test_public_maintenance_resume_then_cancel_preserves_material_accounting",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "equipment.interact:recharge": {
+      "operation": "equipment.interact:recharge",
+      "test": "tests/test_c12_interruptions.py::test_public_maintenance_resume_then_cancel_preserves_material_accounting",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "equipment.interact:repair": {
+      "operation": "equipment.interact:repair",
+      "test": "tests/test_c12_interruptions.py::test_public_maintenance_resume_then_cancel_preserves_material_accounting",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "equipment.interact:resume_maintenance": {
+      "operation": "equipment.interact:resume_maintenance",
+      "test": "tests/test_c12_interruptions.py::test_public_maintenance_resume_then_cancel_preserves_material_accounting",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "equipment.interact:snapshot": {
+      "operation": "equipment.interact:snapshot",
+      "test": "tests/test_c1_legacy_paths.py::test_local_inspections_and_rules_are_bound_to_hero",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "equipment.interact:unequip": {
+      "operation": "equipment.interact:unequip",
+      "test": "tests/test_c12_interruptions.py::test_public_maintenance_resume_then_cancel_preserves_material_accounting",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "equipment.interact:use": {
+      "operation": "equipment.interact:use",
+      "test": "tests/test_c12_interruptions.py::test_public_maintenance_resume_then_cancel_preserves_material_accounting",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "institutions.interact:abandon_mission": {
+      "operation": "institutions.interact:abandon_mission",
+      "test": "tests/test_mission_lifecycle.py::test_refusal_is_private_and_other_actor_can_accept_then_abandon",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "institutions.interact:accept_mission": {
+      "operation": "institutions.interact:accept_mission",
+      "test": "tests/test_mission_lifecycle.py::test_refusal_is_private_and_other_actor_can_accept_then_abandon",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "institutions.interact:accept_work_terms": {
+      "operation": "institutions.interact:accept_work_terms",
+      "test": "tests/test_employment_222.py::test_unfinished_contract_reopens_and_releases_capacity",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "institutions.interact:cancel_mission": {
+      "operation": "institutions.interact:cancel_mission",
+      "test": "tests/test_public_mission_lifecycle.py::test_public_turn_accept_status_cancel_refunds_and_replays_after_migration",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_retry_d"
+    },
+    "institutions.interact:cancel_teaching": {
+      "operation": "institutions.interact:cancel_teaching",
+      "test": "tests/test_c12_interruptions.py::test_public_teaching_cancel_refunds_once_and_prevents_late_settlement",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "institutions.interact:cancel_work_shift": {
+      "operation": "institutions.interact:cancel_work_shift",
+      "test": "tests/test_employment_222.py::test_unfinished_contract_reopens_and_releases_capacity",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "institutions.interact:get_teaching": {
+      "operation": "institutions.interact:get_teaching",
+      "test": "tests/test_setting_rules_setup_integration.py::test_generated_level_one_rules_teaching_and_earned_advancement",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "institutions.interact:get_work_shift": {
+      "operation": "institutions.interact:get_work_shift",
+      "test": "tests/test_employment_222.py::test_unfinished_contract_reopens_and_releases_capacity",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "institutions.interact:mission_offers": {
+      "operation": "institutions.interact:mission_offers",
+      "test": "tests/test_mission_lifecycle.py::test_refusal_is_private_and_other_actor_can_accept_then_abandon",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "institutions.interact:mission_status": {
+      "operation": "institutions.interact:mission_status",
+      "test": "tests/test_mission_lifecycle.py::test_negotiated_deadline_allows_both_authored_routes_and_one_payment",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "institutions.interact:negotiate_mission": {
+      "operation": "institutions.interact:negotiate_mission",
+      "test": "tests/test_mission_lifecycle.py::test_negotiated_deadline_allows_both_authored_routes_and_one_payment",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "institutions.interact:refuse_mission": {
+      "operation": "institutions.interact:refuse_mission",
+      "test": "tests/test_mission_lifecycle.py::test_refusal_is_private_and_other_actor_can_accept_then_abandon",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "institutions.interact:resume_work_shift": {
+      "operation": "institutions.interact:resume_work_shift",
+      "test": "tests/test_employment_222.py::test_unfinished_contract_reopens_and_releases_capacity",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "institutions.interact:start_teaching": {
+      "operation": "institutions.interact:start_teaching",
+      "test": "tests/test_setting_rules_setup_integration.py::test_generated_level_one_rules_teaching_and_earned_advancement",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "institutions.interact:training_offerings": {
+      "operation": "institutions.interact:training_offerings",
+      "test": "tests/test_player_recipe_learning.py::test_existing_public_teaching_unlocks_same_recipe_gate_without_source_overwrite",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "institutions.interact:work_offers": {
+      "operation": "institutions.interact:work_offers",
+      "test": "tests/test_employment_222.py::test_unfinished_contract_reopens_and_releases_capacity",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "institutions.interact:work_shift": {
+      "operation": "institutions.interact:work_shift",
+      "test": "tests/test_public_job_adversarial.py::test_root_turn_interruption_then_resume_pays_once_for_exact_residual",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "npc.dialogue.context": {
+      "operation": "npc.dialogue.context",
+      "test": "tests/test_c1_legacy_paths.py::test_cue_dialogue_and_server_owned_roll",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": false,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "player.advancement.interact:advance": {
+      "operation": "player.advancement.interact:advance",
+      "test": "tests/test_setting_rules_setup_integration.py::test_generated_level_one_rules_teaching_and_earned_advancement",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "player.advancement.interact:options": {
+      "operation": "player.advancement.interact:options",
+      "test": "tests/test_c12_public_reads.py::test_character_options_status_and_local_discovery",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "player.advancement.interact:status": {
+      "operation": "player.advancement.interact:status",
+      "test": "tests/test_c12_public_reads.py::test_character_options_status_and_local_discovery",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "player.business.interact:cancel_commission": {
+      "operation": "player.business.interact:cancel_commission",
+      "test": "tests/test_c12_business_operations.py::test_paid_commission_cancellation_and_workshop_acquisition_receipts",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "player.business.interact:close_vacancy": {
+      "operation": "player.business.interact:close_vacancy",
+      "test": "tests/test_c12_business_operations.py::test_production_and_vacancy_receipts_follow_owned_producer",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "player.business.interact:collect_commission": {
+      "operation": "player.business.interact:collect_commission",
+      "test": "tests/test_c2_action_language.py::test_public_workshop_stage_prices_and_times_match_approved_turns",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "player.business.interact:disable_lifecycle": {
+      "operation": "player.business.interact:disable_lifecycle",
+      "test": "tests/test_c12_business_operations.py::test_overhead_recovery_pays_once_before_disabling_future_costs",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "player.business.interact:dispatch_commission": {
+      "operation": "player.business.interact:dispatch_commission",
+      "test": "tests/test_c2_action_language.py::test_public_workshop_stage_prices_and_times_match_approved_turns",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "player.business.interact:enable_lifecycle": {
+      "operation": "player.business.interact:enable_lifecycle",
+      "test": "tests/test_c12_business_operations.py::test_overhead_recovery_pays_once_before_disabling_future_costs",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "player.business.interact:finish_commission": {
+      "operation": "player.business.interact:finish_commission",
+      "test": "tests/test_c2_action_language.py::test_public_workshop_stage_prices_and_times_match_approved_turns",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "player.business.interact:operate": {
+      "operation": "player.business.interact:operate",
+      "test": "tests/test_c12_business_operations.py::test_production_and_vacancy_receipts_follow_owned_producer",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "player.business.interact:options": {
+      "operation": "player.business.interact:options",
+      "test": "tests/test_c12_business_operations.py::test_paid_commission_cancellation_and_workshop_acquisition_receipts",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "player.business.interact:pause": {
+      "operation": "player.business.interact:pause",
+      "test": "tests/test_c12_business_operations.py::test_production_and_vacancy_receipts_follow_owned_producer",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "player.business.interact:place_commission": {
+      "operation": "player.business.interact:place_commission",
+      "test": "tests/test_c12_business_operations.py::test_paid_commission_cancellation_and_workshop_acquisition_receipts",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "player.business.interact:post_vacancy": {
+      "operation": "player.business.interact:post_vacancy",
+      "test": "tests/test_c12_business_operations.py::test_production_and_vacancy_receipts_follow_owned_producer",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": false,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "player.business.interact:prepare_commission": {
+      "operation": "player.business.interact:prepare_commission",
+      "test": "tests/test_c12_business_operations.py::test_paid_commission_cancellation_and_workshop_acquisition_receipts",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "player.business.interact:purchase": {
+      "operation": "player.business.interact:purchase",
+      "test": "tests/test_c12_business_operations.py::test_paid_commission_cancellation_and_workshop_acquisition_receipts",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "player.business.interact:quote": {
+      "operation": "player.business.interact:quote",
+      "test": "tests/test_c12_business_operations.py::test_paid_commission_cancellation_and_workshop_acquisition_receipts",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "player.business.interact:recover": {
+      "operation": "player.business.interact:recover",
+      "test": "tests/test_c12_business_operations.py::test_overhead_recovery_pays_once_before_disabling_future_costs",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "player.business.interact:resume": {
+      "operation": "player.business.interact:resume",
+      "test": "tests/test_c12_business_operations.py::test_production_and_vacancy_receipts_follow_owned_producer",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "player.business.interact:set_market_prices": {
+      "operation": "player.business.interact:set_market_prices",
+      "test": "tests/test_desktop_world_controls.py::test_desktop_owner_price_choice",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_previous_c"
+    },
+    "player.business.interact:set_service_terms": {
+      "operation": "player.business.interact:set_service_terms",
+      "test": "tests/test_desktop_world_controls.py::test_desktop_inn",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_previous_c"
+    },
+    "player.business.interact:set_supply_agreement": {
+      "operation": "player.business.interact:set_supply_agreement",
+      "test": "tests/test_desktop_supply.py::test_desktop_supply_toggle",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_previous_c"
+    },
+    "player.business.interact:status": {
+      "operation": "player.business.interact:status",
+      "test": "tests/test_c12_business_operations.py::test_production_and_vacancy_receipts_follow_owned_producer",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "player.companions.interact:accept_combat_role": {
+      "operation": "player.companions.interact:accept_combat_role",
+      "test": "tests/test_c12_group_operations.py::test_combat_consent_can_end_without_dismissing_the_companion",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "player.companions.interact:accept_duty": {
+      "operation": "player.companions.interact:accept_duty",
+      "test": "tests/test_c12_group_operations.py::test_companion_ends_duty_then_leaves_without_a_second_payment",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "player.companions.interact:dismiss": {
+      "operation": "player.companions.interact:dismiss",
+      "test": "tests/test_c12_group_operations.py::test_companion_ends_duty_then_leaves_without_a_second_payment",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "player.companions.interact:duty_options": {
+      "operation": "player.companions.interact:duty_options",
+      "test": "tests/test_player_companion_duties.py::test_public_exact_duty_plan_accept_work_pay_once_replay_and_reopen",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "player.companions.interact:end_combat_role": {
+      "operation": "player.companions.interact:end_combat_role",
+      "test": "tests/test_c12_group_operations.py::test_combat_consent_can_end_without_dismissing_the_companion",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "player.companions.interact:end_duty": {
+      "operation": "player.companions.interact:end_duty",
+      "test": "tests/test_c12_group_operations.py::test_companion_ends_duty_then_leaves_without_a_second_payment",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "player.companions.interact:negotiate_terms": {
+      "operation": "player.companions.interact:negotiate_terms",
+      "test": "tests/test_party_logistics.py::test_custody_travels_and_return_is_bounded_by_entrusted_stock",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "player.companions.interact:options": {
+      "operation": "player.companions.interact:options",
+      "test": "tests/test_public_proposal_execution.py::test_http_text_plan_discovery_and_travel_execute_without_guessed_verbs",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "player.companions.interact:recruit": {
+      "operation": "player.companions.interact:recruit",
+      "test": "tests/test_c12_group_operations.py::test_companion_ends_duty_then_leaves_without_a_second_payment",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "player.companions.interact:return_supply": {
+      "operation": "player.companions.interact:return_supply",
+      "test": "tests/test_party_logistics.py::test_custody_travels_and_return_is_bounded_by_entrusted_stock",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "player.companions.interact:share_supply": {
+      "operation": "player.companions.interact:share_supply",
+      "test": "tests/test_party_logistics.py::test_custody_travels_and_return_is_bounded_by_entrusted_stock",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "player.companions.interact:status": {
+      "operation": "player.companions.interact:status",
+      "test": "tests/test_c12_group_operations.py::test_companion_ends_duty_then_leaves_without_a_second_payment",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "player.construction.interact:expand": {
+      "operation": "player.construction.interact:expand",
+      "test": "tests/test_construction_management.py::test_pause_and_paid_maintenance_use_the_original_project_and_bound_assets",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "player.construction.interact:options": {
+      "operation": "player.construction.interact:options",
+      "test": "tests/test_c12_public_reads.py::test_construction_status_matches_the_discovered_project",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "player.construction.interact:pause": {
+      "operation": "player.construction.interact:pause",
+      "test": "tests/test_construction_management.py::test_pause_and_paid_maintenance_use_the_original_project_and_bound_assets",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "player.construction.interact:quote": {
+      "operation": "player.construction.interact:quote",
+      "test": "tests/test_standalone_building.py::test_building_offers_use_real_quotes_and_advance_projects",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "player.construction.interact:renovate": {
+      "operation": "player.construction.interact:renovate",
+      "test": "tests/test_construction_management.py::test_pause_and_paid_maintenance_use_the_original_project_and_bound_assets",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "player.construction.interact:repair": {
+      "operation": "player.construction.interact:repair",
+      "test": "tests/test_construction_management.py::test_pause_and_paid_maintenance_use_the_original_project_and_bound_assets",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "player.construction.interact:resume": {
+      "operation": "player.construction.interact:resume",
+      "test": "tests/test_construction_management.py::test_pause_and_paid_maintenance_use_the_original_project_and_bound_assets",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "player.construction.interact:start": {
+      "operation": "player.construction.interact:start",
+      "test": "tests/test_standalone_building.py::test_building_offers_use_real_quotes_and_advance_projects",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "player.construction.interact:status": {
+      "operation": "player.construction.interact:status",
+      "test": "tests/test_c12_public_reads.py::test_construction_status_matches_the_discovered_project",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "player.construction.interact:work": {
+      "operation": "player.construction.interact:work",
+      "test": "tests/test_standalone_building.py::test_building_offers_use_real_quotes_and_advance_projects",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "player.crafting.interact:craft": {
+      "operation": "player.crafting.interact:craft",
+      "test": "tests/test_c1_public_boundary.py::test_disable_after_commit_preserves_receipt_but_blocks_new_actions",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "player.crafting.interact:options": {
+      "operation": "player.crafting.interact:options",
+      "test": "tests/test_player_recipe_learning.py::test_existing_public_teaching_unlocks_same_recipe_gate_without_source_overwrite",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "player.discovery.interact:actions": {
+      "operation": "player.discovery.interact:actions",
+      "test": "tests/test_c12_public_reads.py::test_character_options_status_and_local_discovery",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "player.discovery.interact:inspect": {
+      "operation": "player.discovery.interact:inspect",
+      "test": "tests/test_observation_choices.py::test_desktop_discovery_choices_execute_and_journal_is_actor_local",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "player.discovery.interact:journal": {
+      "operation": "player.discovery.interact:journal",
+      "test": "tests/test_observation_choices.py::test_desktop_discovery_choices_execute_and_journal_is_actor_local",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "player.discovery.interact:listen": {
+      "operation": "player.discovery.interact:listen",
+      "test": "tests/test_observation_choices.py::test_desktop_discovery_choices_execute_and_journal_is_actor_local",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "player.discovery.interact:options": {
+      "operation": "player.discovery.interact:options",
+      "test": "tests/test_c12_public_reads.py::test_character_options_status_and_local_discovery",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_retry_d"
+    },
+    "player.discovery.interact:read": {
+      "operation": "player.discovery.interact:read",
+      "test": "tests/test_knowledge_222.py::test_discovered_fact_secret_and_rumor_stay_distinct",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "player.discovery.interact:search": {
+      "operation": "player.discovery.interact:search",
+      "test": "tests/test_observation_choices.py::test_desktop_discovery_choices_execute_and_journal_is_actor_local",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "player.farming.interact:harvest": {
+      "operation": "player.farming.interact:harvest",
+      "test": "tests/test_standalone_production.py::test_standalone_harvest_to_public_sale",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_previous_c"
+    },
+    "player.farming.interact:irrigate": {
+      "operation": "player.farming.interact:irrigate",
+      "test": "tests/test_standalone_production.py::test_standalone_harvest_to_public_sale",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_previous_c"
+    },
+    "player.farming.interact:pause": {
+      "operation": "player.farming.interact:pause",
+      "test": "tests/test_player_farming.py::test_public_farm_pause_resume_preserves_stock_and_never_backfills_paused_time",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "player.farming.interact:plant": {
+      "operation": "player.farming.interact:plant",
+      "test": "tests/test_standalone_production.py::test_standalone_harvest_to_public_sale",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_previous_c"
+    },
+    "player.farming.interact:prepare_soil": {
+      "operation": "player.farming.interact:prepare_soil",
+      "test": "tests/test_standalone_production.py::test_standalone_harvest_to_public_sale",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_previous_c"
+    },
+    "player.farming.interact:resume": {
+      "operation": "player.farming.interact:resume",
+      "test": "tests/test_player_farming.py::test_public_farm_pause_resume_preserves_stock_and_never_backfills_paused_time",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "player.farming.interact:status": {
+      "operation": "player.farming.interact:status",
+      "test": "tests/test_public_proposal_execution.py::test_http_text_plan_discovery_and_travel_execute_without_guessed_verbs",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "player.farming.interact:work": {
+      "operation": "player.farming.interact:work",
+      "test": "tests/test_player_farming.py::test_public_farm_pause_resume_preserves_stock_and_never_backfills_paused_time",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "player.housing.interact:occupy": {
+      "operation": "player.housing.interact:occupy",
+      "test": "tests/test_standalone_building.py::test_building_offers_use_real_quotes_and_advance_projects",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "player.housing.interact:options": {
+      "operation": "player.housing.interact:options",
+      "test": "tests/test_c12_public_reads.py::test_housing_status_matches_the_discovered_property",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "player.housing.interact:quote": {
+      "operation": "player.housing.interact:quote",
+      "test": "tests/test_standalone_building.py::test_building_offers_use_real_quotes_and_advance_projects",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "player.housing.interact:start": {
+      "operation": "player.housing.interact:start",
+      "test": "tests/test_standalone_building.py::test_building_offers_use_real_quotes_and_advance_projects",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "player.housing.interact:status": {
+      "operation": "player.housing.interact:status",
+      "test": "tests/test_c12_public_reads.py::test_housing_status_matches_the_discovered_property",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "player.housing.interact:vacate": {
+      "operation": "player.housing.interact:vacate",
+      "test": "tests/test_standalone_building.py::test_building_offers_use_real_quotes_and_advance_projects",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "player.housing.interact:work": {
+      "operation": "player.housing.interact:work",
+      "test": "tests/test_standalone_building.py::test_building_offers_use_real_quotes_and_advance_projects",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "player.interact:activate": {
+      "operation": "player.interact:activate",
+      "test": "tests/test_c12_interaction_offers.py::test_real_object_choices_follow_world_state_and_player_direction",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_previous_c"
+    },
+    "player.interact:carry": {
+      "operation": "player.interact:carry",
+      "test": "tests/test_c12_interaction_offers.py::test_real_object_choices_follow_world_state_and_player_direction",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_previous_c"
+    },
+    "player.interact:claim_bounty": {
+      "operation": "player.interact:claim_bounty",
+      "test": "tests/test_c12_interaction_offers.py::test_witness_report_unlocks_investigation_and_a_single_bounty",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_previous_c"
+    },
+    "player.interact:close": {
+      "operation": "player.interact:close",
+      "test": "tests/test_c12_interaction_offers.py::test_real_object_choices_follow_world_state_and_player_direction",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_previous_c"
+    },
+    "player.interact:gift": {
+      "operation": "player.interact:gift",
+      "test": "tests/test_c12_interaction_offers.py::test_late_and_ambiguous_targets_and_transferable_goods",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_previous_c"
+    },
+    "player.interact:inspect": {
+      "operation": "player.interact:inspect",
+      "test": "tests/test_c12_interaction_offers.py::test_real_object_choices_follow_world_state_and_player_direction",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_previous_c"
+    },
+    "player.interact:investigate_crime": {
+      "operation": "player.interact:investigate_crime",
+      "test": "tests/test_c12_interaction_offers.py::test_witness_report_unlocks_investigation_and_a_single_bounty",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_previous_c"
+    },
+    "player.interact:open": {
+      "operation": "player.interact:open",
+      "test": "tests/test_c12_interaction_offers.py::test_real_object_choices_follow_world_state_and_player_direction",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_previous_c"
+    },
+    "player.interact:options": {
+      "operation": "player.interact:options",
+      "test": "tests/test_c1_legacy_paths.py::test_local_inspections_and_rules_are_bound_to_hero",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "player.interact:pickpocket": {
+      "operation": "player.interact:pickpocket",
+      "test": "tests/test_property_223.py::test_stolen_quantity_is_not_owned_or_giftable",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "player.interact:place": {
+      "operation": "player.interact:place",
+      "test": "tests/test_c12_interaction_offers.py::test_real_object_choices_follow_world_state_and_player_direction",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_previous_c"
+    },
+    "player.interact:pull": {
+      "operation": "player.interact:pull",
+      "test": "tests/test_c12_interaction_offers.py::test_real_object_choices_follow_world_state_and_player_direction",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_previous_c"
+    },
+    "player.interact:push": {
+      "operation": "player.interact:push",
+      "test": "tests/test_c12_interaction_offers.py::test_real_object_choices_follow_world_state_and_player_direction",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_previous_c"
+    },
+    "player.interact:rent_lodging": {
+      "operation": "player.interact:rent_lodging",
+      "test": "tests/test_desktop_world_controls.py::test_desktop_inn",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_previous_c"
+    },
+    "player.interact:report_crime": {
+      "operation": "player.interact:report_crime",
+      "test": "tests/test_c12_interaction_offers.py::test_witness_report_unlocks_investigation_and_a_single_bounty",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_previous_c"
+    },
+    "player.interact:sneak": {
+      "operation": "player.interact:sneak",
+      "test": "tests/test_c12_interaction_offers.py::test_late_and_ambiguous_targets_and_transferable_goods",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_previous_c"
+    },
+    "player.interact:surrender_crime": {
+      "operation": "player.interact:surrender_crime",
+      "test": "tests/test_public_crime_reporting.py::test_public_surrender_persists_a_lawful_case_state_without_forging_penalty",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "player.justice.interact:attempt_conceal": {
+      "operation": "player.justice.interact:attempt_conceal",
+      "test": "tests/test_c12_case_outcomes.py::test_attempt_outcomes_are_visible_without_private_rolls",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_previous_c"
+    },
+    "player.justice.interact:attempt_escape": {
+      "operation": "player.justice.interact:attempt_escape",
+      "test": "tests/test_c12_case_outcomes.py::test_attempt_outcomes_are_visible_without_private_rolls",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_previous_c"
+    },
+    "player.justice.interact:comply": {
+      "operation": "player.justice.interact:comply",
+      "test": "tests/test_public_registered_justice.py::test_registered_justice_public_contract_time_custody_replay_and_reopen",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "player.justice.interact:negotiate": {
+      "operation": "player.justice.interact:negotiate",
+      "test": "tests/test_public_justice_settlement.py::test_public_surrender_negotiate_pay_release_and_reopen",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "player.justice.interact:options": {
+      "operation": "player.justice.interact:options",
+      "test": "tests/test_public_registered_justice.py::test_registered_justice_public_contract_time_custody_replay_and_reopen",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "player.justice.interact:status": {
+      "operation": "player.justice.interact:status",
+      "test": "tests/test_public_registered_justice.py::test_registered_justice_public_contract_time_custody_replay_and_reopen",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "player.justice.interact:surrender": {
+      "operation": "player.justice.interact:surrender",
+      "test": "tests/test_c12_case_outcomes.py::test_attempt_outcomes_are_visible_without_private_rolls",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_previous_c"
+    },
+    "player.knowledge.interact:contradict": {
+      "operation": "player.knowledge.interact:contradict",
+      "test": "tests/test_knowledge_222.py::test_lie_does_not_change_sender_or_world_and_correction_is_listener_scoped",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "player.knowledge.interact:journal": {
+      "operation": "player.knowledge.interact:journal",
+      "test": "tests/test_knowledge_222.py::test_discovered_fact_secret_and_rumor_stay_distinct",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "player.knowledge.interact:lie": {
+      "operation": "player.knowledge.interact:lie",
+      "test": "tests/test_knowledge_222.py::test_lie_does_not_change_sender_or_world_and_correction_is_listener_scoped",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "player.knowledge.interact:options": {
+      "operation": "player.knowledge.interact:options",
+      "test": "tests/test_player_knowledge.py::test_journal_and_options_are_actor_scoped_belief_views",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_retry_d"
+    },
+    "player.knowledge.interact:share_secret": {
+      "operation": "player.knowledge.interact:share_secret",
+      "test": "tests/test_knowledge_222.py::test_discovered_fact_secret_and_rumor_stay_distinct",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "player.knowledge.interact:spread_rumor": {
+      "operation": "player.knowledge.interact:spread_rumor",
+      "test": "tests/test_knowledge_222.py::test_discovered_fact_secret_and_rumor_stay_distinct",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "player.knowledge.interact:tell": {
+      "operation": "player.knowledge.interact:tell",
+      "test": "tests/test_c2_late_choices.py::test_late_statement_and_recipient_with_bounded_bridge_response",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_previous_c"
+    },
+    "player.organization_civic.interact:accept_dependency": {
+      "operation": "player.organization_civic.interact:accept_dependency",
+      "test": "tests/test_state_formation.py::test_public_state_dependency_and_rivalry_keep_real_governments_and_costs",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "player.organization_civic.interact:approve_project": {
+      "operation": "player.organization_civic.interact:approve_project",
+      "test": "tests/test_state_formation.py::test_postwar_reconstruction_after_autonomous_decline",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "player.organization_civic.interact:campaign": {
+      "operation": "player.organization_civic.interact:campaign",
+      "test": "tests/test_campaign_endorsements.py::test_campaign_requires_a_willing_local_signer",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "player.organization_civic.interact:donate_item": {
+      "operation": "player.organization_civic.interact:donate_item",
+      "test": "tests/test_checklist_civic_cascades.py::test_public_association_donations_feed_autonomous_capacity_migration_and_development",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": false,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "player.organization_civic.interact:donate_money": {
+      "operation": "player.organization_civic.interact:donate_money",
+      "test": "tests/test_checklist_civic_cascades.py::test_public_association_donations_feed_autonomous_capacity_migration_and_development",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": false,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "player.organization_civic.interact:enact_law": {
+      "operation": "player.organization_civic.interact:enact_law",
+      "test": "tests/test_campaign_endorsements.py::test_campaign_requires_a_willing_local_signer",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "player.organization_civic.interact:establish_state": {
+      "operation": "player.organization_civic.interact:establish_state",
+      "test": "tests/test_state_formation.py::test_public_state_dependency_and_rivalry_keep_real_governments_and_costs",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "player.organization_civic.interact:negotiate": {
+      "operation": "player.organization_civic.interact:negotiate",
+      "test": "tests/test_civic_expansion.py::test_frontier_transfer",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "player.organization_civic.interact:options": {
+      "operation": "player.organization_civic.interact:options",
+      "test": "tests/test_state_formation.py::test_public_state_dependency_and_rivalry_keep_real_governments_and_costs",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "player.organization_civic.interact:petition": {
+      "operation": "player.organization_civic.interact:petition",
+      "test": "tests/test_campaign_endorsements.py::test_campaign_requires_a_willing_local_signer",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "player.organization_civic.interact:recognize_rivalry": {
+      "operation": "player.organization_civic.interact:recognize_rivalry",
+      "test": "tests/test_state_formation.py::test_public_state_dependency_and_rivalry_keep_real_governments_and_costs",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "player.organization_office.interact:options": {
+      "operation": "player.organization_office.interact:options",
+      "test": "tests/test_state_formation.py::test_public_state_dependency_and_rivalry_keep_real_governments_and_costs",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "player.organization_office.interact:respond": {
+      "operation": "player.organization_office.interact:respond",
+      "test": "tests/test_state_formation.py::test_public_state_dependency_and_rivalry_keep_real_governments_and_costs",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "player.organization_warfare.interact:issue_order": {
+      "operation": "player.organization_warfare.interact:issue_order",
+      "test": "tests/test_major_warfare_connection.py::test_generated_policy_public_sovereign_command_mobilizes_real_resources",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "player.organization_warfare.interact:options": {
+      "operation": "player.organization_warfare.interact:options",
+      "test": "tests/test_c12_group_operations.py::test_releasing_command_restores_autonomous_policy_without_an_order",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "player.organization_warfare.interact:release_command": {
+      "operation": "player.organization_warfare.interact:release_command",
+      "test": "tests/test_c12_group_operations.py::test_releasing_command_restores_autonomous_policy_without_an_order",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "player.organization_warfare.interact:take_command": {
+      "operation": "player.organization_warfare.interact:take_command",
+      "test": "tests/test_major_warfare_connection.py::test_generated_policy_public_sovereign_command_mobilizes_real_resources",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "player.organizations.interact:assign_role": {
+      "operation": "player.organizations.interact:assign_role",
+      "test": "tests/test_checklist_civic_cascades.py::test_public_association_donations_feed_autonomous_capacity_migration_and_development",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "player.organizations.interact:contribute_item": {
+      "operation": "player.organizations.interact:contribute_item",
+      "test": "tests/test_checklist_civic_cascades.py::test_public_association_donations_feed_autonomous_capacity_migration_and_development",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": false,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "player.organizations.interact:contribute_labor": {
+      "operation": "player.organizations.interact:contribute_labor",
+      "test": "tests/test_c12_group_operations.py::test_member_labor_and_grants_balance_after_reopening",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "player.organizations.interact:contribute_money": {
+      "operation": "player.organizations.interact:contribute_money",
+      "test": "tests/test_checklist_civic_cascades.py::test_public_association_donations_feed_autonomous_capacity_migration_and_development",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": false,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "player.organizations.interact:create_role": {
+      "operation": "player.organizations.interact:create_role",
+      "test": "tests/test_checklist_civic_cascades.py::test_public_association_donations_feed_autonomous_capacity_migration_and_development",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": false,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "player.organizations.interact:delegate_objective": {
+      "operation": "player.organizations.interact:delegate_objective",
+      "test": "tests/test_player_collective_goals.py::test_public_collective_goal_publishes_real_funded_mission",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "player.organizations.interact:disband": {
+      "operation": "player.organizations.interact:disband",
+      "test": "tests/test_player_organizations.py::test_public_join_leave_form_and_disband_are_actor_bound_and_persist",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "player.organizations.interact:form": {
+      "operation": "player.organizations.interact:form",
+      "test": "tests/test_checklist_civic_cascades.py::test_public_association_donations_feed_autonomous_capacity_migration_and_development",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": false,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "player.organizations.interact:grant_item": {
+      "operation": "player.organizations.interact:grant_item",
+      "test": "tests/test_c12_group_operations.py::test_member_labor_and_grants_balance_after_reopening",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "player.organizations.interact:grant_money": {
+      "operation": "player.organizations.interact:grant_money",
+      "test": "tests/test_c12_group_operations.py::test_member_labor_and_grants_balance_after_reopening",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": false,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "player.organizations.interact:hold_ceremony": {
+      "operation": "player.organizations.interact:hold_ceremony",
+      "test": "tests/test_gatherings_223.py::test_gatherings_public_costs_participation_memory_replay_and_reopen",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "player.organizations.interact:hold_festival": {
+      "operation": "player.organizations.interact:hold_festival",
+      "test": "tests/test_gatherings_223.py::test_gatherings_public_costs_participation_memory_replay_and_reopen",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "player.organizations.interact:hold_meeting": {
+      "operation": "player.organizations.interact:hold_meeting",
+      "test": "tests/test_gatherings_223.py::test_gatherings_public_costs_participation_memory_replay_and_reopen",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "player.organizations.interact:hold_performance": {
+      "operation": "player.organizations.interact:hold_performance",
+      "test": "tests/test_gatherings_223.py::test_gatherings_public_costs_participation_memory_replay_and_reopen",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "player.organizations.interact:invite": {
+      "operation": "player.organizations.interact:invite",
+      "test": "tests/test_checklist_civic_cascades.py::test_public_association_donations_feed_autonomous_capacity_migration_and_development",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "player.organizations.interact:join": {
+      "operation": "player.organizations.interact:join",
+      "test": "tests/test_player_organizations.py::test_public_join_leave_form_and_disband_are_actor_bound_and_persist",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "player.organizations.interact:leave": {
+      "operation": "player.organizations.interact:leave",
+      "test": "tests/test_player_organizations.py::test_public_join_leave_form_and_disband_are_actor_bound_and_persist",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "player.organizations.interact:members": {
+      "operation": "player.organizations.interact:members",
+      "test": "tests/test_c12_public_reads.py::test_members_use_the_discovered_association",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "player.organizations.interact:objective_options": {
+      "operation": "player.organizations.interact:objective_options",
+      "test": "tests/test_player_collective_goals.py::test_public_collective_goal_publishes_real_funded_mission",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "player.organizations.interact:objective_status": {
+      "operation": "player.organizations.interact:objective_status",
+      "test": "tests/test_player_collective_goals.py::test_public_collective_goal_publishes_real_funded_mission",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "player.organizations.interact:options": {
+      "operation": "player.organizations.interact:options",
+      "test": "tests/test_gatherings_223.py::test_gatherings_public_costs_participation_memory_replay_and_reopen",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "player.organizations.interact:resource_status": {
+      "operation": "player.organizations.interact:resource_status",
+      "test": "tests/test_checklist_civic_cascades.py::test_public_association_donations_feed_autonomous_capacity_migration_and_development",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "player.organizations.interact:set_resource_policy": {
+      "operation": "player.organizations.interact:set_resource_policy",
+      "test": "tests/test_checklist_civic_cascades.py::test_public_association_donations_feed_autonomous_capacity_migration_and_development",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": false,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "player.organizations.interact:set_rules": {
+      "operation": "player.organizations.interact:set_rules",
+      "test": "tests/test_player_organizations.py::test_public_role_rules_and_step_down_preserve_members_and_authority",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": false,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "player.organizations.interact:step_down": {
+      "operation": "player.organizations.interact:step_down",
+      "test": "tests/test_player_organizations.py::test_public_role_rules_and_step_down_preserve_members_and_authority",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "player.organizations.interact:supply_pause": {
+      "operation": "player.organizations.interact:supply_pause",
+      "test": "tests/test_player_organization_supply_controls.py::test_public_status_pause_resume_drives_real_remote_procurement_and_delivery",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "player.organizations.interact:supply_resume": {
+      "operation": "player.organizations.interact:supply_resume",
+      "test": "tests/test_player_organization_supply_controls.py::test_public_status_pause_resume_drives_real_remote_procurement_and_delivery",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "player.organizations.interact:supply_status": {
+      "operation": "player.organizations.interact:supply_status",
+      "test": "tests/test_player_organization_supply_controls.py::test_public_status_pause_resume_drives_real_remote_procurement_and_delivery",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "player.organizations.interact:withdraw_objective": {
+      "operation": "player.organizations.interact:withdraw_objective",
+      "test": "tests/test_player_collective_goals.py::test_public_collective_goal_publishes_real_funded_mission",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "player.possessions.interact:dispatch": {
+      "operation": "player.possessions.interact:dispatch",
+      "test": "tests/test_player_shipping.py::test_shipping_loss_is_terminal_idempotent_and_does_not_create_title",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": false,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "player.possessions.interact:gift": {
+      "operation": "player.possessions.interact:gift",
+      "test": "tests/test_property_223.py::test_stolen_quantity_is_not_owned_or_giftable",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": false,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "player.possessions.interact:lend": {
+      "operation": "player.possessions.interact:lend",
+      "test": "tests/test_property_223.py::test_lending_partial_recovery_conserves_title_and_stock",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": false,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "player.possessions.interact:mark": {
+      "operation": "player.possessions.interact:mark",
+      "test": "tests/test_property_223.py::test_shared_retrieval_keeps_remaining_title",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "player.possessions.interact:options": {
+      "operation": "player.possessions.interact:options",
+      "test": "tests/test_property_223.py::test_shared_retrieval_keeps_remaining_title",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "player.possessions.interact:reclaim": {
+      "operation": "player.possessions.interact:reclaim",
+      "test": "tests/test_property_223.py::test_lending_partial_recovery_conserves_title_and_stock",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": false,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "player.possessions.interact:rent": {
+      "operation": "player.possessions.interact:rent",
+      "test": "tests/test_c2_action_guidance.py::test_storage_offer_and_approved_receipt_separate_access_from_action_time",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_previous_c"
+    },
+    "player.possessions.interact:restitute": {
+      "operation": "player.possessions.interact:restitute",
+      "test": "tests/test_property_223.py::test_stolen_quantity_is_not_owned_or_giftable",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "player.possessions.interact:retrieve": {
+      "operation": "player.possessions.interact:retrieve",
+      "test": "tests/test_property_223.py::test_shared_retrieval_keeps_remaining_title",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "player.possessions.interact:shipment_status": {
+      "operation": "player.possessions.interact:shipment_status",
+      "test": "tests/test_player_shipping.py::test_shipping_loss_is_terminal_idempotent_and_does_not_create_title",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "player.possessions.interact:status": {
+      "operation": "player.possessions.interact:status",
+      "test": "tests/test_property_223.py::test_stolen_quantity_is_not_owned_or_giftable",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "player.possessions.interact:store": {
+      "operation": "player.possessions.interact:store",
+      "test": "tests/test_property_223.py::test_shared_retrieval_keeps_remaining_title",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": false,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "player.social.interact:accept_dependent": {
+      "operation": "player.social.interact:accept_dependent",
+      "test": "tests/test_households_223.py::test_consent_age_family_support_and_separation",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "player.social.interact:attempt": {
+      "operation": "player.social.interact:attempt",
+      "test": "tests/test_social_lifecycle.py::test_deception_reassurance_and_apology_change_directed_metrics",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "player.social.interact:continue_successor": {
+      "operation": "player.social.interact:continue_successor",
+      "test": "tests/test_households_223.py::test_desktop_death_continues_as_heir_and_refreshes_identity",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "private_after_handoff": true,
+      "batch": "previous_retry_d"
+    },
+    "player.social.interact:court": {
+      "operation": "player.social.interact:court",
+      "test": "tests/test_households_223.py::test_consent_age_family_support_and_separation",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "player.social.interact:form_household": {
+      "operation": "player.social.interact:form_household",
+      "test": "tests/test_households_223.py::test_consent_age_family_support_and_separation",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "player.social.interact:marry": {
+      "operation": "player.social.interact:marry",
+      "test": "tests/test_households_223.py::test_consent_age_family_support_and_separation",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "player.social.interact:options": {
+      "operation": "player.social.interact:options",
+      "test": "tests/test_households_223.py::test_consent_age_family_support_and_separation",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "player.social.interact:retire": {
+      "operation": "player.social.interact:retire",
+      "test": "tests/test_households_223.py::test_succession_settles_obligations_and_excludes_disputed_stock",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "private_after_handoff": true,
+      "batch": "desktop_retry_d"
+    },
+    "player.social.interact:separate": {
+      "operation": "player.social.interact:separate",
+      "test": "tests/test_households_223.py::test_consent_age_family_support_and_separation",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "player.social.interact:support_dependent": {
+      "operation": "player.social.interact:support_dependent",
+      "test": "tests/test_households_223.py::test_consent_age_family_support_and_separation",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "player.survival.interact:consume": {
+      "operation": "player.survival.interact:consume",
+      "test": "tests/test_c2_late_choices.py::test_late_owned_good_usable_but_private_inventory_absent",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_previous_c"
+    },
+    "player.survival.interact:status": {
+      "operation": "player.survival.interact:status",
+      "test": "tests/test_c12_public_reads.py::test_character_options_status_and_local_discovery",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "player.wilderness.interact:approach_wildlife": {
+      "operation": "player.wilderness.interact:approach_wildlife",
+      "test": "tests/test_wildlife_encounter.py::test_authorized_approach_runs_one_hostile_wildlife_reaction",
+      "stage": "completed",
+      "selected_existing_slot": true,
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "player.wilderness.interact:breed_animals": {
+      "operation": "player.wilderness.interact:breed_animals",
+      "test": "tests/test_animal_husbandry.py::test_domestic_husbandry_uses_finite_feed_space_and_products",
+      "stage": "completed",
+      "selected_existing_slot": true,
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "player.wilderness.interact:collect_animal_product": {
+      "operation": "player.wilderness.interact:collect_animal_product",
+      "test": "tests/test_animal_husbandry.py::test_domestic_husbandry_uses_finite_feed_space_and_products",
+      "stage": "completed",
+      "selected_existing_slot": true,
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "player.wilderness.interact:damage_habitat": {
+      "operation": "player.wilderness.interact:damage_habitat",
+      "test": "tests/test_wildlife_behavior.py::test_habitat_damage_stops_regrowth_and_protection_restores_it",
+      "stage": "completed",
+      "selected_existing_slot": true,
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "player.wilderness.interact:feed_animal": {
+      "operation": "player.wilderness.interact:feed_animal",
+      "test": "tests/test_animal_husbandry.py::test_domestic_husbandry_uses_finite_feed_space_and_products",
+      "stage": "completed",
+      "selected_existing_slot": true,
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "player.wilderness.interact:fish": {
+      "operation": "player.wilderness.interact:fish",
+      "test": "tests/test_c12_outdoor_operations.py::test_public_wilderness_receipt_keeps_one_hour_and_one_transfer_after_reopen",
+      "stage": "completed",
+      "selected_existing_slot": true,
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "player.wilderness.interact:forage": {
+      "operation": "player.wilderness.interact:forage",
+      "test": "tests/test_c1_engine_safety.py::test_lone_patch_has_one_winner_and_stable_failure_after_reopen",
+      "stage": "completed",
+      "selected_existing_slot": true,
+      "published": true,
+      "exact_parameters": false,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "player.wilderness.interact:harvest": {
+      "operation": "player.wilderness.interact:harvest",
+      "test": "tests/test_player_wilderness.py::test_public_harvest_requires_authorized_tool_and_labor_then_persists",
+      "stage": "completed",
+      "selected_existing_slot": true,
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "player.wilderness.interact:house_animal": {
+      "operation": "player.wilderness.interact:house_animal",
+      "test": "tests/test_animal_husbandry.py::test_domestic_husbandry_uses_finite_feed_space_and_products",
+      "stage": "completed",
+      "selected_existing_slot": true,
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "player.wilderness.interact:hunt": {
+      "operation": "player.wilderness.interact:hunt",
+      "test": "tests/test_c12_outdoor_operations.py::test_public_wilderness_receipt_keeps_one_hour_and_one_transfer_after_reopen",
+      "stage": "completed",
+      "selected_existing_slot": true,
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "player.wilderness.interact:maintain_pasture": {
+      "operation": "player.wilderness.interact:maintain_pasture",
+      "test": "tests/test_animal_husbandry.py::test_domestic_husbandry_uses_finite_feed_space_and_products",
+      "stage": "completed",
+      "selected_existing_slot": true,
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "player.wilderness.interact:observe": {
+      "operation": "player.wilderness.interact:observe",
+      "test": "tests/test_c12_outdoor_operations.py::test_public_wilderness_receipt_keeps_one_hour_and_one_transfer_after_reopen",
+      "stage": "completed",
+      "selected_existing_slot": true,
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "player.wilderness.interact:observe_wildlife": {
+      "operation": "player.wilderness.interact:observe_wildlife",
+      "test": "tests/test_animal_husbandry.py::test_domestic_husbandry_uses_finite_feed_space_and_products",
+      "stage": "completed",
+      "selected_existing_slot": true,
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "player.wilderness.interact:options": {
+      "operation": "player.wilderness.interact:options",
+      "test": "tests/test_animal_husbandry.py::test_domestic_husbandry_uses_finite_feed_space_and_products",
+      "stage": "completed",
+      "selected_existing_slot": true,
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "player.wilderness.interact:protect_habitat": {
+      "operation": "player.wilderness.interact:protect_habitat",
+      "test": "tests/test_wildlife_behavior.py::test_habitat_damage_stops_regrowth_and_protection_restores_it",
+      "stage": "completed",
+      "selected_existing_slot": true,
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "player.wilderness.interact:tame_animal": {
+      "operation": "player.wilderness.interact:tame_animal",
+      "test": "tests/test_animal_husbandry.py::test_domestic_husbandry_uses_finite_feed_space_and_products",
+      "stage": "completed",
+      "selected_existing_slot": true,
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "player.wilderness.interact:train_animal": {
+      "operation": "player.wilderness.interact:train_animal",
+      "test": "tests/test_animal_husbandry.py::test_domestic_husbandry_uses_finite_feed_space_and_products",
+      "stage": "completed",
+      "selected_existing_slot": true,
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "player.wilderness.interact:trap": {
+      "operation": "player.wilderness.interact:trap",
+      "test": "tests/test_c12_outdoor_operations.py::test_public_wilderness_receipt_keeps_one_hour_and_one_transfer_after_reopen",
+      "stage": "completed",
+      "selected_existing_slot": true,
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "population.inspect": {
+      "operation": "population.inspect",
+      "test": "tests/test_c1_legacy_paths.py::test_local_population_environment_market_and_private_market",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "rules.check:ability": {
+      "operation": "rules.check:ability",
+      "test": "tests/test_c1_legacy_paths.py::test_cue_dialogue_and_server_owned_roll",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "rules.check:pbem_fpc (skill or ability)": {
+      "operation": "rules.check:pbem_fpc (skill or ability)",
+      "test": "tests/test_c12_rules_operations.py::test_skill_and_fpc_derive_modifier_and_difficulty_on_the_public_turn",
+      "stage": "completed",
+      "selected_existing_slot": true,
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "rules.check:skill": {
+      "operation": "rules.check:skill",
+      "test": "tests/test_c12_rules_operations.py::test_skill_and_fpc_derive_modifier_and_difficulty_on_the_public_turn",
+      "stage": "completed",
+      "selected_existing_slot": true,
+      "published": true,
+      "exact_parameters": false,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "rules.generic:death_save": {
+      "operation": "rules.generic:death_save",
+      "test": "tests/test_c12_rules_operations.py::test_death_save_roll_persists_for_the_bound_character",
+      "stage": "completed",
+      "selected_existing_slot": true,
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "rules.generic:get_actor_rules": {
+      "operation": "rules.generic:get_actor_rules",
+      "test": "tests/test_c1_legacy_paths.py::test_local_inspections_and_rules_are_bound_to_hero",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "rules.generic:list_effects": {
+      "operation": "rules.generic:list_effects",
+      "test": "tests/test_player_powers_223.py::test_investigate_counter_and_resist",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "rules.generic:move": {
+      "operation": "rules.generic:move",
+      "test": "tests/test_c12_rules_operations.py::test_tactical_move_spends_the_controlled_actors_saved_movement_once",
+      "stage": "completed",
+      "selected_existing_slot": true,
+      "published": true,
+      "exact_parameters": false,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "rules.generic:resolve_activity": {
+      "operation": "rules.generic:resolve_activity",
+      "test": "tests/test_setting_rules_setup_integration.py::test_generated_level_one_rules_teaching_and_earned_advancement",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "rules.generic:rest / long": {
+      "operation": "rules.generic:rest / long",
+      "test": "tests/test_c2_rest_choices.py::test_rest_selects_the_same_offer_by_menu_text_and_bridge_and_recovers_once",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_previous_c"
+    },
+    "rules.generic:rest / short": {
+      "operation": "rules.generic:rest / short",
+      "test": "tests/test_c2_rest_choices.py::test_rest_selects_the_same_offer_by_menu_text_and_bridge_and_recovers_once",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_previous_c"
+    },
+    "space.route:map": {
+      "operation": "space.route:map",
+      "test": "tests/test_c12_rules_operations.py::test_map_route_is_read_only_and_cannot_include_a_hidden_map",
+      "stage": "completed",
+      "selected_existing_slot": true,
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_map_d"
+    },
+    "space.route:travel": {
+      "operation": "space.route:travel",
+      "test": "tests/test_travel_settlement.py::test_public_map_leg_preview_and_committed_arrival",
+      "stage": "completed",
+      "attached_legacy_slot": true,
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "visual.cue:battle_start": {
+      "operation": "visual.cue:battle_start",
+      "test": "tests/test_c12_visual_routes.py::test_visual_triggers_hide_scene_features_and_stacks",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "visual.cue:character_reference": {
+      "operation": "visual.cue:character_reference",
+      "test": "tests/test_c12_visual_routes.py::test_visual_triggers_hide_scene_features_and_stacks",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "visual.cue:event_choice": {
+      "operation": "visual.cue:event_choice",
+      "test": "tests/test_c12_visual_routes.py::test_visual_triggers_hide_scene_features_and_stacks",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": false,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "visual.cue:new_location": {
+      "operation": "visual.cue:new_location",
+      "test": "tests/test_c12_visual_routes.py::test_visual_triggers_hide_scene_features_and_stacks",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "visual.cue:npc_reference": {
+      "operation": "visual.cue:npc_reference",
+      "test": "tests/test_c12_visual_routes.py::test_visual_triggers_hide_scene_features_and_stacks",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "visual.cue:scene_start": {
+      "operation": "visual.cue:scene_start",
+      "test": "tests/test_c1_legacy_paths.py::test_cue_dialogue_and_server_owned_roll",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_full_c"
+    },
+    "world.advance": {
+      "operation": "world.advance",
+      "test": "tests/test_standalone_production.py::test_standalone_harvest_to_public_sale",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "batch": "desktop_previous_c"
+    }
+  }
+}

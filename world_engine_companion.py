@@ -1,4 +1,4 @@
-"""Standalone Windows desktop companion for World Engine 5.5.2.
+"""Standalone Windows desktop companion for World Engine 5.7.0.
 
 The UI is a bundled local application hosted on an ephemeral 127.0.0.1 port
 inside a pywebview/EdgeChromium window. The JavaScript bridge is closed: it
@@ -23,7 +23,13 @@ from urllib.parse import urlsplit
 
 from world_engine import WorldEngine
 from world_engine.desktop import DESKTOP_PROJECTION_VERSION, DesktopProjectionKernel
-from world_engine_connection_guard import atomic_json, load_json, persistent_data_dir
+from world_engine_connection_guard import (
+    atomic_json,
+    load_json,
+    pbem_policy_enabled,
+    persistent_data_dir,
+    save_pbem_policy_preference,
+)
 
 ROOT = Path(__file__).resolve().parent
 ASSET_ROOT = ROOT / "companion_ui"
@@ -43,7 +49,7 @@ _CONNECTION_SETUP_ACTIONS = frozenset(
 _EXTERNAL_TARGETS = frozenset({"ngrok_dashboard", "gpt_builder", "gpt_play"})
 _GPT_BUILDER_URL = "https://chatgpt.com/gpts/editor"
 _GPT_SETUP_FILE = "gpt_setup.json"
-_GPT_INSTRUCTIONS_FILE = "CUSTOM_GPT_INSTRUCTIONS_V552.txt"
+_GPT_INSTRUCTIONS_FILE = "CUSTOM_GPT_INSTRUCTIONS_V570.txt"
 _GPT_ENTRY_PATH_RE = re.compile(r"^/g/[A-Za-z0-9][A-Za-z0-9_-]{0,255}/?$")
 _CONNECTION_STATUSES = frozenset(
     {"READY", "AUTH_REQUIRED", "INSTALL_REQUIRED", "RECOVERY_REQUIRED", "UNAVAILABLE", "FAILED", "NOT_CONFIGURED"}
@@ -496,6 +502,11 @@ class CompanionApi:
             "desktop_version": DESKTOP_PROJECTION_VERSION,
             "campaign_id": self._campaign_id(),
             "operator_authoring": True,
+            "pbem_policy": {
+                "enabled": pbem_policy_enabled(persistent_data_dir()),
+                "default": False,
+                "restart_required": False,
+            },
             "has_gpt_entry_url": has_gpt_entry_url,
             "gpt_setup_complete": has_gpt_entry_url and not action_reimport_required,
             "action_reimport_required": action_reimport_required,
@@ -512,6 +523,26 @@ class CompanionApi:
                 },
             },
             "active_save_slot": self._active_slot(),
+        }
+
+    def set_pbem_policy(self, enabled: bool) -> dict[str, Any]:
+        """Set the local compatibility policy; the public boundary stays on."""
+
+        if type(enabled) is not bool:
+            return _error("INVALID_PBEM_POLICY_SETTING", "PBEM policy must be on or off.")
+        try:
+            save_pbem_policy_preference(persistent_data_dir(), enabled)
+        except (OSError, TypeError, ValueError):
+            return _error("PBEM_POLICY_SETTING_FAILED", "The PBEM policy setting could not be saved.")
+        return {
+            "ok": True,
+            "enabled": pbem_policy_enabled(persistent_data_dir()),
+            "restart_required": False,
+            "message": (
+                "PBEM compatibility policy enabled."
+                if enabled
+                else "PBEM compatibility policy disabled; normal game rules remain active."
+            ),
         }
 
     def snapshot(self) -> dict[str, Any]:
@@ -965,7 +996,7 @@ class CompanionApi:
 
 
 class AssetHandler(BaseHTTPRequestHandler):
-    server_version = "WorldEngineCompanion/5.5.2"
+    server_version = "WorldEngineCompanion/5.7.0"
 
     def do_GET(self) -> None:
         route = self.path.split("?", 1)[0]
@@ -1000,7 +1031,7 @@ class AssetHandler(BaseHTTPRequestHandler):
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="World Engine 5.5.2 standalone desktop companion")
+    parser = argparse.ArgumentParser(description="World Engine 5.7.0 standalone desktop companion")
     parser.add_argument("--campaign", default=os.environ.get("WORLD_ENGINE_CAMPAIGN", "default"))
     parser.add_argument("--character", default=os.environ.get("WORLD_ENGINE_CHARACTER"))
     args = parser.parse_args()

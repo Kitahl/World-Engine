@@ -8,7 +8,14 @@ import time
 from pathlib import Path
 from typing import Any
 
-DATA_FILES = ("world_engine.sqlite3", "launcher_config.json", "music_catalog.json")
+ENGINE_PREFERENCES = "engine_preferences.json"
+DATA_FILES = (
+    "world_engine.sqlite3",
+    "launcher_config.json",
+    "music_catalog.json",
+    ENGINE_PREFERENCES,
+)
+_TRUE_VALUES = frozenset({"1", "true", "yes", "on"})
 
 
 def normalize_install_root(root: str | Path) -> Path:
@@ -154,6 +161,46 @@ def atomic_json(path: Path, payload: dict[str, Any]) -> None:
     tmp = path.with_suffix(path.suffix + ".tmp")
     tmp.write_text(json.dumps(payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     os.replace(tmp, path)
+
+
+def pbem_policy_enabled(
+    data: Path | None = None,
+    *,
+    environ: dict[str, str] | None = None,
+) -> bool:
+    """Return the operator-owned optional PBEM compatibility policy.
+
+    The persistent Companion preference is authoritative once the user has
+    chosen it. The environment variable supplies only the deployment default
+    before that choice, so Docker/default launcher configuration cannot make
+    the one-click switch inert. Missing or malformed state is OFF; this never
+    controls the canonical public boundary.
+    """
+
+    environment = os.environ if environ is None else environ
+    root = persistent_data_dir() if data is None else Path(data)
+    preference = load_json(root / ENGINE_PREFERENCES).get("pbem_policy_enabled")
+    if type(preference) is bool:
+        return preference
+    if "WORLD_ENGINE_PBEM_ENABLED" in environment:
+        return str(environment.get("WORLD_ENGINE_PBEM_ENABLED") or "").strip().lower() in _TRUE_VALUES
+    return False
+
+
+def save_pbem_policy_preference(data: Path, enabled: bool) -> Path:
+    """Persist the finite local PBEM switch without exposing credentials."""
+
+    if type(enabled) is not bool:
+        raise TypeError("PBEM policy preference must be boolean")
+    path = Path(data) / ENGINE_PREFERENCES
+    payload = {
+        **load_json(path),
+        "version": 1,
+        "pbem_policy_enabled": enabled,
+        "updated_at_unix": int(time.time()),
+    }
+    atomic_json(path, payload)
+    return path
 
 
 def ensure_guard_config(persistent: Path) -> dict[str, Any]:

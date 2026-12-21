@@ -165,7 +165,7 @@ def test_stage_26_validate_dry_run_promote_and_fog_safe_projection(tmp_path) -> 
     assert engine.author_promote("c", "spatial_batch")["status"] == "promoted"
 
     with engine._db() as db:
-        assert db.execute("PRAGMA user_version").fetchone()[0] == 26
+        assert db.execute("PRAGMA user_version").fetchone()[0] == WorldEngine.SCHEMA_VERSION
         feature = db.execute(
             "SELECT feature_version,details_json FROM we42_schema_features "
             "WHERE feature_id='authoritative_spatial_cartography'"
@@ -259,7 +259,7 @@ def test_invalid_spatial_package_rolls_back_the_entire_live_promotion(tmp_path) 
             ).fetchone()[0] == 0, table
 
 
-def test_public_bootstrap_defaults_to_original_spatial_and_rejects_canonical(
+def test_public_bootstrap_generates_original_and_named_settings_without_pack(
     tmp_path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     import app as api
@@ -292,7 +292,10 @@ def test_public_bootstrap_defaults_to_original_spatial_and_rejects_canonical(
             "config": SMALL_CONFIG,
         },
     )
-    with pytest.raises(api.HTTPException) as rejected:
-        api._bootstrap_campaign(canonical)
-    assert rejected.value.status_code == 422
-    assert rejected.value.detail == "TRUSTED_CANONICAL_PACK_REQUIRED"
+    named_result = api._bootstrap_campaign(canonical)
+    assert named_result["status"] == "ready"
+    named_projection = DesktopProjectionKernel(
+        local_engine, "canonical_world", named_result["actor_id"]
+    ).snapshot()
+    assert named_projection["world_map"]["spatial"]["contract"] == WESPACE_VERSION
+    assert local_engine.get_world_bible("canonical_world")["bible"]["spatial_mode"] == "original"

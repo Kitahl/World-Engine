@@ -124,16 +124,21 @@ class TurnRouterV400Tests(unittest.TestCase):
         fact = self.router.assert_fact("c", "location:road", "risk.level", "high")
         self.router.set_belief("c", "character:hero", fact["fact_id"], confidence=1.0)
         intents = [{"type": "interact", "parameters": {"npc_id": "mara", "topic": "caravan"}}]
+        with self.assertRaisesRegex(ValueError, "CONTEXT_BUDGET_UNSAT"):
+            self.router.compile_context(
+                "c", actor_kind="character", actor_id="hero", location_id="village",
+                intents=intents, max_chars=4000,
+            )
         a = self.router.compile_context(
             "c", actor_kind="character", actor_id="hero", location_id="village",
-            intents=intents, max_chars=4000,
+            intents=intents, max_chars=8000,
         )
         b = self.router.compile_context(
             "c", actor_kind="character", actor_id="hero", location_id="village",
-            intents=intents, max_chars=4000,
+            intents=intents, max_chars=8000,
         )
         self.assertEqual(a["digest"], b["digest"])
-        self.assertLessEqual(a["budget"]["used_chars"], 4000)
+        self.assertLessEqual(a["budget"]["used_chars"], 8000)
         self.assertEqual(a["budget"]["used_chars"], sum(x["char_count"] for tier in a["context"].values() for x in tier))
         self.assertGreater(a["activation_inspector"]["candidate_count"], a["activation_inspector"]["included_count"])
         self.assertTrue(a["context"]["HOT"])
@@ -144,22 +149,36 @@ class TurnRouterV400Tests(unittest.TestCase):
     def test_context_archive_is_opt_in(self):
         for i in range(30):
             self.e.commit_event("c", "history", f"event {i}")
-        cold = self.router.compile_context("c", actor_kind="character", actor_id="hero", max_chars=30000, include_archive=False)
-        player_archived = self.router.compile_context("c", actor_kind="character", actor_id="hero", max_chars=30000, include_archive=True)
+        # This test isolates archive authorization from optional-item eviction.
+        # The current scene/gear envelopes plus history exceed the old 30k fit.
+        cold = self.router.compile_context("c", actor_kind="character", actor_id="hero", max_chars=60000, include_archive=False)
+        player_archived = self.router.compile_context("c", actor_kind="character", actor_id="hero", max_chars=60000, include_archive=True)
         gm_cold = self.router.compile_context(
             "c", actor_kind="character", actor_id="hero",
             viewer_kind="gm", viewer_id="test-gm",
-            max_chars=30000, include_archive=False,
+            max_chars=60000, include_archive=False,
         )
         gm_archived = self.router.compile_context(
             "c", actor_kind="character", actor_id="hero",
             viewer_kind="gm", viewer_id="test-gm",
-            max_chars=30000, include_archive=True,
+            max_chars=60000, include_archive=True,
         )
         self.assertEqual([], cold["context"]["ARCHIVE"])
         self.assertEqual([], player_archived["context"]["ARCHIVE"])
         self.assertEqual([], gm_cold["context"]["ARCHIVE"])
         self.assertTrue(any(x["item_id"] == "events:archive" for x in gm_archived["context"]["ARCHIVE"]))
+        # Opt-in permits the candidate; it never exempts it from the budget.
+        constrained = self.router.compile_context(
+            "c", actor_kind="character", actor_id="hero",
+            viewer_kind="gm", viewer_id="test-gm",
+            max_chars=30000, include_archive=True,
+        )
+        omission = next(x for x in constrained["activation_inspector"]["omitted"]
+                        if x["item_id"] == "events:archive")
+        self.assertEqual("BUDGET", omission["reason"])
+        self.assertTrue(omission["authorized"])
+        self.assertGreater(omission["char_count"], constrained["budget"]["remaining_chars"])
+        self.assertLessEqual(constrained["budget"]["used_chars"], 30000)
 
     def test_intent_aliases_and_dependency_order(self):
         plan = self.router.capability_plan("c", [
@@ -383,7 +402,7 @@ class TurnRouterApiV400Tests(unittest.TestCase):
         self.assertEqual("resolveTurn", body["_engine_receipt"]["operation"])
         self.assertTrue(body["_turn_directives"]["image"]["required"])
 
-    def test_resolve_turn_api_revision_conflict_is_422(self):
+    def test_resolve_turn_api_revision_conflict_is_409(self):
         revision = self.api.engine.get_campaign("c")["revision"]
         self.api.engine.commit_event("c", "change", "changed")
         response = self.client.post(
@@ -394,8 +413,9 @@ class TurnRouterApiV400Tests(unittest.TestCase):
                 "intents": [{"type": "move", "parameters": {"destination": "b"}}],
             },
         )
-        self.assertEqual(422, response.status_code)
-        self.assertEqual("REQUEST_REJECTED", response.json()["detail"])
+        self.assertEqual(409, response.status_code)
+        self.assertEqual("ACTION_REVISION_CONFLICT", response.json()["detail"]["code"])
+        self.assertEqual("revision", response.json()["detail"]["stage"])
 
     def test_exported_openapi_stays_at_30_and_prefers_resolve_turn(self):
         root = Path(__file__).resolve().parents[1]

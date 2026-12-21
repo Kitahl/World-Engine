@@ -1,0 +1,2764 @@
+{
+  "agent_repair_briefs": [],
+  "checklist": "docs/PLAYER_LIFE_MASTER_CHECKLIST.md",
+  "disclaimer": "Automated tests provide partial evidence only. This report does not certify feature completeness and never changes checklist checkboxes.",
+  "generated_at": "2026-09-16T02:22:56.829208Z",
+  "groups": [
+    {
+      "counts": {
+        "errors": 0,
+        "failures": 0,
+        "passed": 52,
+        "skipped": 0,
+        "total": 52
+      },
+      "execution_units": [
+        "unit-001",
+        "unit-002",
+        "unit-003",
+        "unit-004",
+        "unit-005",
+        "unit-006",
+        "unit-007",
+        "unit-008",
+        "unit-009",
+        "unit-010",
+        "unit-011",
+        "unit-012"
+      ],
+      "failed_testcases": [],
+      "id": "major-integration",
+      "infrastructure": [],
+      "note": "Bounded major-system connection witnesses, not completion of each mapped checklist row or the entire feature family. Source qualification does not substitute for live MyGPT or packaged-release gates.",
+      "rows": [
+        1,
+        4,
+        5,
+        18,
+        56,
+        58,
+        80,
+        97,
+        98,
+        103,
+        109,
+        112,
+        120,
+        129,
+        134,
+        135,
+        136,
+        140,
+        155
+      ],
+      "skipped_testcases": [],
+      "sources": [
+        "world_engine/simulation.py",
+        "world_engine/quests.py",
+        "world_engine/justice.py",
+        "world_engine/economy.py",
+        "world_engine/business_supply_discovery.py",
+        "world_engine/player_business.py",
+        "world_engine/player_farming.py",
+        "world_engine/spatial.py",
+        "world_engine/narrative.py",
+        "world_engine/npc_life.py",
+        "world_engine/player_social.py",
+        "world_engine/player_companions.py",
+        "world_engine/setting_rules_setup.py",
+        "world_engine/organization_offices.py",
+        "world_engine/organization_office_authoring.py",
+        "world_engine/authoring.py"
+      ],
+      "status": "PASS",
+      "tests": [
+        "tests/test_major_system_base_connections.py",
+        "tests/test_major_02_06_completion.py",
+        "tests/test_major_system_route_projection.py",
+        "tests/test_companion_autonomy_integration.py",
+        "tests/test_organization_office_consent.py",
+        "tests/test_setting_rules_setup_integration.py",
+        "tests/test_custom_setting_bootstrap.py",
+        "tests/test_v540_save_slots.py",
+        "tests/test_v430_confidentiality.py",
+        "tests/test_bootstrap_failure_classification.py",
+        "tests/test_major_warfare_connection.py",
+        "tests/test_civic_levy_namespace.py"
+      ]
+    }
+  ],
+  "invocation": "C:\\Users\\tombl\\Documents\\Codex\\2026-08-30\\we-a\\work\\World-Engine\\.venv\\Scripts\\python.exe C:\\Users\\tombl\\Documents\\Codex\\2026-08-30\\we-a\\work\\World-Engine\\scripts\\checklist_runner.py --run --group major-integration --workers 3 --timeout 240 --output reports/major_integration_qualification_2026_09_16_fixed",
+  "manifest": "docs/checklist_automation.json",
+  "mode": "run",
+  "overall_status": "PASS",
+  "ranked_shared_group_failures": [],
+  "repository_root": "C:\\Users\\tombl\\Documents\\Codex\\2026-08-30\\we-a\\work\\World-Engine",
+  "rows": [
+    {
+      "evidence_status": "PASS",
+      "mapped_groups": [
+        "major-integration",
+        "setup"
+      ],
+      "original_checked": true,
+      "original_marker": "[x]",
+      "row": 1,
+      "selected_groups": [
+        "major-integration"
+      ],
+      "text": "Create an original or adapted setting with consistent starting state."
+    },
+    {
+      "evidence_status": "NOT_SELECTED",
+      "mapped_groups": [
+        "setup"
+      ],
+      "original_checked": false,
+      "original_marker": "[ ]",
+      "row": 2,
+      "selected_groups": [],
+      "text": "Create/select a character with background, abilities and possessions."
+    },
+    {
+      "evidence_status": "UNMAPPED",
+      "mapped_groups": [],
+      "original_checked": false,
+      "original_marker": "[ ]",
+      "row": 3,
+      "selected_groups": [],
+      "text": "Start poor, wealthy, indebted, employed, imprisoned or politically connected."
+    },
+    {
+      "evidence_status": "PASS",
+      "mapped_groups": [
+        "major-integration",
+        "setup"
+      ],
+      "original_checked": true,
+      "original_marker": "[x]",
+      "row": 4,
+      "selected_groups": [
+        "major-integration"
+      ],
+      "text": "Create independent slots and switch without crossing world/character state. Public"
+    },
+    {
+      "evidence_status": "PASS",
+      "mapped_groups": [
+        "major-integration",
+        "setup"
+      ],
+      "original_checked": true,
+      "original_marker": "[x]",
+      "row": 5,
+      "selected_groups": [
+        "major-integration"
+      ],
+      "text": "Save/reopen after meaningful world changes. Public lifecycle scenario:"
+    },
+    {
+      "evidence_status": "NOT_SELECTED",
+      "mapped_groups": [
+        "contracts",
+        "setup"
+      ],
+      "original_checked": true,
+      "original_marker": "[x]",
+      "row": 6,
+      "selected_groups": [],
+      "text": "Recover a disconnected/interrupted session without duplicate effects. Public"
+    },
+    {
+      "evidence_status": "UNMAPPED",
+      "mapped_groups": [],
+      "original_checked": false,
+      "original_marker": "[ ]",
+      "row": 7,
+      "selected_groups": [],
+      "text": "Retire, die, inherit or continue through a successor."
+    },
+    {
+      "evidence_status": "NOT_SELECTED",
+      "mapped_groups": [
+        "knowledge"
+      ],
+      "original_checked": true,
+      "original_marker": "[x]",
+      "row": 8,
+      "selected_groups": [],
+      "text": "Inspect people, objects, buildings and terrain. Public canonical inspection"
+    },
+    {
+      "evidence_status": "NOT_SELECTED",
+      "mapped_groups": [
+        "knowledge"
+      ],
+      "original_checked": false,
+      "original_marker": "[ ]",
+      "row": 9,
+      "selected_groups": [],
+      "text": "Listen, search, examine clues and detect hidden features."
+    },
+    {
+      "evidence_status": "NOT_SELECTED",
+      "mapped_groups": [
+        "knowledge"
+      ],
+      "original_checked": false,
+      "original_marker": "[ ]",
+      "row": 10,
+      "selected_groups": [],
+      "text": "Read signs, books, letters and records."
+    },
+    {
+      "evidence_status": "NOT_SELECTED",
+      "mapped_groups": [
+        "knowledge"
+      ],
+      "original_checked": false,
+      "original_marker": "[ ]",
+      "row": 11,
+      "selected_groups": [],
+      "text": "Track facts, beliefs, rumors, lies and uncertainty separately."
+    },
+    {
+      "evidence_status": "NOT_SELECTED",
+      "mapped_groups": [
+        "knowledge"
+      ],
+      "original_checked": false,
+      "original_marker": "[ ]",
+      "row": 12,
+      "selected_groups": [],
+      "text": "Discover a secret without leaking other actors' private knowledge."
+    },
+    {
+      "evidence_status": "NOT_SELECTED",
+      "mapped_groups": [
+        "knowledge"
+      ],
+      "original_checked": true,
+      "original_marker": "[x]",
+      "row": 13,
+      "selected_groups": [],
+      "text": "Open/close, push/pull, carry/place and activate ordinary objects."
+    },
+    {
+      "evidence_status": "NOT_SELECTED",
+      "mapped_groups": [
+        "contracts"
+      ],
+      "original_checked": false,
+      "original_marker": "[ ]",
+      "row": 14,
+      "selected_groups": [],
+      "text": "Attempt free-form actions through supported mechanics rather than guessed verbs."
+    },
+    {
+      "evidence_status": "NOT_SELECTED",
+      "mapped_groups": [
+        "buildings-travel"
+      ],
+      "original_checked": false,
+      "original_marker": "[ ]",
+      "row": 15,
+      "selected_groups": [],
+      "text": "Walk/run and vary pace, load and fatigue."
+    },
+    {
+      "evidence_status": "UNMAPPED",
+      "mapped_groups": [],
+      "original_checked": false,
+      "original_marker": "[ ]",
+      "row": 16,
+      "selected_groups": [],
+      "text": "Sneak, crawl, climb, jump, swim and dive where supported."
+    },
+    {
+      "evidence_status": "NOT_SELECTED",
+      "mapped_groups": [
+        "buildings-travel"
+      ],
+      "original_checked": false,
+      "original_marker": "[ ]",
+      "row": 17,
+      "selected_groups": [],
+      "text": "Enter/leave rooms, houses, caves, tunnels and other interiors."
+    },
+    {
+      "evidence_status": "PASS",
+      "mapped_groups": [
+        "buildings-travel",
+        "major-integration"
+      ],
+      "original_checked": false,
+      "original_marker": "[ ]",
+      "row": 18,
+      "selected_groups": [
+        "major-integration"
+      ],
+      "text": "Follow roads/trails/rivers or navigate cross-country."
+    },
+    {
+      "evidence_status": "UNMAPPED",
+      "mapped_groups": [],
+      "original_checked": false,
+      "original_marker": "[ ]",
+      "row": 19,
+      "selected_groups": [],
+      "text": "Become lost, scout, find a shortcut and retreat."
+    },
+    {
+      "evidence_status": "UNMAPPED",
+      "mapped_groups": [],
+      "original_checked": false,
+      "original_marker": "[ ]",
+      "row": 20,
+      "selected_groups": [],
+      "text": "Use mounts, vehicles, ships or public transport."
+    },
+    {
+      "evidence_status": "UNMAPPED",
+      "mapped_groups": [],
+      "original_checked": false,
+      "original_marker": "[ ]",
+      "row": 21,
+      "selected_groups": [],
+      "text": "Encounter borders, tolls, barriers and access restrictions."
+    },
+    {
+      "evidence_status": "NOT_SELECTED",
+      "mapped_groups": [
+        "buildings-travel"
+      ],
+      "original_checked": false,
+      "original_marker": "[ ]",
+      "row": 22,
+      "selected_groups": [],
+      "text": "Keep map distance, terrain, travel duration and arrival state consistent."
+    },
+    {
+      "evidence_status": "NOT_SELECTED",
+      "mapped_groups": [
+        "survival-wildlife"
+      ],
+      "original_checked": true,
+      "original_marker": "[x]",
+      "row": 23,
+      "selected_groups": [],
+      "text": "Wait briefly or spend days in downtime with bounded world catch-up."
+    },
+    {
+      "evidence_status": "NOT_SELECTED",
+      "mapped_groups": [
+        "survival-wildlife"
+      ],
+      "original_checked": true,
+      "original_marker": "[x]",
+      "row": 24,
+      "selected_groups": [],
+      "text": "Sleep, rest and recover only eligible resources. Public HTTP scenario:"
+    },
+    {
+      "evidence_status": "NOT_SELECTED",
+      "mapped_groups": [
+        "survival-wildlife"
+      ],
+      "original_checked": true,
+      "original_marker": "[x]",
+      "row": 25,
+      "selected_groups": [],
+      "text": "Eat/drink actual supplies and experience hunger/thirst. Public new-game"
+    },
+    {
+      "evidence_status": "NOT_SELECTED",
+      "mapped_groups": [
+        "survival-wildlife"
+      ],
+      "original_checked": false,
+      "original_marker": "[ ]",
+      "row": 26,
+      "selected_groups": [],
+      "text": "Camp, shelter, light a fire and maintain it."
+    },
+    {
+      "evidence_status": "NOT_SELECTED",
+      "mapped_groups": [
+        "survival-wildlife"
+      ],
+      "original_checked": true,
+      "original_marker": "[x]",
+      "row": 27,
+      "selected_groups": [],
+      "text": "Experience cold/heat, fatigue and environmental exposure. Public real-weather"
+    },
+    {
+      "evidence_status": "UNMAPPED",
+      "mapped_groups": [],
+      "original_checked": false,
+      "original_marker": "[ ]",
+      "row": 28,
+      "selected_groups": [],
+      "text": "Treat wounds, poison and disease with actual resources."
+    },
+    {
+      "evidence_status": "NOT_SELECTED",
+      "mapped_groups": [
+        "survival-wildlife"
+      ],
+      "original_checked": false,
+      "original_marker": "[ ]",
+      "row": 29,
+      "selected_groups": [],
+      "text": "Sustain lasting injury, age or disability where enabled."
+    },
+    {
+      "evidence_status": "NOT_SELECTED",
+      "mapped_groups": [
+        "livelihood"
+      ],
+      "original_checked": true,
+      "original_marker": "[x]",
+      "row": 30,
+      "selected_groups": [],
+      "text": "Interrupt/resume long work with correct remaining time. Public job and"
+    },
+    {
+      "evidence_status": "NOT_SELECTED",
+      "mapped_groups": [
+        "social-crime"
+      ],
+      "original_checked": false,
+      "original_marker": "[ ]",
+      "row": 31,
+      "selected_groups": [],
+      "text": "Introduce yourself, ask directions and request help."
+    },
+    {
+      "evidence_status": "NOT_SELECTED",
+      "mapped_groups": [
+        "social-crime"
+      ],
+      "original_checked": false,
+      "original_marker": "[ ]",
+      "row": 32,
+      "selected_groups": [],
+      "text": "Persuade, negotiate, deceive, intimidate and reassure."
+    },
+    {
+      "evidence_status": "NOT_SELECTED",
+      "mapped_groups": [
+        "social-crime"
+      ],
+      "original_checked": false,
+      "original_marker": "[ ]",
+      "row": 33,
+      "selected_groups": [],
+      "text": "Joke, insult, apologize and reconcile."
+    },
+    {
+      "evidence_status": "NOT_SELECTED",
+      "mapped_groups": [
+        "missions"
+      ],
+      "original_checked": false,
+      "original_marker": "[ ]",
+      "row": 34,
+      "selected_groups": [],
+      "text": "Make promises, favors, agreements and social debts."
+    },
+    {
+      "evidence_status": "NOT_SELECTED",
+      "mapped_groups": [
+        "knowledge"
+      ],
+      "original_checked": false,
+      "original_marker": "[ ]",
+      "row": 35,
+      "selected_groups": [],
+      "text": "Share secrets, spread rumors and contradict false claims."
+    },
+    {
+      "evidence_status": "NOT_SELECTED",
+      "mapped_groups": [
+        "knowledge",
+        "social-crime"
+      ],
+      "original_checked": false,
+      "original_marker": "[ ]",
+      "row": 36,
+      "selected_groups": [],
+      "text": "Exchange gifts, letters and messages."
+    },
+    {
+      "evidence_status": "NOT_SELECTED",
+      "mapped_groups": [
+        "social-crime"
+      ],
+      "original_checked": false,
+      "original_marker": "[ ]",
+      "row": 37,
+      "selected_groups": [],
+      "text": "Build/lose trust, affection, respect and reputation."
+    },
+    {
+      "evidence_status": "UNMAPPED",
+      "mapped_groups": [],
+      "original_checked": false,
+      "original_marker": "[ ]",
+      "row": 38,
+      "selected_groups": [],
+      "text": "Form friendships, rivalries and enmities."
+    },
+    {
+      "evidence_status": "UNMAPPED",
+      "mapped_groups": [],
+      "original_checked": false,
+      "original_marker": "[ ]",
+      "row": 39,
+      "selected_groups": [],
+      "text": "Court consenting adults, marry or separate."
+    },
+    {
+      "evidence_status": "UNMAPPED",
+      "mapped_groups": [],
+      "original_checked": false,
+      "original_marker": "[ ]",
+      "row": 40,
+      "selected_groups": [],
+      "text": "Establish households, dependents and families where supported."
+    },
+    {
+      "evidence_status": "NOT_SELECTED",
+      "mapped_groups": [
+        "social-crime"
+      ],
+      "original_checked": false,
+      "original_marker": "[ ]",
+      "row": 41,
+      "selected_groups": [],
+      "text": "Mentor, learn from, betray or reconcile with another person."
+    },
+    {
+      "evidence_status": "NOT_SELECTED",
+      "mapped_groups": [
+        "knowledge"
+      ],
+      "original_checked": false,
+      "original_marker": "[ ]",
+      "row": 42,
+      "selected_groups": [],
+      "text": "NPCs remember, initiate, refuse and pursue independent interests."
+    },
+    {
+      "evidence_status": "NOT_SELECTED",
+      "mapped_groups": [
+        "equipment"
+      ],
+      "original_checked": true,
+      "original_marker": "[x]",
+      "row": 43,
+      "selected_groups": [],
+      "text": "Acquire, equip, use, consume and unequip actual items. Public lifecycle:"
+    },
+    {
+      "evidence_status": "NOT_SELECTED",
+      "mapped_groups": [
+        "storage"
+      ],
+      "original_checked": true,
+      "original_marker": "[x]",
+      "row": 44,
+      "selected_groups": [],
+      "text": "Store possessions in containers, homes, caches and warehouses. E044"
+    },
+    {
+      "evidence_status": "NOT_SELECTED",
+      "mapped_groups": [
+        "storage"
+      ],
+      "original_checked": false,
+      "original_marker": "[ ]",
+      "row": 45,
+      "selected_groups": [],
+      "text": "Lend/borrow, rent, gift and transfer ownership."
+    },
+    {
+      "evidence_status": "NOT_SELECTED",
+      "mapped_groups": [
+        "storage"
+      ],
+      "original_checked": false,
+      "original_marker": "[ ]",
+      "row": 46,
+      "selected_groups": [],
+      "text": "Distinguish owned, stolen, shared, lost and abandoned property."
+    },
+    {
+      "evidence_status": "NOT_SELECTED",
+      "mapped_groups": [
+        "equipment",
+        "storage"
+      ],
+      "original_checked": false,
+      "original_marker": "[ ]",
+      "row": 47,
+      "selected_groups": [],
+      "text": "Enforce weight, bulk, reachability and transport limits."
+    },
+    {
+      "evidence_status": "NOT_SELECTED",
+      "mapped_groups": [
+        "equipment"
+      ],
+      "original_checked": true,
+      "original_marker": "[x]",
+      "row": 48,
+      "selected_groups": [],
+      "text": "Spend ammunition/charges; repair, recharge and maintain equipment."
+    },
+    {
+      "evidence_status": "NOT_SELECTED",
+      "mapped_groups": [
+        "equipment",
+        "storage"
+      ],
+      "original_checked": false,
+      "original_marker": "[ ]",
+      "row": 49,
+      "selected_groups": [],
+      "text": "Experience spoilage, wear, breakage and loss."
+    },
+    {
+      "evidence_status": "UNMAPPED",
+      "mapped_groups": [],
+      "original_checked": false,
+      "original_marker": "[ ]",
+      "row": 50,
+      "selected_groups": [],
+      "text": "NPCs and organizations use their actual inventories."
+    },
+    {
+      "evidence_status": "NOT_SELECTED",
+      "mapped_groups": [
+        "livelihood"
+      ],
+      "original_checked": false,
+      "original_marker": "[ ]",
+      "row": 51,
+      "selected_groups": [],
+      "text": "Discover jobs and negotiate or accept terms."
+    },
+    {
+      "evidence_status": "NOT_SELECTED",
+      "mapped_groups": [
+        "livelihood"
+      ],
+      "original_checked": false,
+      "original_marker": "[ ]",
+      "row": 52,
+      "selected_groups": [],
+      "text": "Work shifts, contracts and piecework; receive payment once."
+    },
+    {
+      "evidence_status": "NOT_SELECTED",
+      "mapped_groups": [
+        "crafting",
+        "livelihood"
+      ],
+      "original_checked": false,
+      "original_marker": "[ ]",
+      "row": 53,
+      "selected_groups": [],
+      "text": "Apprentice, practice professions and gain qualifications."
+    },
+    {
+      "evidence_status": "NOT_SELECTED",
+      "mapped_groups": [
+        "livelihood"
+      ],
+      "original_checked": false,
+      "original_marker": "[ ]",
+      "row": 54,
+      "selected_groups": [],
+      "text": "Quit, fail, be dismissed or interrupt/resume a job."
+    },
+    {
+      "evidence_status": "UNMAPPED",
+      "mapped_groups": [],
+      "original_checked": false,
+      "original_marker": "[ ]",
+      "row": 55,
+      "selected_groups": [],
+      "text": "Hire/supervise/pay workers."
+    },
+    {
+      "evidence_status": "PASS",
+      "mapped_groups": [
+        "major-integration",
+        "trade"
+      ],
+      "original_checked": true,
+      "original_marker": "[x]",
+      "row": 56,
+      "selected_groups": [
+        "major-integration"
+      ],
+      "text": "Browse, quote, buy, sell and barter, including fractional goods. E056"
+    },
+    {
+      "evidence_status": "NOT_SELECTED",
+      "mapped_groups": [
+        "livelihood"
+      ],
+      "original_checked": false,
+      "original_marker": "[ ]",
+      "row": 57,
+      "selected_groups": [],
+      "text": "Operate a shop, inn, workshop or service business."
+    },
+    {
+      "evidence_status": "PASS",
+      "mapped_groups": [
+        "livelihood",
+        "major-integration",
+        "trade"
+      ],
+      "original_checked": false,
+      "original_marker": "[ ]",
+      "row": 58,
+      "selected_groups": [
+        "major-integration"
+      ],
+      "text": "Obtain inputs, produce output, pay overhead and earn revenue."
+    },
+    {
+      "evidence_status": "NOT_SELECTED",
+      "mapped_groups": [
+        "storage"
+      ],
+      "original_checked": false,
+      "original_marker": "[ ]",
+      "row": 59,
+      "selected_groups": [],
+      "text": "Borrow/lend, repay debts, pay taxes/rent and face insolvency."
+    },
+    {
+      "evidence_status": "NOT_SELECTED",
+      "mapped_groups": [
+        "storage"
+      ],
+      "original_checked": false,
+      "original_marker": "[ ]",
+      "row": 60,
+      "selected_groups": [],
+      "text": "Transport goods and establish supply agreements or trade routes."
+    },
+    {
+      "evidence_status": "NOT_SELECTED",
+      "mapped_groups": [
+        "livelihood",
+        "trade"
+      ],
+      "original_checked": false,
+      "original_marker": "[ ]",
+      "row": 61,
+      "selected_groups": [],
+      "text": "Experience shortages, competition, changing demand and prices."
+    },
+    {
+      "evidence_status": "NOT_SELECTED",
+      "mapped_groups": [
+        "survival-wildlife"
+      ],
+      "original_checked": true,
+      "original_marker": "[x]",
+      "row": 62,
+      "selected_groups": [],
+      "text": "Forage, gather herbs/fuel and discover resource deposits. E062"
+    },
+    {
+      "evidence_status": "NOT_SELECTED",
+      "mapped_groups": [
+        "survival-wildlife"
+      ],
+      "original_checked": false,
+      "original_marker": "[ ]",
+      "row": 63,
+      "selected_groups": [],
+      "text": "Hunt, fish and trap actual supported resources/creatures. PARTIAL:"
+    },
+    {
+      "evidence_status": "NOT_SELECTED",
+      "mapped_groups": [
+        "survival-wildlife"
+      ],
+      "original_checked": true,
+      "original_marker": "[x]",
+      "row": 64,
+      "selected_groups": [],
+      "text": "Log, mine, quarry and excavate with permission/tools/labor. E064"
+    },
+    {
+      "evidence_status": "NOT_SELECTED",
+      "mapped_groups": [
+        "survival-wildlife"
+      ],
+      "original_checked": true,
+      "original_marker": "[x]",
+      "row": 65,
+      "selected_groups": [],
+      "text": "Deplete resources and observe recovery or lasting damage. E065"
+    },
+    {
+      "evidence_status": "NOT_SELECTED",
+      "mapped_groups": [
+        "storage"
+      ],
+      "original_checked": false,
+      "original_marker": "[ ]",
+      "row": 66,
+      "selected_groups": [],
+      "text": "Process, transport and store raw materials."
+    },
+    {
+      "evidence_status": "NOT_SELECTED",
+      "mapped_groups": [
+        "crafting"
+      ],
+      "original_checked": true,
+      "original_marker": "[x]",
+      "row": 67,
+      "selected_groups": [],
+      "text": "Learn crafting recipes and use real workshops/tools. E067"
+    },
+    {
+      "evidence_status": "NOT_SELECTED",
+      "mapped_groups": [
+        "crafting"
+      ],
+      "original_checked": true,
+      "original_marker": "[x]",
+      "row": 68,
+      "selected_groups": [],
+      "text": "Make food, medicine, clothing, tools, furniture and weapons."
+    },
+    {
+      "evidence_status": "UNMAPPED",
+      "mapped_groups": [],
+      "original_checked": false,
+      "original_marker": "[ ]",
+      "row": 69,
+      "selected_groups": [],
+      "text": "Produce quality variation, failed work and recoverable waste."
+    },
+    {
+      "evidence_status": "NOT_SELECTED",
+      "mapped_groups": [
+        "equipment"
+      ],
+      "original_checked": false,
+      "original_marker": "[ ]",
+      "row": 70,
+      "selected_groups": [],
+      "text": "Repair, modify, salvage, dismantle and recycle."
+    },
+    {
+      "evidence_status": "UNMAPPED",
+      "mapped_groups": [],
+      "original_checked": false,
+      "original_marker": "[ ]",
+      "row": 71,
+      "selected_groups": [],
+      "text": "Commission work and manage multi-stage production."
+    },
+    {
+      "evidence_status": "NOT_SELECTED",
+      "mapped_groups": [
+        "buildings-travel"
+      ],
+      "original_checked": false,
+      "original_marker": "[ ]",
+      "row": 72,
+      "selected_groups": [],
+      "text": "Buy/rent/inherit/claim land and establish legal access."
+    },
+    {
+      "evidence_status": "NOT_SELECTED",
+      "mapped_groups": [
+        "buildings-travel"
+      ],
+      "original_checked": false,
+      "original_marker": "[ ]",
+      "row": 73,
+      "selected_groups": [],
+      "text": "Check terrain, space and environmental suitability."
+    },
+    {
+      "evidence_status": "NOT_SELECTED",
+      "mapped_groups": [
+        "buildings-travel"
+      ],
+      "original_checked": true,
+      "original_marker": "[x]",
+      "row": 74,
+      "selected_groups": [],
+      "text": "Build a shelter or house with actual materials, labor and time. MyGPT"
+    },
+    {
+      "evidence_status": "NOT_SELECTED",
+      "mapped_groups": [
+        "buildings-travel"
+      ],
+      "original_checked": true,
+      "original_marker": "[x]",
+      "row": 75,
+      "selected_groups": [],
+      "text": "Build workshops, shops, storage and public facilities."
+    },
+    {
+      "evidence_status": "UNMAPPED",
+      "mapped_groups": [],
+      "original_checked": false,
+      "original_marker": "[ ]",
+      "row": 76,
+      "selected_groups": [],
+      "text": "Construct roads, bridges, wells, walls, irrigation and tunnels."
+    },
+    {
+      "evidence_status": "NOT_SELECTED",
+      "mapped_groups": [
+        "buildings-travel"
+      ],
+      "original_checked": false,
+      "original_marker": "[ ]",
+      "row": 77,
+      "selected_groups": [],
+      "text": "Pause/resume, renovate, expand and repair construction."
+    },
+    {
+      "evidence_status": "NOT_SELECTED",
+      "mapped_groups": [
+        "buildings-travel",
+        "storage"
+      ],
+      "original_checked": false,
+      "original_marker": "[ ]",
+      "row": 78,
+      "selected_groups": [],
+      "text": "Enter, furnish, occupy and use completed rooms/buildings."
+    },
+    {
+      "evidence_status": "UNMAPPED",
+      "mapped_groups": [],
+      "original_checked": false,
+      "original_marker": "[ ]",
+      "row": 79,
+      "selected_groups": [],
+      "text": "Sell/lease, abandon, demolish or inherit property."
+    },
+    {
+      "evidence_status": "PASS",
+      "mapped_groups": [
+        "livelihood",
+        "major-integration"
+      ],
+      "original_checked": false,
+      "original_marker": "[ ]",
+      "row": 80,
+      "selected_groups": [
+        "major-integration"
+      ],
+      "text": "Prepare soil, plant, irrigate and harvest seasonally."
+    },
+    {
+      "evidence_status": "UNMAPPED",
+      "mapped_groups": [],
+      "original_checked": false,
+      "original_marker": "[ ]",
+      "row": 81,
+      "selected_groups": [],
+      "text": "Experience pests, crop disease, weather damage and spoilage."
+    },
+    {
+      "evidence_status": "UNMAPPED",
+      "mapped_groups": [],
+      "original_checked": false,
+      "original_marker": "[ ]",
+      "row": 82,
+      "selected_groups": [],
+      "text": "Feed, house, breed and train domestic animals."
+    },
+    {
+      "evidence_status": "UNMAPPED",
+      "mapped_groups": [],
+      "original_checked": false,
+      "original_marker": "[ ]",
+      "row": 83,
+      "selected_groups": [],
+      "text": "Produce animal products and maintain pastures."
+    },
+    {
+      "evidence_status": "NOT_SELECTED",
+      "mapped_groups": [
+        "survival-wildlife"
+      ],
+      "original_checked": false,
+      "original_marker": "[ ]",
+      "row": 84,
+      "selected_groups": [],
+      "text": "Observe wildlife grounded in stored or deterministically derived state."
+    },
+    {
+      "evidence_status": "UNMAPPED",
+      "mapped_groups": [],
+      "original_checked": false,
+      "original_marker": "[ ]",
+      "row": 85,
+      "selected_groups": [],
+      "text": "Track feeding, territorial behavior, nesting and migration."
+    },
+    {
+      "evidence_status": "UNMAPPED",
+      "mapped_groups": [],
+      "original_checked": false,
+      "original_marker": "[ ]",
+      "row": 86,
+      "selected_groups": [],
+      "text": "Observe predator/prey and competition dynamics."
+    },
+    {
+      "evidence_status": "UNMAPPED",
+      "mapped_groups": [],
+      "original_checked": false,
+      "original_marker": "[ ]",
+      "row": 87,
+      "selected_groups": [],
+      "text": "Approach, frighten, evade or be attacked by wildlife."
+    },
+    {
+      "evidence_status": "UNMAPPED",
+      "mapped_groups": [],
+      "original_checked": false,
+      "original_marker": "[ ]",
+      "row": 88,
+      "selected_groups": [],
+      "text": "Tame/train only eligible creatures using supported mechanics."
+    },
+    {
+      "evidence_status": "UNMAPPED",
+      "mapped_groups": [],
+      "original_checked": false,
+      "original_marker": "[ ]",
+      "row": 89,
+      "selected_groups": [],
+      "text": "Observe vegetation growth, reproduction and succession."
+    },
+    {
+      "evidence_status": "UNMAPPED",
+      "mapped_groups": [],
+      "original_checked": false,
+      "original_marker": "[ ]",
+      "row": 90,
+      "selected_groups": [],
+      "text": "Protect, exploit or damage habitat with downstream consequences."
+    },
+    {
+      "evidence_status": "UNMAPPED",
+      "mapped_groups": [],
+      "original_checked": false,
+      "original_marker": "[ ]",
+      "row": 91,
+      "selected_groups": [],
+      "text": "Distinguish aggregate ecology from simulated individual animals."
+    },
+    {
+      "evidence_status": "UNMAPPED",
+      "mapped_groups": [],
+      "original_checked": false,
+      "original_marker": "[ ]",
+      "row": 92,
+      "selected_groups": [],
+      "text": "Watch changes occur while the player does nothing."
+    },
+    {
+      "evidence_status": "NOT_SELECTED",
+      "mapped_groups": [
+        "social-crime"
+      ],
+      "original_checked": false,
+      "original_marker": "[ ]",
+      "row": 93,
+      "selected_groups": [],
+      "text": "Hide, trespass, disguise and evade detection."
+    },
+    {
+      "evidence_status": "NOT_SELECTED",
+      "mapped_groups": [
+        "social-crime"
+      ],
+      "original_checked": false,
+      "original_marker": "[ ]",
+      "row": 94,
+      "selected_groups": [],
+      "text": "Pickpocket, steal, burgle and recover stolen property."
+    },
+    {
+      "evidence_status": "UNMAPPED",
+      "mapped_groups": [],
+      "original_checked": false,
+      "original_marker": "[ ]",
+      "row": 95,
+      "selected_groups": [],
+      "text": "Pick locks and bypass actual security."
+    },
+    {
+      "evidence_status": "UNMAPPED",
+      "mapped_groups": [],
+      "original_checked": false,
+      "original_marker": "[ ]",
+      "row": 96,
+      "selected_groups": [],
+      "text": "Smuggle, defraud, forge or sabotage where supported."
+    },
+    {
+      "evidence_status": "PASS",
+      "mapped_groups": [
+        "major-integration",
+        "social-crime"
+      ],
+      "original_checked": false,
+      "original_marker": "[ ]",
+      "row": 97,
+      "selected_groups": [
+        "major-integration"
+      ],
+      "text": "Commit assault/homicide and persist the victim's outcome."
+    },
+    {
+      "evidence_status": "PASS",
+      "mapped_groups": [
+        "major-integration",
+        "social-crime"
+      ],
+      "original_checked": true,
+      "original_marker": "[x]",
+      "row": 98,
+      "selected_groups": [
+        "major-integration"
+      ],
+      "text": "Leave evidence, acquire witnesses and trigger reports. E098"
+    },
+    {
+      "evidence_status": "NOT_SELECTED",
+      "mapped_groups": [
+        "social-crime"
+      ],
+      "original_checked": true,
+      "original_marker": "[x]",
+      "row": 99,
+      "selected_groups": [],
+      "text": "Investigate crimes, identify suspects and collect bounties. E099"
+    },
+    {
+      "evidence_status": "NOT_SELECTED",
+      "mapped_groups": [
+        "social-crime"
+      ],
+      "original_checked": false,
+      "original_marker": "[ ]",
+      "row": 100,
+      "selected_groups": [],
+      "text": "Face arrest, trial, restitution, imprisonment or exile."
+    },
+    {
+      "evidence_status": "NOT_SELECTED",
+      "mapped_groups": [
+        "social-crime"
+      ],
+      "original_checked": false,
+      "original_marker": "[ ]",
+      "row": 101,
+      "selected_groups": [],
+      "text": "Escape, surrender, conceal involvement or negotiate resolution."
+    },
+    {
+      "evidence_status": "NOT_SELECTED",
+      "mapped_groups": [
+        "social-crime"
+      ],
+      "original_checked": false,
+      "original_marker": "[ ]",
+      "row": 102,
+      "selected_groups": [],
+      "text": "Start, join, avoid and escape combat."
+    },
+    {
+      "evidence_status": "PASS",
+      "mapped_groups": [
+        "combat",
+        "major-integration"
+      ],
+      "original_checked": true,
+      "original_marker": "[x]",
+      "row": 103,
+      "selected_groups": [
+        "major-integration"
+      ],
+      "text": "Use owned attacks and abilities with authoritative rolls/costs. Public"
+    },
+    {
+      "evidence_status": "NOT_SELECTED",
+      "mapped_groups": [
+        "combat",
+        "social-crime"
+      ],
+      "original_checked": false,
+      "original_marker": "[ ]",
+      "row": 104,
+      "selected_groups": [],
+      "text": "Move, pursue, use cover and exploit terrain."
+    },
+    {
+      "evidence_status": "NOT_SELECTED",
+      "mapped_groups": [
+        "combat",
+        "social-crime"
+      ],
+      "original_checked": false,
+      "original_marker": "[ ]",
+      "row": 105,
+      "selected_groups": [],
+      "text": "Grapple, restrain, shove, disarm and incapacitate where rules allow."
+    },
+    {
+      "evidence_status": "UNMAPPED",
+      "mapped_groups": [],
+      "original_checked": false,
+      "original_marker": "[ ]",
+      "row": 106,
+      "selected_groups": [],
+      "text": "Fight with allies and multiple opponents."
+    },
+    {
+      "evidence_status": "NOT_SELECTED",
+      "mapped_groups": [
+        "combat",
+        "social-crime"
+      ],
+      "original_checked": false,
+      "original_marker": "[ ]",
+      "row": 107,
+      "selected_groups": [],
+      "text": "Handle morale, surrender, retreat and pursuit."
+    },
+    {
+      "evidence_status": "NOT_SELECTED",
+      "mapped_groups": [
+        "combat",
+        "social-crime"
+      ],
+      "original_checked": false,
+      "original_marker": "[ ]",
+      "row": 108,
+      "selected_groups": [],
+      "text": "Stabilize, rescue, heal, die and resolve aftermath/possessions."
+    },
+    {
+      "evidence_status": "PASS",
+      "mapped_groups": [
+        "major-integration",
+        "social-crime"
+      ],
+      "original_checked": false,
+      "original_marker": "[ ]",
+      "row": 109,
+      "selected_groups": [
+        "major-integration"
+      ],
+      "text": "Recruit companions, guards, guides and specialists."
+    },
+    {
+      "evidence_status": "NOT_SELECTED",
+      "mapped_groups": [
+        "social-crime"
+      ],
+      "original_checked": false,
+      "original_marker": "[ ]",
+      "row": 110,
+      "selected_groups": [],
+      "text": "Negotiate shares, wages, duties and boundaries."
+    },
+    {
+      "evidence_status": "NOT_SELECTED",
+      "mapped_groups": [
+        "social-crime"
+      ],
+      "original_checked": false,
+      "original_marker": "[ ]",
+      "row": 111,
+      "selected_groups": [],
+      "text": "Travel as a party, share supplies and assign tasks."
+    },
+    {
+      "evidence_status": "PASS",
+      "mapped_groups": [
+        "major-integration",
+        "social-crime"
+      ],
+      "original_checked": false,
+      "original_marker": "[ ]",
+      "row": 112,
+      "selected_groups": [
+        "major-integration"
+      ],
+      "text": "Handle refusal, loyalty, desertion and betrayal."
+    },
+    {
+      "evidence_status": "NOT_SELECTED",
+      "mapped_groups": [
+        "organizations"
+      ],
+      "original_checked": true,
+      "original_marker": "[x]",
+      "row": 113,
+      "selected_groups": [],
+      "text": "Join/leave/found/dissolve a guild, company, cult or movement. MyGPT"
+    },
+    {
+      "evidence_status": "NOT_SELECTED",
+      "mapped_groups": [
+        "organizations"
+      ],
+      "original_checked": false,
+      "original_marker": "[ ]",
+      "row": 114,
+      "selected_groups": [],
+      "text": "Recruit members with consent, incentives and independent motives."
+    },
+    {
+      "evidence_status": "NOT_SELECTED",
+      "mapped_groups": [
+        "organizations"
+      ],
+      "original_checked": true,
+      "original_marker": "[x]",
+      "row": 115,
+      "selected_groups": [],
+      "text": "Establish ranks, leadership, rules and succession. Verified explicit"
+    },
+    {
+      "evidence_status": "NOT_SELECTED",
+      "mapped_groups": [
+        "organizations"
+      ],
+      "original_checked": false,
+      "original_marker": "[ ]",
+      "row": 116,
+      "selected_groups": [],
+      "text": "Collect dues/donations, own premises and manage shared funds/items."
+    },
+    {
+      "evidence_status": "UNMAPPED",
+      "mapped_groups": [],
+      "original_checked": false,
+      "original_marker": "[ ]",
+      "row": 117,
+      "selected_groups": [],
+      "text": "Hold meetings, ceremonies, performances and festivals."
+    },
+    {
+      "evidence_status": "NOT_SELECTED",
+      "mapped_groups": [
+        "organizations"
+      ],
+      "original_checked": true,
+      "original_marker": "[x]",
+      "row": 118,
+      "selected_groups": [],
+      "text": "Delegate organizational work and pursue collective goals. Verified"
+    },
+    {
+      "evidence_status": "NOT_SELECTED",
+      "mapped_groups": [
+        "organizations"
+      ],
+      "original_checked": false,
+      "original_marker": "[ ]",
+      "row": 119,
+      "selected_groups": [],
+      "text": "Experience schisms, rivalries and autonomous organizational activity."
+    },
+    {
+      "evidence_status": "PASS",
+      "mapped_groups": [
+        "major-integration",
+        "organizations"
+      ],
+      "original_checked": false,
+      "original_marker": "[ ]",
+      "row": 120,
+      "selected_groups": [
+        "major-integration"
+      ],
+      "text": "Gain citizenship, office, patronage or political influence."
+    },
+    {
+      "evidence_status": "NOT_SELECTED",
+      "mapped_groups": [
+        "organizations"
+      ],
+      "original_checked": false,
+      "original_marker": "[ ]",
+      "row": 121,
+      "selected_groups": [],
+      "text": "Petition, campaign, legislate, administer and fund public works."
+    },
+    {
+      "evidence_status": "UNMAPPED",
+      "mapped_groups": [],
+      "original_checked": false,
+      "original_marker": "[ ]",
+      "row": 122,
+      "selected_groups": [],
+      "text": "Negotiate treaties, borders, access, alliances and peace."
+    },
+    {
+      "evidence_status": "NOT_SELECTED",
+      "mapped_groups": [
+        "organizations"
+      ],
+      "original_checked": false,
+      "original_marker": "[ ]",
+      "row": 123,
+      "selected_groups": [],
+      "text": "Rebel, defect, establish independence or support a government."
+    },
+    {
+      "evidence_status": "NOT_SELECTED",
+      "mapped_groups": [
+        "civic"
+      ],
+      "original_checked": false,
+      "original_marker": "[ ]",
+      "row": 124,
+      "selected_groups": [],
+      "text": "Found settlements with land, population and resource costs."
+    },
+    {
+      "evidence_status": "NOT_SELECTED",
+      "mapped_groups": [
+        "civic"
+      ],
+      "original_checked": false,
+      "original_marker": "[ ]",
+      "row": 125,
+      "selected_groups": [],
+      "text": "Expand housing, services, production and infrastructure."
+    },
+    {
+      "evidence_status": "NOT_SELECTED",
+      "mapped_groups": [
+        "civic"
+      ],
+      "original_checked": false,
+      "original_marker": "[ ]",
+      "row": 126,
+      "selected_groups": [],
+      "text": "Attract migrants and face overcrowding/depopulation."
+    },
+    {
+      "evidence_status": "NOT_SELECTED",
+      "mapped_groups": [
+        "civic"
+      ],
+      "original_checked": false,
+      "original_marker": "[ ]",
+      "row": 127,
+      "selected_groups": [],
+      "text": "Develop institutions, technology and economic specialization."
+    },
+    {
+      "evidence_status": "NOT_SELECTED",
+      "mapped_groups": [
+        "civic"
+      ],
+      "original_checked": false,
+      "original_marker": "[ ]",
+      "row": 128,
+      "selected_groups": [],
+      "text": "Form states, dependencies and rival powers."
+    },
+    {
+      "evidence_status": "PASS",
+      "mapped_groups": [
+        "civic",
+        "major-integration"
+      ],
+      "original_checked": false,
+      "original_marker": "[ ]",
+      "row": 129,
+      "selected_groups": [
+        "major-integration"
+      ],
+      "text": "Recruit/equip/pay/supply armies and crews."
+    },
+    {
+      "evidence_status": "NOT_SELECTED",
+      "mapped_groups": [
+        "civic"
+      ],
+      "original_checked": false,
+      "original_marker": "[ ]",
+      "row": 130,
+      "selected_groups": [],
+      "text": "Raid, defend, besiege and conduct campaigns."
+    },
+    {
+      "evidence_status": "NOT_SELECTED",
+      "mapped_groups": [
+        "civic"
+      ],
+      "original_checked": false,
+      "original_marker": "[ ]",
+      "row": 131,
+      "selected_groups": [],
+      "text": "Disrupt supply, suffer desertion and manage occupation."
+    },
+    {
+      "evidence_status": "NOT_SELECTED",
+      "mapped_groups": [
+        "civic"
+      ],
+      "original_checked": false,
+      "original_marker": "[ ]",
+      "row": 132,
+      "selected_groups": [],
+      "text": "Reconstruct after conflict and observe autonomous rise/decline."
+    },
+    {
+      "evidence_status": "NOT_SELECTED",
+      "mapped_groups": [
+        "crafting"
+      ],
+      "original_checked": false,
+      "original_marker": "[ ]",
+      "row": 133,
+      "selected_groups": [],
+      "text": "Learn through practice, teachers, books and experience."
+    },
+    {
+      "evidence_status": "PASS",
+      "mapped_groups": [
+        "crafting",
+        "major-integration"
+      ],
+      "original_checked": false,
+      "original_marker": "[ ]",
+      "row": 134,
+      "selected_groups": [
+        "major-integration"
+      ],
+      "text": "Gain advancement, qualifications and server-owned abilities."
+    },
+    {
+      "evidence_status": "PASS",
+      "mapped_groups": [
+        "major-integration"
+      ],
+      "original_checked": false,
+      "original_marker": "[ ]",
+      "row": 135,
+      "selected_groups": [
+        "major-integration"
+      ],
+      "text": "Research technology or techniques and teach others."
+    },
+    {
+      "evidence_status": "PASS",
+      "mapped_groups": [
+        "major-integration"
+      ],
+      "original_checked": false,
+      "original_marker": "[ ]",
+      "row": 136,
+      "selected_groups": [
+        "major-integration"
+      ],
+      "text": "Use setting-specific magic/chakra/technology with prerequisites/costs."
+    },
+    {
+      "evidence_status": "UNMAPPED",
+      "mapped_groups": [],
+      "original_checked": false,
+      "original_marker": "[ ]",
+      "row": 137,
+      "selected_groups": [],
+      "text": "Counter, resist and investigate special powers."
+    },
+    {
+      "evidence_status": "NOT_SELECTED",
+      "mapped_groups": [
+        "missions"
+      ],
+      "original_checked": false,
+      "original_marker": "[ ]",
+      "row": 138,
+      "selected_groups": [],
+      "text": "Accept/refuse/negotiate/abandon missions or create personal goals."
+    },
+    {
+      "evidence_status": "NOT_SELECTED",
+      "mapped_groups": [
+        "missions"
+      ],
+      "original_checked": false,
+      "original_marker": "[ ]",
+      "row": 139,
+      "selected_groups": [],
+      "text": "Explore ruins, solve mysteries, rescue, escort and deliver."
+    },
+    {
+      "evidence_status": "PASS",
+      "mapped_groups": [
+        "major-integration",
+        "missions"
+      ],
+      "original_checked": false,
+      "original_marker": "[ ]",
+      "row": 140,
+      "selected_groups": [
+        "major-integration"
+      ],
+      "text": "Meet or miss deadlines; objectives change as the world changes."
+    },
+    {
+      "evidence_status": "NOT_SELECTED",
+      "mapped_groups": [
+        "missions"
+      ],
+      "original_checked": false,
+      "original_marker": "[ ]",
+      "row": 141,
+      "selected_groups": [],
+      "text": "Resolve goals through multiple approaches and persist rewards/consequences."
+    },
+    {
+      "evidence_status": "NOT_SELECTED",
+      "mapped_groups": [
+        "missions"
+      ],
+      "original_checked": false,
+      "original_marker": "[ ]",
+      "row": 142,
+      "selected_groups": [],
+      "text": "Live as a farmer, artisan, merchant, scholar, healer or innkeeper."
+    },
+    {
+      "evidence_status": "NOT_SELECTED",
+      "mapped_groups": [
+        "missions"
+      ],
+      "original_checked": false,
+      "original_marker": "[ ]",
+      "row": 143,
+      "selected_groups": [],
+      "text": "Live as an outlaw, fugitive, hermit, performer or explorer."
+    },
+    {
+      "evidence_status": "NOT_SELECTED",
+      "mapped_groups": [
+        "missions"
+      ],
+      "original_checked": false,
+      "original_marker": "[ ]",
+      "row": 144,
+      "selected_groups": [],
+      "text": "Lead a guild, religion, revolution, army or state."
+    },
+    {
+      "evidence_status": "NOT_SELECTED",
+      "mapped_groups": [
+        "missions"
+      ],
+      "original_checked": false,
+      "original_marker": "[ ]",
+      "row": 145,
+      "selected_groups": [],
+      "text": "Become a D&D villain without receiving unearned powers/resources."
+    },
+    {
+      "evidence_status": "UNMAPPED",
+      "mapped_groups": [],
+      "original_checked": false,
+      "original_marker": "[ ]",
+      "row": 146,
+      "selected_groups": [],
+      "text": "Build/occupy a lair through the same property/construction mechanics."
+    },
+    {
+      "evidence_status": "NOT_SELECTED",
+      "mapped_groups": [
+        "missions"
+      ],
+      "original_checked": false,
+      "original_marker": "[ ]",
+      "row": 147,
+      "selected_groups": [],
+      "text": "Recruit/pay/supply followers or minions with independent agency."
+    },
+    {
+      "evidence_status": "UNMAPPED",
+      "mapped_groups": [],
+      "original_checked": false,
+      "original_marker": "[ ]",
+      "row": 148,
+      "selected_groups": [],
+      "text": "Plan an evil objective with costs, stages, interruptions and failure."
+    },
+    {
+      "evidence_status": "NOT_SELECTED",
+      "mapped_groups": [
+        "missions"
+      ],
+      "original_checked": false,
+      "original_marker": "[ ]",
+      "row": 149,
+      "selected_groups": [],
+      "text": "Face witnesses, authorities, rivals and adventuring opposition."
+    },
+    {
+      "evidence_status": "NOT_SELECTED",
+      "mapped_groups": [
+        "missions"
+      ],
+      "original_checked": false,
+      "original_marker": "[ ]",
+      "row": 150,
+      "selected_groups": [],
+      "text": "Betray, defect, surrender, seek redemption or negotiate peace."
+    },
+    {
+      "evidence_status": "UNMAPPED",
+      "mapped_groups": [],
+      "original_checked": false,
+      "original_marker": "[ ]",
+      "row": 151,
+      "selected_groups": [],
+      "text": "Sail/navigate, maintain ships and manage crews where applicable."
+    },
+    {
+      "evidence_status": "UNMAPPED",
+      "mapped_groups": [],
+      "original_checked": false,
+      "original_marker": "[ ]",
+      "row": 152,
+      "selected_groups": [],
+      "text": "Operate vehicles, machines, communications and hacking where applicable."
+    },
+    {
+      "evidence_status": "UNMAPPED",
+      "mapped_groups": [],
+      "original_checked": false,
+      "original_marker": "[ ]",
+      "row": 153,
+      "selected_groups": [],
+      "text": "Explore space and manage life support only in supported settings."
+    },
+    {
+      "evidence_status": "UNMAPPED",
+      "mapped_groups": [],
+      "original_checked": false,
+      "original_marker": "[ ]",
+      "row": 154,
+      "selected_groups": [],
+      "text": "Apply unusual species/environment rules consistently."
+    },
+    {
+      "evidence_status": "PASS",
+      "mapped_groups": [
+        "major-integration",
+        "presentation"
+      ],
+      "original_checked": false,
+      "original_marker": "[ ]",
+      "row": 155,
+      "selected_groups": [
+        "major-integration"
+      ],
+      "text": "Receive state-grounded novel prose plus actionable location/options list."
+    },
+    {
+      "evidence_status": "NOT_SELECTED",
+      "mapped_groups": [
+        "presentation"
+      ],
+      "original_checked": false,
+      "original_marker": "[ ]",
+      "row": 156,
+      "selected_groups": [],
+      "text": "Receive images/maps consistent with actual gear, weather and geography."
+    },
+    {
+      "evidence_status": "NOT_SELECTED",
+      "mapped_groups": [
+        "presentation"
+      ],
+      "original_checked": false,
+      "original_marker": "[ ]",
+      "row": 157,
+      "selected_groups": [],
+      "text": "Return to places and learn changes through plausible news/observation."
+    },
+    {
+      "evidence_status": "NOT_SELECTED",
+      "mapped_groups": [
+        "free-play"
+      ],
+      "original_checked": true,
+      "original_marker": "[x]",
+      "row": 158,
+      "selected_groups": [],
+      "text": "Continue free-form play with no active quest or prescribed storyline. MyGPT"
+    }
+  ],
+  "schema_version": 1,
+  "selected_groups": [
+    "major-integration"
+  ],
+  "selected_test_count": 12,
+  "source_fingerprint": {
+    "after": {
+      "file_count": 203,
+      "files": {
+        "INSTALL_PERMANENT_ENDPOINT_V399.py": "aeb50f65d5479927d7d9912184785321235d6a18d3672e70423b74f6bd2cdf79",
+        "INSTALL_PERMANENT_ENDPOINT_V400.py": "dca051a137de386f616ac4eb0511f06727c2443a46e4004ce9139ed599b37945",
+        "VERIFY_PERMANENT_ENDPOINT_V399.py": "dc756ca280f2dd2ce8e5e326e487c586262d478f8062eedc8a6c746ad37a85bd",
+        "VERIFY_PERMANENT_ENDPOINT_V400.py": "bb0adcbb822973d5111cb90253a282ee4b0fd14b3d6bea117e1347118457a22e",
+        "app.py": "65d2cbf3ad1eb82d69cb6476ad55fd86af77eba396c03be038a38d06c932e119",
+        "conftest.py": "58d3b24664b1c34ecef1a9b2c1fce72355f46766fde654e2f28318a9dba26a12",
+        "docs/PLAYER_LIFE_MASTER_CHECKLIST.md": "62a248a89aaa5570a4390ec8660669b4adaad7a437dc4b51e482b6db301cf81e",
+        "docs/checklist_automation.json": "16b10e361f0e67af49bd9db057974b7d2d21a162cb6d41fd0089aea3c8b66e6c",
+        "launcher.py": "d91c62173218094e863486fe70468dba37948d198ddf93c9791bc56b23b904dc",
+        "mcp_server.py": "b89be6386e728536f9b4a16770344a0f177cc9b6b43cf917f9ca7397a920a2e4",
+        "music_player.py": "ab417e1b1cd165611aba03a692edbd63f6db85d4fb923db4198b4b79adf2feaf",
+        "requirements-companion.txt": "6f056d25f0a82dce2917a743b0869cd87480f8f6921845a4f2cba6116976a9d3",
+        "requirements-mcp.txt": "4b2e4c60644110d60ec395c15244d26238442a4bffe900d3754a228c9223bdf4",
+        "requirements-music.txt": "6f056d25f0a82dce2917a743b0869cd87480f8f6921845a4f2cba6116976a9d3",
+        "requirements-optional-narrative.txt": "ac82cae2eb01f291c03db93f9dcd84cd43659e274774258b9233da710eaab0b0",
+        "requirements-optional-v39.txt": "a2bf0fc8dcfca42c2965b53bd22d7af67e36e9b63790f7918ad172d6bba4629f",
+        "requirements.txt": "f574f97910c222d19067141aed5964e1bbccd365b4924c77d426f574d8839ae1",
+        "scripts/audit_player_action_connections.py": "6da4d5a5b65ca61efe9b716c311f1b50bf83d944abbd0d5da1bc2b0591ae946e",
+        "scripts/backup.py": "1269c92652dd298c590213805df1cdcb991eb252ef2a35dcdb63670d7979dc01",
+        "scripts/benchmark_context_capacity_v511_patch2.py": "4a59a7ac5548faaa533261ad95567ea41cdede43895646139618492722efa831",
+        "scripts/benchmark_headless_horizon_v511.py": "3710ec23e154900f5fc145841bec552a14aa243fd29016a3c2aae389e4155f51",
+        "scripts/benchmark_rules.py": "48ec4cbe2c0239e895e0bad5a18c39bef36ff584fc5e8f9a4863352eb7b96c37",
+        "scripts/benchmark_simulation.py": "1f2316965dcedafaf0490f741ae37edd8d0b2434ebd638f3da98a6af69d61414",
+        "scripts/checklist_runner.py": "cf660c51c44c136b809e2a6c24f1846f79e006f1b1a13a00075a8add591fa5a7",
+        "scripts/companion_worker.py": "41982230c0709805ef004ae69ba2376da56486cb2e18d1aa49840fb76fb340a5",
+        "scripts/export_openapi.py": "0c86acf2e08ed1a81b2084c9c1894d87df9f2be7f1ba9e73875c24206c7698b5",
+        "scripts/headless_life_qualification_v540.py": "1d4dd9ff64dd27fc7ec1e8068474312f956abb5d8c3f90082ed1125b425186ce",
+        "scripts/headless_player_v511.py": "6383218db2357f5c907a87ef85854d75d9c2a97cbaf5b3e48d0acb7a93c5a66c",
+        "scripts/live_audio_probe_v511.py": "fcf3642460b3bb67cf423fe7fb1e1184be65ab0c618fd037784e4942194b765a",
+        "scripts/live_tunnel_probe_v511.py": "2686b45b0b3f69fbc745a6fb86c5371de044b714d541f9ac10cac5ec2fbacba7",
+        "scripts/migrate_v1.py": "42d5a7517486f197ba5b1066e81a079e14a00ce6494a32a9aeeabe0d5034e55d",
+        "scripts/narrative_benchmark_aggregate.py": "cf5551f84c47cf97685d5319cf869e8f76d970dd5894c55a51c0068646a8770d",
+        "scripts/narrative_release_audit.py": "fff64fb1bf2ffac0fad61cb9efb8eecf5d576a17ec4d67f7b3a92d942f728594",
+        "scripts/package_v430_bugfix2.py": "ae4a8a422fd40fa2e0ce1010ca17c963a13215b79b9679354c746d6881b6b080",
+        "scripts/package_v450.py": "57acac56522359412c301b6b10c2ebedd85b1aacb970d48d0260c5705b072cb4",
+        "scripts/package_v470.py": "27b64f500a3861467d15cd4f1f1cd26cd1d989e120422fb808bda311a5e3da5e",
+        "scripts/package_v500.py": "d3f24b727c58ca79244638e2e5b4ca263bcca25d2707aaf3ab4b7b9f3091e1d5",
+        "scripts/package_v501.py": "966c4b4f72a33b09bcf0ebe0659a0ed8dd939dd18088c3dbe1d7d270aa997937",
+        "scripts/package_v510.py": "639913c2f31e4ce9e785c356f87823b4b666a8ace5aabceb52a1f49ec2cf5507",
+        "scripts/package_v511.py": "69d3c1fdac72c3771448febf41b5e11b93db9435acf0371181510e3757044a83",
+        "scripts/package_v511_headless_patch1.py": "047141a879e91ff010b8409e8a77bc2eb1e3503b5771a008b55d4cc4c85bfb8f",
+        "scripts/package_v520.py": "0ed913aba4836f93a5500502a9ea921280c8a18d5b0f4211b8a1d6a818778b36",
+        "scripts/package_v530.py": "50b1d7c2096fdd3b50c43f74b102a072bb714d1192248a32dcd6b944aeee44b1",
+        "scripts/package_v531.py": "f7c805ffef13c6ad1dad81081ee891a014b52a5d5e785ff6218710cb33633028",
+        "scripts/package_v532.py": "dbfa706f582007fe750683310a47fd73237af5dd7c0cb2f1761f6da290013f64",
+        "scripts/package_v540.py": "1f9a1555bf8f5db24d49f12bfa9d704e7e92c35f7507cd0fb9273a8046557b0e",
+        "scripts/package_v550.py": "a258f876ba668df74dfb3eb9660bd16ba3e3a1404d982ac825775d712154c3a9",
+        "scripts/package_v560.py": "d1a674a44817730970cf8c087c3f5c3504c5bc27efae000eeaaa3428c84da305",
+        "scripts/package_v570.py": "ce560b82608eaa49ba5b860fdf2d5af7a3576193827772143dc4df401e0d458f",
+        "scripts/profile_backend.py": "cc0b95a5b3fe7e1735aff2a3ec65799b40d823ce185d05a9e00e67c49d724c4b",
+        "scripts/publication_review.py": "d3989b3b65499a6d2e72784ee19627c1a129d21e160118a36574424fff8bd1bc",
+        "scripts/qualify_v570_old_save.py": "32b2ce78e44d8ce5156ba8f27a73938fc25c6369c1748e0a2c47985bb3e3f470",
+        "scripts/release_verify_v402.py": "c9e18d5e8e704a317d498a87d39e06d8d793928c9c1d320d3185f3c2b7cbc056",
+        "scripts/release_verify_v420.py": "40dba04a8d0a31c379493db01980935ec38d3eb7abeb611d9795e2ab36fa319b",
+        "scripts/release_verify_v450.py": "44a64015d4d9a3f7760ead9bc5af2bd8dc599f9fc57b3ebacf47abd3434824ef",
+        "scripts/release_verify_v470.py": "164350bfd8913f0cd6b78bfd735549b638be8bec154144f568ed168674c64259",
+        "scripts/release_verify_v500.py": "167cf6bf726cf8cc2015f7bd5e7c3cdf523ccd9bb482fc68f3da2880c4ad6a91",
+        "scripts/release_verify_v501.py": "adaf15529199e5529f905483b2f2560962ff29aa24f04d69199d404b96a2684c",
+        "scripts/release_verify_v510.py": "faec042427a140806fe48e693b425a2127945cbe08b2dd19d6366fff8ea9016a",
+        "scripts/release_verify_v511.py": "33ea9ddfdebc0676c0a254f12a7585c5aedce8a46b9822192091e509ee7e43a2",
+        "scripts/release_verify_v520.py": "d7eb920998b6686709e81d6a43949ceb5b6590a60782cab89e71a1f62d941526",
+        "scripts/release_verify_v530.py": "fba32577d109ed8ecd08ff409856b57ccaae24f6b4260f78465cc10dbf9ad366",
+        "scripts/release_verify_v531.py": "33b143b1beea4c5abf94cd64dd9086ab98565f8ad3dbe8fdea0d280782e5a14e",
+        "scripts/release_verify_v532.py": "88a3930da70e725bab917db56e387dbfb7e173af0049ed18f233ecf59a7afc0d",
+        "scripts/release_verify_v540.py": "c281c7969a3b911426e4fde3c47574a27469b072217d8e8d3edfda75f358180f",
+        "scripts/release_verify_v550.py": "f4cdb3c42a98871781b46650c35b9c8997578b413aab8a83eddebe9b4c384d09",
+        "scripts/release_verify_v560.py": "51288cf809afa15ceb382a91ad3527acb045e0e6c9f274967a041b9a38b959f0",
+        "scripts/release_verify_v570.py": "01c2ac100e2eb0148ee5facc05064ad7982a07d4c83c8515086295f54ede2748",
+        "scripts/schema_refresh_probe_v532.py": "72bf3875151433b543d8de5f86d4bfb8224391040a3900bec642b2e206319153",
+        "scripts/seed_demo.py": "585b90d58f8a78d924c046fc2ed23f229f4c300ed862a0144eeebf28b1eb7c6d",
+        "scripts/seed_rules_demo.py": "92705a28bea40bac7390c738d0daa194e1a6bcbcb3bf4eb866548352f82b6ede",
+        "scripts/startup_recovery_probe_v531.py": "643471e908920a222515d51fbf22e1cea1433da163f2e19cd3e0441be07e23b8",
+        "scripts/startup_recovery_probe_v532.py": "58e07299e4a5beb4eb6b7a1a16dd5b7971844124ad6fa71a2fa8ea9f3e1499a2",
+        "scripts/static_openapi_surface_audit.py": "a1b791050cdf5f705c92d494043d53fd318acd613209cff1120048592c0098f4",
+        "tests/test_bootstrap_failure_classification.py": "2476d0b5c915598a7f63cb938d62fadee898a38b0948b81d4fdc48e136fea6ce",
+        "tests/test_civic_levy_namespace.py": "0890b98a56c1d3bf4fe7816929a5f06eb01d4013c7c10526a4b1e6d0cf932d1b",
+        "tests/test_companion_autonomy_integration.py": "46dd60c41867c4b2a66efbaf94f66263507c02c5e0deb0518489a9aa5d8dc0bd",
+        "tests/test_custom_setting_bootstrap.py": "af12db1c7c1f0be031ee68b5233808c77bf0bc99ee8fd36f0e23ac1977037b07",
+        "tests/test_major_02_06_completion.py": "be1b49b590272f2296882e6de95976e84145af12d7814bdd5e4b79e4132955d5",
+        "tests/test_major_system_base_connections.py": "4f014edec61b9adce26d49b3ec92b208aa3765c3516c054581a3b47fee2d0a46",
+        "tests/test_major_system_route_projection.py": "3da2c82a525532c412a621d8e815dbf74e1c85db5084ae5a8455286443d17121",
+        "tests/test_major_warfare_connection.py": "07158e6401456983fbf776896eb90815eab75a4b5c093841827227c133c53ed0",
+        "tests/test_organization_office_consent.py": "02f939b5fd3cc4993c86bbae46179d28c5c4e3ec38f234a87f3149b23f46ca29",
+        "tests/test_setting_rules_setup_integration.py": "f312bc4dc2811eb530f2eba33079dbd8836d37e31f90f15394aa57fec5bfaa9b",
+        "tests/test_v430_confidentiality.py": "8e1213161e1aa4fdd9b60fc4fa642be137e8506b370be2859f7eaa27b7f8bc4a",
+        "tests/test_v540_save_slots.py": "c460ea342dbb09fcd4753975b5bd592e33a64350390afaf2973b570d3dbe8710",
+        "world_engine/__init__.py": "910227cb339fe80329a726295db1ce2c63cde802d94e63de900d656c16aaff57",
+        "world_engine/action_contracts.py": "48b0921998bf76520d5e4e514800b4aa9be940fd1035448c2ff3352274d934d7",
+        "world_engine/action_errors.py": "9e79ed841d1bdb4793ec34dd8c9dc4f48bf48a416d6206aa0e5df9eac1812e92",
+        "world_engine/action_proposals.py": "d5df5392c447cef63a396518ef09e3beff30ffbf39d8e9552d1cc7ffbb4939d9",
+        "world_engine/action_references.py": "e8e2c8792216d1e8f43cd806ab73e2dc7f55a37009ef0ba26e17db75e40d2072",
+        "world_engine/action_time.py": "95b0bc77071fea9e876d4937e92c4f0020d56b3b1f9b36b594d40ffc9eddb6f6",
+        "world_engine/activities.py": "d42e730857794f655e0c38cee1fa23a0977ed420e4fe478876b39a24307c045b",
+        "world_engine/agency.py": "f1eb0c884e4f22bc5c0bcb96fbde32b83eac6288e704ae7bc034698b92f18db7",
+        "world_engine/authoring.py": "07efe1fff1b34282445ebacf078bc6275aa96f61059ff7cc9c3aae72552b0be8",
+        "world_engine/business_setup.py": "90467b8a380b2aae536e50dfc4c7c232c6081c784970e321464fbfd63e63183e",
+        "world_engine/business_supply_discovery.py": "77d253cf82fd35043ddcecd6b90b3e1791f87305c78609ed3cb61748931b73dc",
+        "world_engine/capability_catalog_delivery.py": "0e3e52e2a535c3c9a23e823f1f205ea2c726b3857e4da81b233ce828577d4d47",
+        "world_engine/civilization.py": "f05e8bface1ac6547283c4b01b2b547655de4d4d3085fb5ac302323282255c48",
+        "world_engine/civilization_adapters.py": "0ec592bddb3cc6def64ac9109da7d0db47efc9d63e39f5b806d1f7d4ee9bf54b",
+        "world_engine/civilization_culture.py": "aefed92872806ceaabb602fe3c48b2919e5115d4ab55a40e4bccf4e5d5e2b61f",
+        "world_engine/civilization_defaults.py": "f7424373fe6665750e50a461e3b53541e9dc71efaf26410c68a25772e13ffb9e",
+        "world_engine/civilization_development.py": "6912b1bdaf19e7b7c6bb0ff8edcbe8a334ba473c06685a45c32bcedcf14c6e86",
+        "world_engine/civilization_economy.py": "c45e3d912f71433294668f9afd2d877a62f8d02ee5336893bf21f165e8e3a9ae",
+        "world_engine/civilization_expansion.py": "c6e2dc6609b39b16bdcb16d53a68f3035966178a1b2965ebbab01d5308603a50",
+        "world_engine/civilization_infrastructure.py": "bca671694a3193f0cfe94153c65457f7b3caeda185356370c81901234aae557d",
+        "world_engine/civilization_polities.py": "6c5cc19c0ad0a1927d3005c949eb27d2ba3ef04058a016ab402ec2c2d6f1d2df",
+        "world_engine/civilization_society.py": "ba9cb878e01f9f7e242006796a29c9055aa4636c43d9ed26dbd06cae823a248d",
+        "world_engine/companion.py": "c1e70569f4d913aa772122dc7b297a09710ddbb772dea046805395e0bc8302dd",
+        "world_engine/construction.py": "cd963c94d1641a1582fa346607892955800b60e358c39f894d878b50e511c48b",
+        "world_engine/context/__init__.py": "36e56dc7230c0fe4dbdaf706e2171dde49a18249203a184613c4352d5d2c579d",
+        "world_engine/context/authorization.py": "8968b335d11448e2e8d7b49c52335cff727e45559cd5ed65b6a74c3096da4609",
+        "world_engine/context/models.py": "a5a16210172235382ef698da9d382ae3ca814e2a73f4f75454aba53c95cc6347",
+        "world_engine/context/scoring.py": "126c81fbccb42b277165e590ca1a6458ede8991f77db2e6535f60b68bd1bfc47",
+        "world_engine/crop_lifecycle.py": "4201d38bdb91929e7275cd2750c09cb19836a63f9d4f5b51b5713befd804c8f0",
+        "world_engine/desktop.py": "fd8ab883320163d746c948752105de7cb530089682061e3dc1f2e3bf2c727a76",
+        "world_engine/economy.py": "528c1f726f519cecd95461fbb1a824cc48e029082613222e51619972cf8566ca",
+        "world_engine/engine.py": "85072212e265a2a90de092ae5b62bb15e29f78ad930eaa208d158778accee185",
+        "world_engine/environment.py": "5a0a58f581b65aeef6423c2dd0e211fe0545f4ec6bed5302818ba7d542633fb0",
+        "world_engine/equipment.py": "e3f0673e35021f7279d1a526755ddb2eba0c96ce203987a7da3811ae57e88b0c",
+        "world_engine/equipment_maintenance.py": "588fbcefcd469407764c83d182fa9ef0b48f9f94edbf514a980986171d5cf03a",
+        "world_engine/generated_military_policy.py": "f16472e4b3f91f32a5baedae90fb4620ddb4ec3212702000f080cce10826774f",
+        "world_engine/incidents.py": "5bb4a4c8dea1e5e3d6251a0d0eae2d9527039ae6e7d52bc9fcbcb9d37dff9381",
+        "world_engine/institution_mission_setup.py": "f05c18a03aa0325cdab398277324714c414a5f7f54f5f5d52e508e5042ff5ed5",
+        "world_engine/institutions.py": "2c63487c1e4585f3cb4274fe5b71f502032ef1bd873bcbd2e21644934f1a82db",
+        "world_engine/item_constraints.py": "f68f4ee296836f160aa2b3e2e8804151a41a77ec91de0417ebdd4a003c6b115c",
+        "world_engine/item_defaults.py": "641f5ffe220e17224eb3c2706e73cc55b69c66f4b3c9e8bf138466dbc878e30f",
+        "world_engine/item_logistics.py": "19cf654f17ab7cc1bc17130afc84c4f2ff8b9f3840504ec19ca73a8757317f78",
+        "world_engine/item_maintenance_policies.py": "5c73fd7e96af17c2891189ff7ab51f67bf81259f4c63c8939e81ed48d462ea93",
+        "world_engine/item_management.py": "35903f8ad4a24efa7975e4fefb24150484ceed8fee59c45b9a61cd8829920796",
+        "world_engine/item_policies.py": "494c846ecbc6721411188b868c222ead00253b780d449d45931c9964ca22014c",
+        "world_engine/item_strategy.py": "93fb316db4dff1bd8bd66aa8f8829f144e1f34220417a4ee319dae28645bc80e",
+        "world_engine/justice.py": "a591b42c2d11abf646ffdfead448ff8548ac70994e95d05a5a3317496f019071",
+        "world_engine/knowledge_transfer.py": "47ce83b0a9303e11c12b2d00ce330bc96a923be39ba927c8ddf81de86e0794bc",
+        "world_engine/legacy_life_action_providers.py": "24eaf9c9c70c9365ab3d277779dba0d2ee5dcf601fc02daab5ea095d67462589",
+        "world_engine/life_calendar.py": "95b06ef570045228cb6addff987b710bf8ed46b68d99b5531dd44cbd6a647a6c",
+        "world_engine/living_defaults.py": "4e56cd5c670e8c2752f4b5ce6eb0c45beb0710d8a893320ee0432dafeaa2de6e",
+        "world_engine/mechanism_event_policy.py": "38e34f1c2333fd1a3c24931231452f9c70761129e1b92c33c3b46e7effd7747f",
+        "world_engine/mechanism_execution_policy.py": "717b1166dd1237aa04c34451bf88caed1e1b0c03a7d89be226b1a5daa5e7d13d",
+        "world_engine/mechanisms.py": "c65e895f523366291be470669e79f515013667854a3e2e0d861b2fa78c3fa700",
+        "world_engine/mission_progression_rewards.py": "0a25d5f258b8730de88f407fe3326cb2b5784501c2b9d0974dcbd3e0b5f48821",
+        "world_engine/music.py": "6b5eb5d71efc04533616935fc5b86c2de19ef3f3702912485b73288e80d8d796",
+        "world_engine/narrative.py": "090d1f3f3083b076ea1698bf42aaa0ac5e16a700f59e96fbc3cc7dc8d8b23261",
+        "world_engine/npc_combat.py": "5bfd0fd8447806532f71cea5bdb2556a44858cf67213110fcd4e386028f74ada",
+        "world_engine/npc_life.py": "9464d219fcbc72f583334250fb06b086a71a1fc9cbbd6c8d679781ce67a0a9e9",
+        "world_engine/observations.py": "0431f640767473389c5fc4a1c959e327a99f52895655f0d20d00415c2ea7aa09",
+        "world_engine/openapi_compat.py": "984627b0c6bdc8af79f140bcfba47559470970df997d28f09fe3e720c79c097e",
+        "world_engine/organization_office_authoring.py": "cb1647563c8ae819e98303265be3095630969a8ba35339fbb8e1d9ac6bc9857c",
+        "world_engine/organization_offices.py": "f56d866eb87eae2901c5aab1957183e0103afd5714742f73645bcca0679efdf2",
+        "world_engine/organizations.py": "26fd71c8f76f50333224846079cc41a5f5cb0bfe26d43d3ab846399a686ae1d4",
+        "world_engine/pbem.py": "c5a4d3d976541f16c0b782012d9a64e9166e2083a2622bc36d1cc8c8f1154b54",
+        "world_engine/player_advancement.py": "1f2b58c077cefd12bb9eb5a70195025a0775862661d13b14a5f9b11e161d2e7d",
+        "world_engine/player_business.py": "fa5a8175c5954224167152d1a7efacb6ecfaee36264594a0cca6c54072c6b166",
+        "world_engine/player_checks.py": "fdeb5feff46ec4dd3236a68f95ca9880cfa61c581fbedee4787262c2d877d7c0",
+        "world_engine/player_companions.py": "e91680466fa6f8b4eb9e4598fd410d7b3e4aba4d422833b95b00ea19e68404e8",
+        "world_engine/player_construction.py": "48dcd473f982f57971ff6eb90e56ebedd2020d90e7153276e124de6cbb8bc21d",
+        "world_engine/player_crafting.py": "1db2d8e6fb9311de760f055863c2e51d26c83c5641962ceef10d2b2b8a35a3c4",
+        "world_engine/player_discovery.py": "6b80136b5c765f429aaadf9a055923e9ea600ea9518b4b64a59482b7df25dfce",
+        "world_engine/player_farming.py": "554abe4c85a384673a8203cacef52d0d13bf508aa196888a6eea31947a2e34ba",
+        "world_engine/player_housing.py": "8172e8d7ba3a331858cc53d340c2ed79b06bec5f07f2be1fd72b5bfb599eee9d",
+        "world_engine/player_interactions.py": "bdcd0774edbe9721f36f2281919c988d10358a7d0305dfbb79dc6cb31ae45517",
+        "world_engine/player_jobs.py": "91e693ebdfa9f4d8b74546a3ab4bd5d68cc994a1da29457e02c1166344621c5c",
+        "world_engine/player_justice.py": "d3f946088a646ce724bb8984d4ba75e866a49c5d491958bb59da06151f7b001a",
+        "world_engine/player_knowledge.py": "910eab1efa606c9651f413a83854808000fc658d62fd07781a1e8aa4a33044f1",
+        "world_engine/player_organization_civics.py": "29e704124facca894c522c3bdb9d93be2de3092d321c5402b2242813b69c617d",
+        "world_engine/player_organization_warfare.py": "532bc5f961a3d7a9013178d93a017409ee2079840a541dc56bd5ff0190717bbb",
+        "world_engine/player_organizations.py": "e5a3c2480bec4b63aeb8f9c1239fcfc6f6b48a66a43b633ea928176144619e4e",
+        "world_engine/player_possessions.py": "0ac635148562ac2b46cea261d742891db61b4a29d7db65b7f8d42b4a0b7ec14f",
+        "world_engine/player_social.py": "73765e4505325ff85a61ece4b0317812bab8766c7d471bbd073d765cc57d9814",
+        "world_engine/player_survival.py": "97adc0d365808f7c92ce2b82e3feec02276c37f5a98c350fd26e3a800dc54681",
+        "world_engine/player_wilderness.py": "c657db3fc398897b7a438ff1e6fb77aefed9d135664ef82ce5e7f15fb9bad7d4",
+        "world_engine/politics.py": "b806818fdd01f0a9edcea8fc4af5820edb26267f698b25945722c98a7af40a8b",
+        "world_engine/population.py": "6872bcf48676484ed6add0289d48c22fe24eca36aae06191c4a602e9512f8260",
+        "world_engine/procedural.py": "e57cc332c17e77ec43c42639eae302c0c8aa2f68d57bc5ce0291a014cf112f0f",
+        "world_engine/process_guard.py": "83e118375c721e5f6c6e1264d8a2a5667811cef556f6171f8b4bd966a7e5fda2",
+        "world_engine/public_action_providers.py": "7a0592a4d5de06fc3a97fc45f6108c321f46eeb13eace95a0360b0011695db7d",
+        "world_engine/public_action_registry.py": "bb097c6ae0a04442fff2e0542c65cc7378d81c2ce6cc5ab52bff13b2f2e875f0",
+        "world_engine/public_infrastructure.py": "c02bfa446e92a765d42f2dfb30230b482b7bee39c4e60a8ff8dbe09fd89d4841",
+        "world_engine/public_institutions.py": "2986c0450842d3feb780092467cd5dcb14fffe601fd092c976a2a1ed5566e577",
+        "world_engine/public_projection.py": "6bd2c680c0c58d6032127c66b41c55c7c7f0957f2f8efdffa3a25113221f6a36",
+        "world_engine/public_turn_contract.py": "f1b7fc33b03aa4b6bac35aac869f5672dfd7abec334361f46ced6610543b356f",
+        "world_engine/public_visibility.py": "465402619eedd6ab9af83a0c3b208b134df0d0be8e230d7c1ef50383804aca50",
+        "world_engine/quests.py": "21b2a8e3ba47db591200808e32ce95c93a30c0b8247924defa9a022792e05aca",
+        "world_engine/rules.py": "158b693405628b0fae0821b33780cb75c09f697ca687fcac920dbb6300a749a6",
+        "world_engine/save_slots.py": "2c4cc3737e58a317994608c60b1c95cec8876e36eeb4a11de8c3c9f3241a0c58",
+        "world_engine/scene_details.py": "1e890e85628aa5b0e462bcf3c5626a7733f68008078249608c6894df88f5fc93",
+        "world_engine/setting_rules_setup.py": "d239304b383b4f47464cff0ff454b168280ba1c3887fa09887077a6a0fa3683e",
+        "world_engine/settlement_planning.py": "20a762e2b95fbe75890d0c0526c96e923253a190bb9d89b8c5df9652fc89ad58",
+        "world_engine/simulation.py": "9c20b69f500b9f96fefccffc0e764f6ca512496ae0d12f019dde620abc470925",
+        "world_engine/spatial.py": "f93a40d1c2b83a960b6ff0e098ab5c5b123251b51062a47c118f999f654eac15",
+        "world_engine/sqlite_guard.py": "021dd57a3baa332b22a4ab73d9af110276517e35d29d5d7bca0bf1136c9deb6d",
+        "world_engine/sqlite_runtime.py": "bbaaac3f18e7ab2177b9783f9ca14dc21eb29e9809c73c5562131148fe46037b",
+        "world_engine/survival_defaults.py": "ad2f59178cbe4bf439a1283d8ee97941e8dc7a355d80f5e451e6928ca585442b",
+        "world_engine/training.py": "ce0890871b2b6751f59f2cdab0f46d62f1b3378be91ecf1d79b3a3f31edf29b0",
+        "world_engine/turn_policy.py": "4dfc650f4d0dd75e8f052a2df9989eb89354aa375081860f1f1f873176b74bab",
+        "world_engine/turn_router.py": "3b7a4962a7a972fe44d25ec8eb2b37f6608bb3d4de80550061a77e05083e21a3",
+        "world_engine/world_layers.py": "a76f3cd95083f81a403a83ac5f094803457ee9fff9054a64011d21743487131a",
+        "world_engine/world_systems.py": "329b2515cb57a40eea84d9b679e1d98b0b2aacb4904ee11c1dd6c3eda5714968",
+        "world_engine_autostart.py": "42ca52f25730ce00303b2ed71ddf989a9191ed0fed841bc09af565970bd0c6c4",
+        "world_engine_companion.py": "925135114929606e74df7fbcd707380de6af1abe8d30dccdc877b097f25bd815",
+        "world_engine_connection_guard.py": "1706605cf8b2f89382f1299e12b6022932cd2ea6f3cf2f9ead17236c42d1acaa",
+        "world_engine_permanent_endpoint.py": "6af7891952d6523baccfc69247380608e32706a7d3742c6e147760e5259aadca",
+        "world_engine_startup.py": "5af8a80e50e2c47540b9baa725fcf9ef5b6ce7a95cdaac85754f048d6c9fbadf"
+      },
+      "sha256": "c94b76a1cf8704592655da2955de200dcdd1eb013a0ac4b9aa678595fceeb2b8"
+    },
+    "before": {
+      "file_count": 203,
+      "files": {
+        "INSTALL_PERMANENT_ENDPOINT_V399.py": "aeb50f65d5479927d7d9912184785321235d6a18d3672e70423b74f6bd2cdf79",
+        "INSTALL_PERMANENT_ENDPOINT_V400.py": "dca051a137de386f616ac4eb0511f06727c2443a46e4004ce9139ed599b37945",
+        "VERIFY_PERMANENT_ENDPOINT_V399.py": "dc756ca280f2dd2ce8e5e326e487c586262d478f8062eedc8a6c746ad37a85bd",
+        "VERIFY_PERMANENT_ENDPOINT_V400.py": "bb0adcbb822973d5111cb90253a282ee4b0fd14b3d6bea117e1347118457a22e",
+        "app.py": "65d2cbf3ad1eb82d69cb6476ad55fd86af77eba396c03be038a38d06c932e119",
+        "conftest.py": "58d3b24664b1c34ecef1a9b2c1fce72355f46766fde654e2f28318a9dba26a12",
+        "docs/PLAYER_LIFE_MASTER_CHECKLIST.md": "62a248a89aaa5570a4390ec8660669b4adaad7a437dc4b51e482b6db301cf81e",
+        "docs/checklist_automation.json": "16b10e361f0e67af49bd9db057974b7d2d21a162cb6d41fd0089aea3c8b66e6c",
+        "launcher.py": "d91c62173218094e863486fe70468dba37948d198ddf93c9791bc56b23b904dc",
+        "mcp_server.py": "b89be6386e728536f9b4a16770344a0f177cc9b6b43cf917f9ca7397a920a2e4",
+        "music_player.py": "ab417e1b1cd165611aba03a692edbd63f6db85d4fb923db4198b4b79adf2feaf",
+        "requirements-companion.txt": "6f056d25f0a82dce2917a743b0869cd87480f8f6921845a4f2cba6116976a9d3",
+        "requirements-mcp.txt": "4b2e4c60644110d60ec395c15244d26238442a4bffe900d3754a228c9223bdf4",
+        "requirements-music.txt": "6f056d25f0a82dce2917a743b0869cd87480f8f6921845a4f2cba6116976a9d3",
+        "requirements-optional-narrative.txt": "ac82cae2eb01f291c03db93f9dcd84cd43659e274774258b9233da710eaab0b0",
+        "requirements-optional-v39.txt": "a2bf0fc8dcfca42c2965b53bd22d7af67e36e9b63790f7918ad172d6bba4629f",
+        "requirements.txt": "f574f97910c222d19067141aed5964e1bbccd365b4924c77d426f574d8839ae1",
+        "scripts/audit_player_action_connections.py": "6da4d5a5b65ca61efe9b716c311f1b50bf83d944abbd0d5da1bc2b0591ae946e",
+        "scripts/backup.py": "1269c92652dd298c590213805df1cdcb991eb252ef2a35dcdb63670d7979dc01",
+        "scripts/benchmark_context_capacity_v511_patch2.py": "4a59a7ac5548faaa533261ad95567ea41cdede43895646139618492722efa831",
+        "scripts/benchmark_headless_horizon_v511.py": "3710ec23e154900f5fc145841bec552a14aa243fd29016a3c2aae389e4155f51",
+        "scripts/benchmark_rules.py": "48ec4cbe2c0239e895e0bad5a18c39bef36ff584fc5e8f9a4863352eb7b96c37",
+        "scripts/benchmark_simulation.py": "1f2316965dcedafaf0490f741ae37edd8d0b2434ebd638f3da98a6af69d61414",
+        "scripts/checklist_runner.py": "cf660c51c44c136b809e2a6c24f1846f79e006f1b1a13a00075a8add591fa5a7",
+        "scripts/companion_worker.py": "41982230c0709805ef004ae69ba2376da56486cb2e18d1aa49840fb76fb340a5",
+        "scripts/export_openapi.py": "0c86acf2e08ed1a81b2084c9c1894d87df9f2be7f1ba9e73875c24206c7698b5",
+        "scripts/headless_life_qualification_v540.py": "1d4dd9ff64dd27fc7ec1e8068474312f956abb5d8c3f90082ed1125b425186ce",
+        "scripts/headless_player_v511.py": "6383218db2357f5c907a87ef85854d75d9c2a97cbaf5b3e48d0acb7a93c5a66c",
+        "scripts/live_audio_probe_v511.py": "fcf3642460b3bb67cf423fe7fb1e1184be65ab0c618fd037784e4942194b765a",
+        "scripts/live_tunnel_probe_v511.py": "2686b45b0b3f69fbc745a6fb86c5371de044b714d541f9ac10cac5ec2fbacba7",
+        "scripts/migrate_v1.py": "42d5a7517486f197ba5b1066e81a079e14a00ce6494a32a9aeeabe0d5034e55d",
+        "scripts/narrative_benchmark_aggregate.py": "cf5551f84c47cf97685d5319cf869e8f76d970dd5894c55a51c0068646a8770d",
+        "scripts/narrative_release_audit.py": "fff64fb1bf2ffac0fad61cb9efb8eecf5d576a17ec4d67f7b3a92d942f728594",
+        "scripts/package_v430_bugfix2.py": "ae4a8a422fd40fa2e0ce1010ca17c963a13215b79b9679354c746d6881b6b080",
+        "scripts/package_v450.py": "57acac56522359412c301b6b10c2ebedd85b1aacb970d48d0260c5705b072cb4",
+        "scripts/package_v470.py": "27b64f500a3861467d15cd4f1f1cd26cd1d989e120422fb808bda311a5e3da5e",
+        "scripts/package_v500.py": "d3f24b727c58ca79244638e2e5b4ca263bcca25d2707aaf3ab4b7b9f3091e1d5",
+        "scripts/package_v501.py": "966c4b4f72a33b09bcf0ebe0659a0ed8dd939dd18088c3dbe1d7d270aa997937",
+        "scripts/package_v510.py": "639913c2f31e4ce9e785c356f87823b4b666a8ace5aabceb52a1f49ec2cf5507",
+        "scripts/package_v511.py": "69d3c1fdac72c3771448febf41b5e11b93db9435acf0371181510e3757044a83",
+        "scripts/package_v511_headless_patch1.py": "047141a879e91ff010b8409e8a77bc2eb1e3503b5771a008b55d4cc4c85bfb8f",
+        "scripts/package_v520.py": "0ed913aba4836f93a5500502a9ea921280c8a18d5b0f4211b8a1d6a818778b36",
+        "scripts/package_v530.py": "50b1d7c2096fdd3b50c43f74b102a072bb714d1192248a32dcd6b944aeee44b1",
+        "scripts/package_v531.py": "f7c805ffef13c6ad1dad81081ee891a014b52a5d5e785ff6218710cb33633028",
+        "scripts/package_v532.py": "dbfa706f582007fe750683310a47fd73237af5dd7c0cb2f1761f6da290013f64",
+        "scripts/package_v540.py": "1f9a1555bf8f5db24d49f12bfa9d704e7e92c35f7507cd0fb9273a8046557b0e",
+        "scripts/package_v550.py": "a258f876ba668df74dfb3eb9660bd16ba3e3a1404d982ac825775d712154c3a9",
+        "scripts/package_v560.py": "d1a674a44817730970cf8c087c3f5c3504c5bc27efae000eeaaa3428c84da305",
+        "scripts/package_v570.py": "ce560b82608eaa49ba5b860fdf2d5af7a3576193827772143dc4df401e0d458f",
+        "scripts/profile_backend.py": "cc0b95a5b3fe7e1735aff2a3ec65799b40d823ce185d05a9e00e67c49d724c4b",
+        "scripts/publication_review.py": "d3989b3b65499a6d2e72784ee19627c1a129d21e160118a36574424fff8bd1bc",
+        "scripts/qualify_v570_old_save.py": "32b2ce78e44d8ce5156ba8f27a73938fc25c6369c1748e0a2c47985bb3e3f470",
+        "scripts/release_verify_v402.py": "c9e18d5e8e704a317d498a87d39e06d8d793928c9c1d320d3185f3c2b7cbc056",
+        "scripts/release_verify_v420.py": "40dba04a8d0a31c379493db01980935ec38d3eb7abeb611d9795e2ab36fa319b",
+        "scripts/release_verify_v450.py": "44a64015d4d9a3f7760ead9bc5af2bd8dc599f9fc57b3ebacf47abd3434824ef",
+        "scripts/release_verify_v470.py": "164350bfd8913f0cd6b78bfd735549b638be8bec154144f568ed168674c64259",
+        "scripts/release_verify_v500.py": "167cf6bf726cf8cc2015f7bd5e7c3cdf523ccd9bb482fc68f3da2880c4ad6a91",
+        "scripts/release_verify_v501.py": "adaf15529199e5529f905483b2f2560962ff29aa24f04d69199d404b96a2684c",
+        "scripts/release_verify_v510.py": "faec042427a140806fe48e693b425a2127945cbe08b2dd19d6366fff8ea9016a",
+        "scripts/release_verify_v511.py": "33ea9ddfdebc0676c0a254f12a7585c5aedce8a46b9822192091e509ee7e43a2",
+        "scripts/release_verify_v520.py": "d7eb920998b6686709e81d6a43949ceb5b6590a60782cab89e71a1f62d941526",
+        "scripts/release_verify_v530.py": "fba32577d109ed8ecd08ff409856b57ccaae24f6b4260f78465cc10dbf9ad366",
+        "scripts/release_verify_v531.py": "33b143b1beea4c5abf94cd64dd9086ab98565f8ad3dbe8fdea0d280782e5a14e",
+        "scripts/release_verify_v532.py": "88a3930da70e725bab917db56e387dbfb7e173af0049ed18f233ecf59a7afc0d",
+        "scripts/release_verify_v540.py": "c281c7969a3b911426e4fde3c47574a27469b072217d8e8d3edfda75f358180f",
+        "scripts/release_verify_v550.py": "f4cdb3c42a98871781b46650c35b9c8997578b413aab8a83eddebe9b4c384d09",
+        "scripts/release_verify_v560.py": "51288cf809afa15ceb382a91ad3527acb045e0e6c9f274967a041b9a38b959f0",
+        "scripts/release_verify_v570.py": "01c2ac100e2eb0148ee5facc05064ad7982a07d4c83c8515086295f54ede2748",
+        "scripts/schema_refresh_probe_v532.py": "72bf3875151433b543d8de5f86d4bfb8224391040a3900bec642b2e206319153",
+        "scripts/seed_demo.py": "585b90d58f8a78d924c046fc2ed23f229f4c300ed862a0144eeebf28b1eb7c6d",
+        "scripts/seed_rules_demo.py": "92705a28bea40bac7390c738d0daa194e1a6bcbcb3bf4eb866548352f82b6ede",
+        "scripts/startup_recovery_probe_v531.py": "643471e908920a222515d51fbf22e1cea1433da163f2e19cd3e0441be07e23b8",
+        "scripts/startup_recovery_probe_v532.py": "58e07299e4a5beb4eb6b7a1a16dd5b7971844124ad6fa71a2fa8ea9f3e1499a2",
+        "scripts/static_openapi_surface_audit.py": "a1b791050cdf5f705c92d494043d53fd318acd613209cff1120048592c0098f4",
+        "tests/test_bootstrap_failure_classification.py": "2476d0b5c915598a7f63cb938d62fadee898a38b0948b81d4fdc48e136fea6ce",
+        "tests/test_civic_levy_namespace.py": "0890b98a56c1d3bf4fe7816929a5f06eb01d4013c7c10526a4b1e6d0cf932d1b",
+        "tests/test_companion_autonomy_integration.py": "46dd60c41867c4b2a66efbaf94f66263507c02c5e0deb0518489a9aa5d8dc0bd",
+        "tests/test_custom_setting_bootstrap.py": "af12db1c7c1f0be031ee68b5233808c77bf0bc99ee8fd36f0e23ac1977037b07",
+        "tests/test_major_02_06_completion.py": "be1b49b590272f2296882e6de95976e84145af12d7814bdd5e4b79e4132955d5",
+        "tests/test_major_system_base_connections.py": "4f014edec61b9adce26d49b3ec92b208aa3765c3516c054581a3b47fee2d0a46",
+        "tests/test_major_system_route_projection.py": "3da2c82a525532c412a621d8e815dbf74e1c85db5084ae5a8455286443d17121",
+        "tests/test_major_warfare_connection.py": "07158e6401456983fbf776896eb90815eab75a4b5c093841827227c133c53ed0",
+        "tests/test_organization_office_consent.py": "02f939b5fd3cc4993c86bbae46179d28c5c4e3ec38f234a87f3149b23f46ca29",
+        "tests/test_setting_rules_setup_integration.py": "f312bc4dc2811eb530f2eba33079dbd8836d37e31f90f15394aa57fec5bfaa9b",
+        "tests/test_v430_confidentiality.py": "8e1213161e1aa4fdd9b60fc4fa642be137e8506b370be2859f7eaa27b7f8bc4a",
+        "tests/test_v540_save_slots.py": "c460ea342dbb09fcd4753975b5bd592e33a64350390afaf2973b570d3dbe8710",
+        "world_engine/__init__.py": "910227cb339fe80329a726295db1ce2c63cde802d94e63de900d656c16aaff57",
+        "world_engine/action_contracts.py": "48b0921998bf76520d5e4e514800b4aa9be940fd1035448c2ff3352274d934d7",
+        "world_engine/action_errors.py": "9e79ed841d1bdb4793ec34dd8c9dc4f48bf48a416d6206aa0e5df9eac1812e92",
+        "world_engine/action_proposals.py": "d5df5392c447cef63a396518ef09e3beff30ffbf39d8e9552d1cc7ffbb4939d9",
+        "world_engine/action_references.py": "e8e2c8792216d1e8f43cd806ab73e2dc7f55a37009ef0ba26e17db75e40d2072",
+        "world_engine/action_time.py": "95b0bc77071fea9e876d4937e92c4f0020d56b3b1f9b36b594d40ffc9eddb6f6",
+        "world_engine/activities.py": "d42e730857794f655e0c38cee1fa23a0977ed420e4fe478876b39a24307c045b",
+        "world_engine/agency.py": "f1eb0c884e4f22bc5c0bcb96fbde32b83eac6288e704ae7bc034698b92f18db7",
+        "world_engine/authoring.py": "07efe1fff1b34282445ebacf078bc6275aa96f61059ff7cc9c3aae72552b0be8",
+        "world_engine/business_setup.py": "90467b8a380b2aae536e50dfc4c7c232c6081c784970e321464fbfd63e63183e",
+        "world_engine/business_supply_discovery.py": "77d253cf82fd35043ddcecd6b90b3e1791f87305c78609ed3cb61748931b73dc",
+        "world_engine/capability_catalog_delivery.py": "0e3e52e2a535c3c9a23e823f1f205ea2c726b3857e4da81b233ce828577d4d47",
+        "world_engine/civilization.py": "f05e8bface1ac6547283c4b01b2b547655de4d4d3085fb5ac302323282255c48",
+        "world_engine/civilization_adapters.py": "0ec592bddb3cc6def64ac9109da7d0db47efc9d63e39f5b806d1f7d4ee9bf54b",
+        "world_engine/civilization_culture.py": "aefed92872806ceaabb602fe3c48b2919e5115d4ab55a40e4bccf4e5d5e2b61f",
+        "world_engine/civilization_defaults.py": "f7424373fe6665750e50a461e3b53541e9dc71efaf26410c68a25772e13ffb9e",
+        "world_engine/civilization_development.py": "6912b1bdaf19e7b7c6bb0ff8edcbe8a334ba473c06685a45c32bcedcf14c6e86",
+        "world_engine/civilization_economy.py": "c45e3d912f71433294668f9afd2d877a62f8d02ee5336893bf21f165e8e3a9ae",
+        "world_engine/civilization_expansion.py": "c6e2dc6609b39b16bdcb16d53a68f3035966178a1b2965ebbab01d5308603a50",
+        "world_engine/civilization_infrastructure.py": "bca671694a3193f0cfe94153c65457f7b3caeda185356370c81901234aae557d",
+        "world_engine/civilization_polities.py": "6c5cc19c0ad0a1927d3005c949eb27d2ba3ef04058a016ab402ec2c2d6f1d2df",
+        "world_engine/civilization_society.py": "ba9cb878e01f9f7e242006796a29c9055aa4636c43d9ed26dbd06cae823a248d",
+        "world_engine/companion.py": "c1e70569f4d913aa772122dc7b297a09710ddbb772dea046805395e0bc8302dd",
+        "world_engine/construction.py": "cd963c94d1641a1582fa346607892955800b60e358c39f894d878b50e511c48b",
+        "world_engine/context/__init__.py": "36e56dc7230c0fe4dbdaf706e2171dde49a18249203a184613c4352d5d2c579d",
+        "world_engine/context/authorization.py": "8968b335d11448e2e8d7b49c52335cff727e45559cd5ed65b6a74c3096da4609",
+        "world_engine/context/models.py": "a5a16210172235382ef698da9d382ae3ca814e2a73f4f75454aba53c95cc6347",
+        "world_engine/context/scoring.py": "126c81fbccb42b277165e590ca1a6458ede8991f77db2e6535f60b68bd1bfc47",
+        "world_engine/crop_lifecycle.py": "4201d38bdb91929e7275cd2750c09cb19836a63f9d4f5b51b5713befd804c8f0",
+        "world_engine/desktop.py": "fd8ab883320163d746c948752105de7cb530089682061e3dc1f2e3bf2c727a76",
+        "world_engine/economy.py": "528c1f726f519cecd95461fbb1a824cc48e029082613222e51619972cf8566ca",
+        "world_engine/engine.py": "85072212e265a2a90de092ae5b62bb15e29f78ad930eaa208d158778accee185",
+        "world_engine/environment.py": "5a0a58f581b65aeef6423c2dd0e211fe0545f4ec6bed5302818ba7d542633fb0",
+        "world_engine/equipment.py": "e3f0673e35021f7279d1a526755ddb2eba0c96ce203987a7da3811ae57e88b0c",
+        "world_engine/equipment_maintenance.py": "588fbcefcd469407764c83d182fa9ef0b48f9f94edbf514a980986171d5cf03a",
+        "world_engine/generated_military_policy.py": "f16472e4b3f91f32a5baedae90fb4620ddb4ec3212702000f080cce10826774f",
+        "world_engine/incidents.py": "5bb4a4c8dea1e5e3d6251a0d0eae2d9527039ae6e7d52bc9fcbcb9d37dff9381",
+        "world_engine/institution_mission_setup.py": "f05c18a03aa0325cdab398277324714c414a5f7f54f5f5d52e508e5042ff5ed5",
+        "world_engine/institutions.py": "2c63487c1e4585f3cb4274fe5b71f502032ef1bd873bcbd2e21644934f1a82db",
+        "world_engine/item_constraints.py": "f68f4ee296836f160aa2b3e2e8804151a41a77ec91de0417ebdd4a003c6b115c",
+        "world_engine/item_defaults.py": "641f5ffe220e17224eb3c2706e73cc55b69c66f4b3c9e8bf138466dbc878e30f",
+        "world_engine/item_logistics.py": "19cf654f17ab7cc1bc17130afc84c4f2ff8b9f3840504ec19ca73a8757317f78",
+        "world_engine/item_maintenance_policies.py": "5c73fd7e96af17c2891189ff7ab51f67bf81259f4c63c8939e81ed48d462ea93",
+        "world_engine/item_management.py": "35903f8ad4a24efa7975e4fefb24150484ceed8fee59c45b9a61cd8829920796",
+        "world_engine/item_policies.py": "494c846ecbc6721411188b868c222ead00253b780d449d45931c9964ca22014c",
+        "world_engine/item_strategy.py": "93fb316db4dff1bd8bd66aa8f8829f144e1f34220417a4ee319dae28645bc80e",
+        "world_engine/justice.py": "a591b42c2d11abf646ffdfead448ff8548ac70994e95d05a5a3317496f019071",
+        "world_engine/knowledge_transfer.py": "47ce83b0a9303e11c12b2d00ce330bc96a923be39ba927c8ddf81de86e0794bc",
+        "world_engine/legacy_life_action_providers.py": "24eaf9c9c70c9365ab3d277779dba0d2ee5dcf601fc02daab5ea095d67462589",
+        "world_engine/life_calendar.py": "95b06ef570045228cb6addff987b710bf8ed46b68d99b5531dd44cbd6a647a6c",
+        "world_engine/living_defaults.py": "4e56cd5c670e8c2752f4b5ce6eb0c45beb0710d8a893320ee0432dafeaa2de6e",
+        "world_engine/mechanism_event_policy.py": "38e34f1c2333fd1a3c24931231452f9c70761129e1b92c33c3b46e7effd7747f",
+        "world_engine/mechanism_execution_policy.py": "717b1166dd1237aa04c34451bf88caed1e1b0c03a7d89be226b1a5daa5e7d13d",
+        "world_engine/mechanisms.py": "c65e895f523366291be470669e79f515013667854a3e2e0d861b2fa78c3fa700",
+        "world_engine/mission_progression_rewards.py": "0a25d5f258b8730de88f407fe3326cb2b5784501c2b9d0974dcbd3e0b5f48821",
+        "world_engine/music.py": "6b5eb5d71efc04533616935fc5b86c2de19ef3f3702912485b73288e80d8d796",
+        "world_engine/narrative.py": "090d1f3f3083b076ea1698bf42aaa0ac5e16a700f59e96fbc3cc7dc8d8b23261",
+        "world_engine/npc_combat.py": "5bfd0fd8447806532f71cea5bdb2556a44858cf67213110fcd4e386028f74ada",
+        "world_engine/npc_life.py": "9464d219fcbc72f583334250fb06b086a71a1fc9cbbd6c8d679781ce67a0a9e9",
+        "world_engine/observations.py": "0431f640767473389c5fc4a1c959e327a99f52895655f0d20d00415c2ea7aa09",
+        "world_engine/openapi_compat.py": "984627b0c6bdc8af79f140bcfba47559470970df997d28f09fe3e720c79c097e",
+        "world_engine/organization_office_authoring.py": "cb1647563c8ae819e98303265be3095630969a8ba35339fbb8e1d9ac6bc9857c",
+        "world_engine/organization_offices.py": "f56d866eb87eae2901c5aab1957183e0103afd5714742f73645bcca0679efdf2",
+        "world_engine/organizations.py": "26fd71c8f76f50333224846079cc41a5f5cb0bfe26d43d3ab846399a686ae1d4",
+        "world_engine/pbem.py": "c5a4d3d976541f16c0b782012d9a64e9166e2083a2622bc36d1cc8c8f1154b54",
+        "world_engine/player_advancement.py": "1f2b58c077cefd12bb9eb5a70195025a0775862661d13b14a5f9b11e161d2e7d",
+        "world_engine/player_business.py": "fa5a8175c5954224167152d1a7efacb6ecfaee36264594a0cca6c54072c6b166",
+        "world_engine/player_checks.py": "fdeb5feff46ec4dd3236a68f95ca9880cfa61c581fbedee4787262c2d877d7c0",
+        "world_engine/player_companions.py": "e91680466fa6f8b4eb9e4598fd410d7b3e4aba4d422833b95b00ea19e68404e8",
+        "world_engine/player_construction.py": "48dcd473f982f57971ff6eb90e56ebedd2020d90e7153276e124de6cbb8bc21d",
+        "world_engine/player_crafting.py": "1db2d8e6fb9311de760f055863c2e51d26c83c5641962ceef10d2b2b8a35a3c4",
+        "world_engine/player_discovery.py": "6b80136b5c765f429aaadf9a055923e9ea600ea9518b4b64a59482b7df25dfce",
+        "world_engine/player_farming.py": "554abe4c85a384673a8203cacef52d0d13bf508aa196888a6eea31947a2e34ba",
+        "world_engine/player_housing.py": "8172e8d7ba3a331858cc53d340c2ed79b06bec5f07f2be1fd72b5bfb599eee9d",
+        "world_engine/player_interactions.py": "bdcd0774edbe9721f36f2281919c988d10358a7d0305dfbb79dc6cb31ae45517",
+        "world_engine/player_jobs.py": "91e693ebdfa9f4d8b74546a3ab4bd5d68cc994a1da29457e02c1166344621c5c",
+        "world_engine/player_justice.py": "d3f946088a646ce724bb8984d4ba75e866a49c5d491958bb59da06151f7b001a",
+        "world_engine/player_knowledge.py": "910eab1efa606c9651f413a83854808000fc658d62fd07781a1e8aa4a33044f1",
+        "world_engine/player_organization_civics.py": "29e704124facca894c522c3bdb9d93be2de3092d321c5402b2242813b69c617d",
+        "world_engine/player_organization_warfare.py": "532bc5f961a3d7a9013178d93a017409ee2079840a541dc56bd5ff0190717bbb",
+        "world_engine/player_organizations.py": "e5a3c2480bec4b63aeb8f9c1239fcfc6f6b48a66a43b633ea928176144619e4e",
+        "world_engine/player_possessions.py": "0ac635148562ac2b46cea261d742891db61b4a29d7db65b7f8d42b4a0b7ec14f",
+        "world_engine/player_social.py": "73765e4505325ff85a61ece4b0317812bab8766c7d471bbd073d765cc57d9814",
+        "world_engine/player_survival.py": "97adc0d365808f7c92ce2b82e3feec02276c37f5a98c350fd26e3a800dc54681",
+        "world_engine/player_wilderness.py": "c657db3fc398897b7a438ff1e6fb77aefed9d135664ef82ce5e7f15fb9bad7d4",
+        "world_engine/politics.py": "b806818fdd01f0a9edcea8fc4af5820edb26267f698b25945722c98a7af40a8b",
+        "world_engine/population.py": "6872bcf48676484ed6add0289d48c22fe24eca36aae06191c4a602e9512f8260",
+        "world_engine/procedural.py": "e57cc332c17e77ec43c42639eae302c0c8aa2f68d57bc5ce0291a014cf112f0f",
+        "world_engine/process_guard.py": "83e118375c721e5f6c6e1264d8a2a5667811cef556f6171f8b4bd966a7e5fda2",
+        "world_engine/public_action_providers.py": "7a0592a4d5de06fc3a97fc45f6108c321f46eeb13eace95a0360b0011695db7d",
+        "world_engine/public_action_registry.py": "bb097c6ae0a04442fff2e0542c65cc7378d81c2ce6cc5ab52bff13b2f2e875f0",
+        "world_engine/public_infrastructure.py": "c02bfa446e92a765d42f2dfb30230b482b7bee39c4e60a8ff8dbe09fd89d4841",
+        "world_engine/public_institutions.py": "2986c0450842d3feb780092467cd5dcb14fffe601fd092c976a2a1ed5566e577",
+        "world_engine/public_projection.py": "6bd2c680c0c58d6032127c66b41c55c7c7f0957f2f8efdffa3a25113221f6a36",
+        "world_engine/public_turn_contract.py": "f1b7fc33b03aa4b6bac35aac869f5672dfd7abec334361f46ced6610543b356f",
+        "world_engine/public_visibility.py": "465402619eedd6ab9af83a0c3b208b134df0d0be8e230d7c1ef50383804aca50",
+        "world_engine/quests.py": "21b2a8e3ba47db591200808e32ce95c93a30c0b8247924defa9a022792e05aca",
+        "world_engine/rules.py": "158b693405628b0fae0821b33780cb75c09f697ca687fcac920dbb6300a749a6",
+        "world_engine/save_slots.py": "2c4cc3737e58a317994608c60b1c95cec8876e36eeb4a11de8c3c9f3241a0c58",
+        "world_engine/scene_details.py": "1e890e85628aa5b0e462bcf3c5626a7733f68008078249608c6894df88f5fc93",
+        "world_engine/setting_rules_setup.py": "d239304b383b4f47464cff0ff454b168280ba1c3887fa09887077a6a0fa3683e",
+        "world_engine/settlement_planning.py": "20a762e2b95fbe75890d0c0526c96e923253a190bb9d89b8c5df9652fc89ad58",
+        "world_engine/simulation.py": "9c20b69f500b9f96fefccffc0e764f6ca512496ae0d12f019dde620abc470925",
+        "world_engine/spatial.py": "f93a40d1c2b83a960b6ff0e098ab5c5b123251b51062a47c118f999f654eac15",
+        "world_engine/sqlite_guard.py": "021dd57a3baa332b22a4ab73d9af110276517e35d29d5d7bca0bf1136c9deb6d",
+        "world_engine/sqlite_runtime.py": "bbaaac3f18e7ab2177b9783f9ca14dc21eb29e9809c73c5562131148fe46037b",
+        "world_engine/survival_defaults.py": "ad2f59178cbe4bf439a1283d8ee97941e8dc7a355d80f5e451e6928ca585442b",
+        "world_engine/training.py": "ce0890871b2b6751f59f2cdab0f46d62f1b3378be91ecf1d79b3a3f31edf29b0",
+        "world_engine/turn_policy.py": "4dfc650f4d0dd75e8f052a2df9989eb89354aa375081860f1f1f873176b74bab",
+        "world_engine/turn_router.py": "3b7a4962a7a972fe44d25ec8eb2b37f6608bb3d4de80550061a77e05083e21a3",
+        "world_engine/world_layers.py": "a76f3cd95083f81a403a83ac5f094803457ee9fff9054a64011d21743487131a",
+        "world_engine/world_systems.py": "329b2515cb57a40eea84d9b679e1d98b0b2aacb4904ee11c1dd6c3eda5714968",
+        "world_engine_autostart.py": "42ca52f25730ce00303b2ed71ddf989a9191ed0fed841bc09af565970bd0c6c4",
+        "world_engine_companion.py": "925135114929606e74df7fbcd707380de6af1abe8d30dccdc877b097f25bd815",
+        "world_engine_connection_guard.py": "1706605cf8b2f89382f1299e12b6022932cd2ea6f3cf2f9ead17236c42d1acaa",
+        "world_engine_permanent_endpoint.py": "6af7891952d6523baccfc69247380608e32706a7d3742c6e147760e5259aadca",
+        "world_engine_startup.py": "5af8a80e50e2c47540b9baa725fcf9ef5b6ce7a95cdaac85754f048d6c9fbadf"
+      },
+      "sha256": "c94b76a1cf8704592655da2955de200dcdd1eb013a0ac4b9aa678595fceeb2b8"
+    },
+    "changed_during_run": false
+  },
+  "test_units": [
+    {
+      "command": [
+        "C:\\Users\\tombl\\Documents\\Codex\\2026-08-30\\we-a\\work\\World-Engine\\.venv\\Scripts\\python.exe",
+        "-m",
+        "pytest",
+        "-q",
+        "--junitxml",
+        "C:\\Users\\tombl\\Documents\\Codex\\2026-08-30\\we-a\\work\\World-Engine\\reports\\major_integration_qualification_2026_09_16_fixed\\unit-001.junit.xml",
+        "--basetemp",
+        "C:\\Users\\tombl\\AppData\\Local\\Temp\\checklist-unit-001-zd1sxr8k\\pytest",
+        "tests/test_bootstrap_failure_classification.py"
+      ],
+      "command_text": "C:\\Users\\tombl\\Documents\\Codex\\2026-08-30\\we-a\\work\\World-Engine\\.venv\\Scripts\\python.exe -m pytest -q --junitxml C:\\Users\\tombl\\Documents\\Codex\\2026-08-30\\we-a\\work\\World-Engine\\reports\\major_integration_qualification_2026_09_16_fixed\\unit-001.junit.xml --basetemp C:\\Users\\tombl\\AppData\\Local\\Temp\\checklist-unit-001-zd1sxr8k\\pytest tests/test_bootstrap_failure_classification.py",
+      "counts": {
+        "errors": 0,
+        "failures": 0,
+        "passed": 6,
+        "skipped": 0,
+        "total": 6
+      },
+      "failed_testcases": [],
+      "finished_at": "2026-09-16T02:21:49.633248Z",
+      "groups": [
+        "major-integration"
+      ],
+      "id": "unit-001",
+      "infrastructure": [],
+      "junit": "unit-001.junit.xml",
+      "log": "unit-001.log",
+      "returncode": 0,
+      "selectors": [
+        "tests/test_bootstrap_failure_classification.py"
+      ],
+      "skipped_testcases": [],
+      "started_at": "2026-09-16T02:21:25.059283Z",
+      "status": "PASS",
+      "test_file": "tests/test_bootstrap_failure_classification.py",
+      "timed_out": false
+    },
+    {
+      "command": [
+        "C:\\Users\\tombl\\Documents\\Codex\\2026-08-30\\we-a\\work\\World-Engine\\.venv\\Scripts\\python.exe",
+        "-m",
+        "pytest",
+        "-q",
+        "--junitxml",
+        "C:\\Users\\tombl\\Documents\\Codex\\2026-08-30\\we-a\\work\\World-Engine\\reports\\major_integration_qualification_2026_09_16_fixed\\unit-002.junit.xml",
+        "--basetemp",
+        "C:\\Users\\tombl\\AppData\\Local\\Temp\\checklist-unit-002-py637v5_\\pytest",
+        "tests/test_civic_levy_namespace.py"
+      ],
+      "command_text": "C:\\Users\\tombl\\Documents\\Codex\\2026-08-30\\we-a\\work\\World-Engine\\.venv\\Scripts\\python.exe -m pytest -q --junitxml C:\\Users\\tombl\\Documents\\Codex\\2026-08-30\\we-a\\work\\World-Engine\\reports\\major_integration_qualification_2026_09_16_fixed\\unit-002.junit.xml --basetemp C:\\Users\\tombl\\AppData\\Local\\Temp\\checklist-unit-002-py637v5_\\pytest tests/test_civic_levy_namespace.py",
+      "counts": {
+        "errors": 0,
+        "failures": 0,
+        "passed": 2,
+        "skipped": 0,
+        "total": 2
+      },
+      "failed_testcases": [],
+      "finished_at": "2026-09-16T02:21:28.165473Z",
+      "groups": [
+        "major-integration"
+      ],
+      "id": "unit-002",
+      "infrastructure": [],
+      "junit": "unit-002.junit.xml",
+      "log": "unit-002.log",
+      "returncode": 0,
+      "selectors": [
+        "tests/test_civic_levy_namespace.py"
+      ],
+      "skipped_testcases": [],
+      "started_at": "2026-09-16T02:21:25.065221Z",
+      "status": "PASS",
+      "test_file": "tests/test_civic_levy_namespace.py",
+      "timed_out": false
+    },
+    {
+      "command": [
+        "C:\\Users\\tombl\\Documents\\Codex\\2026-08-30\\we-a\\work\\World-Engine\\.venv\\Scripts\\python.exe",
+        "-m",
+        "pytest",
+        "-q",
+        "--junitxml",
+        "C:\\Users\\tombl\\Documents\\Codex\\2026-08-30\\we-a\\work\\World-Engine\\reports\\major_integration_qualification_2026_09_16_fixed\\unit-003.junit.xml",
+        "--basetemp",
+        "C:\\Users\\tombl\\AppData\\Local\\Temp\\checklist-unit-003-iasglp_9\\pytest",
+        "tests/test_companion_autonomy_integration.py"
+      ],
+      "command_text": "C:\\Users\\tombl\\Documents\\Codex\\2026-08-30\\we-a\\work\\World-Engine\\.venv\\Scripts\\python.exe -m pytest -q --junitxml C:\\Users\\tombl\\Documents\\Codex\\2026-08-30\\we-a\\work\\World-Engine\\reports\\major_integration_qualification_2026_09_16_fixed\\unit-003.junit.xml --basetemp C:\\Users\\tombl\\AppData\\Local\\Temp\\checklist-unit-003-iasglp_9\\pytest tests/test_companion_autonomy_integration.py",
+      "counts": {
+        "errors": 0,
+        "failures": 0,
+        "passed": 1,
+        "skipped": 0,
+        "total": 1
+      },
+      "failed_testcases": [],
+      "finished_at": "2026-09-16T02:22:09.284528Z",
+      "groups": [
+        "major-integration"
+      ],
+      "id": "unit-003",
+      "infrastructure": [],
+      "junit": "unit-003.junit.xml",
+      "log": "unit-003.log",
+      "returncode": 0,
+      "selectors": [
+        "tests/test_companion_autonomy_integration.py"
+      ],
+      "skipped_testcases": [],
+      "started_at": "2026-09-16T02:21:25.065339Z",
+      "status": "PASS",
+      "test_file": "tests/test_companion_autonomy_integration.py",
+      "timed_out": false
+    },
+    {
+      "command": [
+        "C:\\Users\\tombl\\Documents\\Codex\\2026-08-30\\we-a\\work\\World-Engine\\.venv\\Scripts\\python.exe",
+        "-m",
+        "pytest",
+        "-q",
+        "--junitxml",
+        "C:\\Users\\tombl\\Documents\\Codex\\2026-08-30\\we-a\\work\\World-Engine\\reports\\major_integration_qualification_2026_09_16_fixed\\unit-004.junit.xml",
+        "--basetemp",
+        "C:\\Users\\tombl\\AppData\\Local\\Temp\\checklist-unit-004-inkcmasm\\pytest",
+        "tests/test_custom_setting_bootstrap.py"
+      ],
+      "command_text": "C:\\Users\\tombl\\Documents\\Codex\\2026-08-30\\we-a\\work\\World-Engine\\.venv\\Scripts\\python.exe -m pytest -q --junitxml C:\\Users\\tombl\\Documents\\Codex\\2026-08-30\\we-a\\work\\World-Engine\\reports\\major_integration_qualification_2026_09_16_fixed\\unit-004.junit.xml --basetemp C:\\Users\\tombl\\AppData\\Local\\Temp\\checklist-unit-004-inkcmasm\\pytest tests/test_custom_setting_bootstrap.py",
+      "counts": {
+        "errors": 0,
+        "failures": 0,
+        "passed": 5,
+        "skipped": 0,
+        "total": 5
+      },
+      "failed_testcases": [],
+      "finished_at": "2026-09-16T02:22:09.605940Z",
+      "groups": [
+        "major-integration"
+      ],
+      "id": "unit-004",
+      "infrastructure": [],
+      "junit": "unit-004.junit.xml",
+      "log": "unit-004.log",
+      "returncode": 0,
+      "selectors": [
+        "tests/test_custom_setting_bootstrap.py"
+      ],
+      "skipped_testcases": [],
+      "started_at": "2026-09-16T02:21:28.166953Z",
+      "status": "PASS",
+      "test_file": "tests/test_custom_setting_bootstrap.py",
+      "timed_out": false
+    },
+    {
+      "command": [
+        "C:\\Users\\tombl\\Documents\\Codex\\2026-08-30\\we-a\\work\\World-Engine\\.venv\\Scripts\\python.exe",
+        "-m",
+        "pytest",
+        "-q",
+        "--junitxml",
+        "C:\\Users\\tombl\\Documents\\Codex\\2026-08-30\\we-a\\work\\World-Engine\\reports\\major_integration_qualification_2026_09_16_fixed\\unit-005.junit.xml",
+        "--basetemp",
+        "C:\\Users\\tombl\\AppData\\Local\\Temp\\checklist-unit-005-tsqmkxs1\\pytest",
+        "tests/test_major_02_06_completion.py"
+      ],
+      "command_text": "C:\\Users\\tombl\\Documents\\Codex\\2026-08-30\\we-a\\work\\World-Engine\\.venv\\Scripts\\python.exe -m pytest -q --junitxml C:\\Users\\tombl\\Documents\\Codex\\2026-08-30\\we-a\\work\\World-Engine\\reports\\major_integration_qualification_2026_09_16_fixed\\unit-005.junit.xml --basetemp C:\\Users\\tombl\\AppData\\Local\\Temp\\checklist-unit-005-tsqmkxs1\\pytest tests/test_major_02_06_completion.py",
+      "counts": {
+        "errors": 0,
+        "failures": 0,
+        "passed": 3,
+        "skipped": 0,
+        "total": 3
+      },
+      "failed_testcases": [],
+      "finished_at": "2026-09-16T02:22:25.959077Z",
+      "groups": [
+        "major-integration"
+      ],
+      "id": "unit-005",
+      "infrastructure": [],
+      "junit": "unit-005.junit.xml",
+      "log": "unit-005.log",
+      "returncode": 0,
+      "selectors": [
+        "tests/test_major_02_06_completion.py"
+      ],
+      "skipped_testcases": [],
+      "started_at": "2026-09-16T02:21:49.634695Z",
+      "status": "PASS",
+      "test_file": "tests/test_major_02_06_completion.py",
+      "timed_out": false
+    },
+    {
+      "command": [
+        "C:\\Users\\tombl\\Documents\\Codex\\2026-08-30\\we-a\\work\\World-Engine\\.venv\\Scripts\\python.exe",
+        "-m",
+        "pytest",
+        "-q",
+        "--junitxml",
+        "C:\\Users\\tombl\\Documents\\Codex\\2026-08-30\\we-a\\work\\World-Engine\\reports\\major_integration_qualification_2026_09_16_fixed\\unit-006.junit.xml",
+        "--basetemp",
+        "C:\\Users\\tombl\\AppData\\Local\\Temp\\checklist-unit-006-v9x2qsur\\pytest",
+        "tests/test_major_system_base_connections.py"
+      ],
+      "command_text": "C:\\Users\\tombl\\Documents\\Codex\\2026-08-30\\we-a\\work\\World-Engine\\.venv\\Scripts\\python.exe -m pytest -q --junitxml C:\\Users\\tombl\\Documents\\Codex\\2026-08-30\\we-a\\work\\World-Engine\\reports\\major_integration_qualification_2026_09_16_fixed\\unit-006.junit.xml --basetemp C:\\Users\\tombl\\AppData\\Local\\Temp\\checklist-unit-006-v9x2qsur\\pytest tests/test_major_system_base_connections.py",
+      "counts": {
+        "errors": 0,
+        "failures": 0,
+        "passed": 8,
+        "skipped": 0,
+        "total": 8
+      },
+      "failed_testcases": [],
+      "finished_at": "2026-09-16T02:22:25.685805Z",
+      "groups": [
+        "major-integration"
+      ],
+      "id": "unit-006",
+      "infrastructure": [],
+      "junit": "unit-006.junit.xml",
+      "log": "unit-006.log",
+      "returncode": 0,
+      "selectors": [
+        "tests/test_major_system_base_connections.py"
+      ],
+      "skipped_testcases": [],
+      "started_at": "2026-09-16T02:22:09.285597Z",
+      "status": "PASS",
+      "test_file": "tests/test_major_system_base_connections.py",
+      "timed_out": false
+    },
+    {
+      "command": [
+        "C:\\Users\\tombl\\Documents\\Codex\\2026-08-30\\we-a\\work\\World-Engine\\.venv\\Scripts\\python.exe",
+        "-m",
+        "pytest",
+        "-q",
+        "--junitxml",
+        "C:\\Users\\tombl\\Documents\\Codex\\2026-08-30\\we-a\\work\\World-Engine\\reports\\major_integration_qualification_2026_09_16_fixed\\unit-007.junit.xml",
+        "--basetemp",
+        "C:\\Users\\tombl\\AppData\\Local\\Temp\\checklist-unit-007-9v005m59\\pytest",
+        "tests/test_major_system_route_projection.py"
+      ],
+      "command_text": "C:\\Users\\tombl\\Documents\\Codex\\2026-08-30\\we-a\\work\\World-Engine\\.venv\\Scripts\\python.exe -m pytest -q --junitxml C:\\Users\\tombl\\Documents\\Codex\\2026-08-30\\we-a\\work\\World-Engine\\reports\\major_integration_qualification_2026_09_16_fixed\\unit-007.junit.xml --basetemp C:\\Users\\tombl\\AppData\\Local\\Temp\\checklist-unit-007-9v005m59\\pytest tests/test_major_system_route_projection.py",
+      "counts": {
+        "errors": 0,
+        "failures": 0,
+        "passed": 3,
+        "skipped": 0,
+        "total": 3
+      },
+      "failed_testcases": [],
+      "finished_at": "2026-09-16T02:22:12.362455Z",
+      "groups": [
+        "major-integration"
+      ],
+      "id": "unit-007",
+      "infrastructure": [],
+      "junit": "unit-007.junit.xml",
+      "log": "unit-007.log",
+      "returncode": 0,
+      "selectors": [
+        "tests/test_major_system_route_projection.py"
+      ],
+      "skipped_testcases": [],
+      "started_at": "2026-09-16T02:22:09.606960Z",
+      "status": "PASS",
+      "test_file": "tests/test_major_system_route_projection.py",
+      "timed_out": false
+    },
+    {
+      "command": [
+        "C:\\Users\\tombl\\Documents\\Codex\\2026-08-30\\we-a\\work\\World-Engine\\.venv\\Scripts\\python.exe",
+        "-m",
+        "pytest",
+        "-q",
+        "--junitxml",
+        "C:\\Users\\tombl\\Documents\\Codex\\2026-08-30\\we-a\\work\\World-Engine\\reports\\major_integration_qualification_2026_09_16_fixed\\unit-008.junit.xml",
+        "--basetemp",
+        "C:\\Users\\tombl\\AppData\\Local\\Temp\\checklist-unit-008-mod72pn8\\pytest",
+        "tests/test_major_warfare_connection.py"
+      ],
+      "command_text": "C:\\Users\\tombl\\Documents\\Codex\\2026-08-30\\we-a\\work\\World-Engine\\.venv\\Scripts\\python.exe -m pytest -q --junitxml C:\\Users\\tombl\\Documents\\Codex\\2026-08-30\\we-a\\work\\World-Engine\\reports\\major_integration_qualification_2026_09_16_fixed\\unit-008.junit.xml --basetemp C:\\Users\\tombl\\AppData\\Local\\Temp\\checklist-unit-008-mod72pn8\\pytest tests/test_major_warfare_connection.py",
+      "counts": {
+        "errors": 0,
+        "failures": 0,
+        "passed": 1,
+        "skipped": 0,
+        "total": 1
+      },
+      "failed_testcases": [],
+      "finished_at": "2026-09-16T02:22:27.010040Z",
+      "groups": [
+        "major-integration"
+      ],
+      "id": "unit-008",
+      "infrastructure": [],
+      "junit": "unit-008.junit.xml",
+      "log": "unit-008.log",
+      "returncode": 0,
+      "selectors": [
+        "tests/test_major_warfare_connection.py"
+      ],
+      "skipped_testcases": [],
+      "started_at": "2026-09-16T02:22:12.363396Z",
+      "status": "PASS",
+      "test_file": "tests/test_major_warfare_connection.py",
+      "timed_out": false
+    },
+    {
+      "command": [
+        "C:\\Users\\tombl\\Documents\\Codex\\2026-08-30\\we-a\\work\\World-Engine\\.venv\\Scripts\\python.exe",
+        "-m",
+        "pytest",
+        "-q",
+        "--junitxml",
+        "C:\\Users\\tombl\\Documents\\Codex\\2026-08-30\\we-a\\work\\World-Engine\\reports\\major_integration_qualification_2026_09_16_fixed\\unit-009.junit.xml",
+        "--basetemp",
+        "C:\\Users\\tombl\\AppData\\Local\\Temp\\checklist-unit-009-c6a37sm5\\pytest",
+        "tests/test_organization_office_consent.py"
+      ],
+      "command_text": "C:\\Users\\tombl\\Documents\\Codex\\2026-08-30\\we-a\\work\\World-Engine\\.venv\\Scripts\\python.exe -m pytest -q --junitxml C:\\Users\\tombl\\Documents\\Codex\\2026-08-30\\we-a\\work\\World-Engine\\reports\\major_integration_qualification_2026_09_16_fixed\\unit-009.junit.xml --basetemp C:\\Users\\tombl\\AppData\\Local\\Temp\\checklist-unit-009-c6a37sm5\\pytest tests/test_organization_office_consent.py",
+      "counts": {
+        "errors": 0,
+        "failures": 0,
+        "passed": 1,
+        "skipped": 0,
+        "total": 1
+      },
+      "failed_testcases": [],
+      "finished_at": "2026-09-16T02:22:31.559321Z",
+      "groups": [
+        "major-integration"
+      ],
+      "id": "unit-009",
+      "infrastructure": [],
+      "junit": "unit-009.junit.xml",
+      "log": "unit-009.log",
+      "returncode": 0,
+      "selectors": [
+        "tests/test_organization_office_consent.py"
+      ],
+      "skipped_testcases": [],
+      "started_at": "2026-09-16T02:22:25.686781Z",
+      "status": "PASS",
+      "test_file": "tests/test_organization_office_consent.py",
+      "timed_out": false
+    },
+    {
+      "command": [
+        "C:\\Users\\tombl\\Documents\\Codex\\2026-08-30\\we-a\\work\\World-Engine\\.venv\\Scripts\\python.exe",
+        "-m",
+        "pytest",
+        "-q",
+        "--junitxml",
+        "C:\\Users\\tombl\\Documents\\Codex\\2026-08-30\\we-a\\work\\World-Engine\\reports\\major_integration_qualification_2026_09_16_fixed\\unit-010.junit.xml",
+        "--basetemp",
+        "C:\\Users\\tombl\\AppData\\Local\\Temp\\checklist-unit-010-q0gs4b4v\\pytest",
+        "tests/test_setting_rules_setup_integration.py"
+      ],
+      "command_text": "C:\\Users\\tombl\\Documents\\Codex\\2026-08-30\\we-a\\work\\World-Engine\\.venv\\Scripts\\python.exe -m pytest -q --junitxml C:\\Users\\tombl\\Documents\\Codex\\2026-08-30\\we-a\\work\\World-Engine\\reports\\major_integration_qualification_2026_09_16_fixed\\unit-010.junit.xml --basetemp C:\\Users\\tombl\\AppData\\Local\\Temp\\checklist-unit-010-q0gs4b4v\\pytest tests/test_setting_rules_setup_integration.py",
+      "counts": {
+        "errors": 0,
+        "failures": 0,
+        "passed": 2,
+        "skipped": 0,
+        "total": 2
+      },
+      "failed_testcases": [],
+      "finished_at": "2026-09-16T02:22:42.095041Z",
+      "groups": [
+        "major-integration"
+      ],
+      "id": "unit-010",
+      "infrastructure": [],
+      "junit": "unit-010.junit.xml",
+      "log": "unit-010.log",
+      "returncode": 0,
+      "selectors": [
+        "tests/test_setting_rules_setup_integration.py"
+      ],
+      "skipped_testcases": [],
+      "started_at": "2026-09-16T02:22:25.960018Z",
+      "status": "PASS",
+      "test_file": "tests/test_setting_rules_setup_integration.py",
+      "timed_out": false
+    },
+    {
+      "command": [
+        "C:\\Users\\tombl\\Documents\\Codex\\2026-08-30\\we-a\\work\\World-Engine\\.venv\\Scripts\\python.exe",
+        "-m",
+        "pytest",
+        "-q",
+        "--junitxml",
+        "C:\\Users\\tombl\\Documents\\Codex\\2026-08-30\\we-a\\work\\World-Engine\\reports\\major_integration_qualification_2026_09_16_fixed\\unit-011.junit.xml",
+        "--basetemp",
+        "C:\\Users\\tombl\\AppData\\Local\\Temp\\checklist-unit-011-c2gc7dxg\\pytest",
+        "tests/test_v430_confidentiality.py"
+      ],
+      "command_text": "C:\\Users\\tombl\\Documents\\Codex\\2026-08-30\\we-a\\work\\World-Engine\\.venv\\Scripts\\python.exe -m pytest -q --junitxml C:\\Users\\tombl\\Documents\\Codex\\2026-08-30\\we-a\\work\\World-Engine\\reports\\major_integration_qualification_2026_09_16_fixed\\unit-011.junit.xml --basetemp C:\\Users\\tombl\\AppData\\Local\\Temp\\checklist-unit-011-c2gc7dxg\\pytest tests/test_v430_confidentiality.py",
+      "counts": {
+        "errors": 0,
+        "failures": 0,
+        "passed": 15,
+        "skipped": 0,
+        "total": 15
+      },
+      "failed_testcases": [],
+      "finished_at": "2026-09-16T02:22:56.645714Z",
+      "groups": [
+        "major-integration"
+      ],
+      "id": "unit-011",
+      "infrastructure": [],
+      "junit": "unit-011.junit.xml",
+      "log": "unit-011.log",
+      "returncode": 0,
+      "selectors": [
+        "tests/test_v430_confidentiality.py"
+      ],
+      "skipped_testcases": [],
+      "started_at": "2026-09-16T02:22:27.011071Z",
+      "status": "PASS",
+      "test_file": "tests/test_v430_confidentiality.py",
+      "timed_out": false
+    },
+    {
+      "command": [
+        "C:\\Users\\tombl\\Documents\\Codex\\2026-08-30\\we-a\\work\\World-Engine\\.venv\\Scripts\\python.exe",
+        "-m",
+        "pytest",
+        "-q",
+        "--junitxml",
+        "C:\\Users\\tombl\\Documents\\Codex\\2026-08-30\\we-a\\work\\World-Engine\\reports\\major_integration_qualification_2026_09_16_fixed\\unit-012.junit.xml",
+        "--basetemp",
+        "C:\\Users\\tombl\\AppData\\Local\\Temp\\checklist-unit-012-q_17a94_\\pytest",
+        "tests/test_v540_save_slots.py"
+      ],
+      "command_text": "C:\\Users\\tombl\\Documents\\Codex\\2026-08-30\\we-a\\work\\World-Engine\\.venv\\Scripts\\python.exe -m pytest -q --junitxml C:\\Users\\tombl\\Documents\\Codex\\2026-08-30\\we-a\\work\\World-Engine\\reports\\major_integration_qualification_2026_09_16_fixed\\unit-012.junit.xml --basetemp C:\\Users\\tombl\\AppData\\Local\\Temp\\checklist-unit-012-q_17a94_\\pytest tests/test_v540_save_slots.py",
+      "counts": {
+        "errors": 0,
+        "failures": 0,
+        "passed": 5,
+        "skipped": 0,
+        "total": 5
+      },
+      "failed_testcases": [],
+      "finished_at": "2026-09-16T02:22:51.021445Z",
+      "groups": [
+        "major-integration"
+      ],
+      "id": "unit-012",
+      "infrastructure": [],
+      "junit": "unit-012.junit.xml",
+      "log": "unit-012.log",
+      "returncode": 0,
+      "selectors": [
+        "tests/test_v540_save_slots.py"
+      ],
+      "skipped_testcases": [],
+      "started_at": "2026-09-16T02:22:31.560552Z",
+      "status": "PASS",
+      "test_file": "tests/test_v540_save_slots.py",
+      "timed_out": false
+    }
+  ],
+  "timeout_seconds_per_execution_unit": 240,
+  "unmapped_rows": [
+    3,
+    7,
+    16,
+    19,
+    20,
+    21,
+    28,
+    38,
+    39,
+    40,
+    50,
+    55,
+    69,
+    71,
+    76,
+    79,
+    81,
+    82,
+    83,
+    85,
+    86,
+    87,
+    88,
+    89,
+    90,
+    91,
+    92,
+    95,
+    96,
+    106,
+    117,
+    122,
+    137,
+    146,
+    148,
+    151,
+    152,
+    153,
+    154
+  ],
+  "workers": 3
+}

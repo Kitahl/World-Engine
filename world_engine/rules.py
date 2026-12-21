@@ -1,11 +1,14 @@
 from __future__ import annotations
 
 import hashlib
-import math
+import re
 import sqlite3
 from collections import deque
+from contextlib import nullcontext
 from datetime import date, datetime, timedelta
-from typing import Any, Sequence, TYPE_CHECKING
+from typing import Any, Mapping, Sequence, TYPE_CHECKING
+
+from .action_errors import ActionContractError
 
 if TYPE_CHECKING:
     from .engine import WorldEngine
@@ -232,6 +235,7 @@ class RulesKernel:
     MAX_SUMMONS_PER_ACTIVITY = 12
     STARTER_TRAINING_OBJECT_SUFFIX = "__basic_adventurer_training"
     STARTER_STRIKE_ACTIVITY_SUFFIX = "__basic_strike"
+    GENERATED_NPC_COMBAT_VERSION = "WE-GENERATED-NPC-COMBAT-1.0"
 
     def __init__(self, engine: "WorldEngine"):
         self.e = engine
@@ -365,6 +369,250 @@ class RulesKernel:
         )
         return {"object_id": object_id, "activity_id": activity_id}
 
+    @classmethod
+    def _generated_npc_combat_ids(
+        cls, generation_namespace: str, npc_id: str
+    ) -> tuple[str, str]:
+        """Return namespace-bound, actor-specific ids for the NPC baseline."""
+
+        digest = hashlib.sha256(
+            f"{cls.GENERATED_NPC_COMBAT_VERSION}:{generation_namespace}:{npc_id}".encode(
+                "utf-8"
+            )
+        ).hexdigest()[:16]
+        stem = f"{generation_namespace}__npc_unarmed_{digest}"
+        return stem, f"{stem}_strike"
+
+    def _install_generated_npc_combat_db(
+        self,
+        db: sqlite3.Connection,
+        campaign_id: str,
+        npc_id: str,
+        generation_namespace: str,
+    ) -> dict[str, Any]:
+        """Add the bounded unarmed baseline owned by one generated humanoid NPC.
+
+        This caller-owned transaction seam is also the explicit repair seam. It
+        never updates an existing row, never grants equipment, and stands down
+        when the NPC already owns an enabled offensive activity. Exact records
+        installed by an earlier call are accepted only when their complete
+        authority-bearing shape still matches this version.
+        """
+
+        campaign_id = self.e._clean_id(campaign_id)
+        npc_id = self.e._clean_id(npc_id)
+        generation_namespace = self.e._clean_id(generation_namespace)
+        npc = self.e._get_actor_db(db, campaign_id, "npc", npc_id)
+        object_id, activity_id = self._generated_npc_combat_ids(
+            generation_namespace, npc_id
+        )
+        object_id = self.e._clean_id(object_id)
+        activity_id = self.e._clean_id(activity_id)
+
+        stats = npc.get("stats") if isinstance(npc.get("stats"), dict) else {}
+        generated_citizen = (
+            str(npc.get("archetype_id") or "")
+            == generation_namespace + "__archetype_citizen"
+        )
+        ordinary_generated_id = bool(
+            re.fullmatch(
+                re.escape(generation_namespace) + r"__npc_[0-9]{2}", npc_id
+            )
+        )
+        provider_generated_id = bool(
+            re.fullmatch(
+                re.escape(generation_namespace) + r"__npc_provider_[0-9]{2}",
+                npc_id,
+            )
+        )
+        explicit_provider_provenance = (
+            provider_generated_id
+            and stats.get("generated_namespace") == generation_namespace
+            and stats.get("interaction_seed_version") == 1
+            and isinstance(stats.get("provider_roles"), list)
+            and bool(stats["provider_roles"])
+            and set(stats["provider_roles"]) <= {"market", "lodging"}
+        )
+        if not (
+            (ordinary_generated_id and generated_citizen)
+            or explicit_provider_provenance
+        ):
+            return {
+                "status": "not_eligible",
+                "reason": "generated_identity_not_proven",
+                "npc_id": npc_id,
+            }
+
+        object_row = db.execute(
+            "SELECT * FROM rule_objects WHERE campaign_id=? AND id=?",
+            (campaign_id, object_id),
+        ).fetchone()
+        activity_row = db.execute(
+            "SELECT * FROM rule_activities WHERE campaign_id=? AND id=?",
+            (campaign_id, activity_id),
+        ).fetchone()
+        grant_row = db.execute(
+            """SELECT * FROM rule_actor_objects
+               WHERE campaign_id=? AND actor_kind='npc' AND actor_id=?
+                 AND object_id=?""",
+            (campaign_id, npc_id, object_id),
+        ).fetchone()
+        present = sum(row is not None for row in (object_row, activity_row, grant_row))
+        if present == 3:
+            expected_metadata = {
+                "contract": self.GENERATED_NPC_COMBAT_VERSION,
+                "generated_namespace": generation_namespace,
+                "npc_id": npc_id,
+            }
+            activity = self._decode_activity(activity_row)
+            exact = (
+                str(object_row["name"]) == "Basic Unarmed Combat"
+                and str(object_row["object_kind"]) == "other"
+                and str(object_row["rules_version"]) == "both"
+                and int(object_row["level"]) == 1
+                and str(object_row["source"]) == "generated_npc_combat"
+                and str(object_row["source_ref"]) == f"npc:{npc_id}"
+                and self.e._loads(object_row["tags_json"])
+                == ["basic", "combat", "generated", "npc", "unarmed"]
+                and self.e._loads(object_row["metadata_json"]) == expected_metadata
+                and activity["object_id"] == object_id
+                and activity["name"] == "Basic Unarmed Strike"
+                and activity["activity_type"] == "attack"
+                and activity["activation"] == "action"
+                and activity["rules_version"] == "both"
+                and activity["attack"] == {"ability": "str", "proficient": False}
+                and activity["damage"] == [
+                    {"formula": "1", "type": "bludgeoning"}
+                ]
+                and activity["save"] == {}
+                and activity["healing"] == []
+                and activity["targeting"]
+                == {"mode": "single", "max_targets": 1, "range_cells": 1}
+                and activity["consumption"] == []
+                and activity["effects"] == []
+                and activity["scaling"] == {}
+                and activity["special"] == {}
+                and activity["tags"]
+                == ["basic", "combat", "generated", "npc", "unarmed"]
+                and activity["world_event_type"] is None
+                and bool(activity["enabled"])
+                and str(grant_row["source"]) == "generated_npc_combat"
+                and self.e._loads(grant_row["metadata_json"]) == expected_metadata
+            )
+            if not exact:
+                raise ValueError(
+                    f"generated NPC combat collision: {npc_id}:{object_id}"
+                )
+            return {
+                "status": "unchanged",
+                "reason": "baseline_present",
+                "npc_id": npc_id,
+                "object_id": object_id,
+                "activity_id": activity_id,
+            }
+        if present:
+            raise ValueError(f"generated NPC combat collision: {npc_id}:{object_id}")
+
+        owned_offense = db.execute(
+            """SELECT a.id FROM rule_activities AS a
+               JOIN rule_actor_objects AS ao
+                 ON ao.campaign_id=a.campaign_id AND ao.object_id=a.object_id
+               WHERE ao.campaign_id=? AND ao.actor_kind='npc' AND ao.actor_id=?
+                 AND a.enabled=1 AND a.activity_type IN ('attack','save','damage')
+               ORDER BY a.id LIMIT 1""",
+            (campaign_id, npc_id),
+        ).fetchone()
+        if owned_offense is not None:
+            return {
+                "status": "unchanged",
+                "reason": "owned_offensive_activity_present",
+                "npc_id": npc_id,
+                "activity_id": str(owned_offense["id"]),
+            }
+
+        profile = db.execute(
+            """SELECT enabled,body_tags_json FROM item_actor_profiles
+               WHERE campaign_id=? AND actor_kind='npc' AND actor_id=?""",
+            (campaign_id, npc_id),
+        ).fetchone()
+        if profile is not None:
+            humanoid = bool(profile["enabled"]) and "humanoid" in {
+                str(tag) for tag in self.e._loads(profile["body_tags_json"] or "[]")
+            }
+        else:
+            # The current low-level generator can omit the optional item profile,
+            # but its own citizen archetype is explicitly the humanoid default.
+            humanoid = (
+                stats.get("body_plan") == "humanoid"
+                or str(npc.get("archetype_id") or "")
+                == generation_namespace + "__archetype_citizen"
+            )
+        if not humanoid:
+            return {
+                "status": "not_eligible",
+                "reason": "unsupported_body_plan",
+                "npc_id": npc_id,
+            }
+
+        now = self.e._now()
+        metadata = {
+            "contract": self.GENERATED_NPC_COMBAT_VERSION,
+            "generated_namespace": generation_namespace,
+            "npc_id": npc_id,
+        }
+        tags = ["basic", "combat", "generated", "npc", "unarmed"]
+        db.execute(
+            """INSERT INTO rule_objects(
+                   campaign_id,id,name,object_kind,rules_version,level,source,
+                   source_ref,tags_json,metadata_json,updated_at)
+               VALUES(?,?,?,'other','both',1,'generated_npc_combat',?,?,?,?)""",
+            (
+                campaign_id,
+                object_id,
+                "Basic Unarmed Combat",
+                f"npc:{npc_id}",
+                self.e._dumps(tags),
+                self.e._dumps(metadata),
+                now,
+            ),
+        )
+        db.execute(
+            """INSERT INTO rule_activities(
+                   campaign_id,id,object_id,name,activity_type,activation,
+                   rules_version,attack_json,save_json,damage_json,healing_json,
+                   targeting_json,consumption_json,effects_json,scaling_json,
+                   special_json,tags_json,world_event_type,enabled,updated_at)
+               VALUES(?,?,?,'Basic Unarmed Strike','attack','action','both',?,
+                      '{}',?,'[]',?,'[]','[]','{}','{}',?,NULL,1,?)""",
+            (
+                campaign_id,
+                activity_id,
+                object_id,
+                self.e._dumps({"ability": "str", "proficient": False}),
+                self.e._dumps([{"formula": "1", "type": "bludgeoning"}]),
+                self.e._dumps(
+                    {"mode": "single", "max_targets": 1, "range_cells": 1}
+                ),
+                self.e._dumps(tags),
+                now,
+            ),
+        )
+        db.execute(
+            """INSERT INTO rule_actor_objects(
+                   campaign_id,actor_kind,actor_id,object_id,source,
+                   metadata_json,granted_at)
+               VALUES(?,'npc',?,?,'generated_npc_combat',?,?)""",
+            (campaign_id, npc_id, object_id, self.e._dumps(metadata), now),
+        )
+        return {
+            "status": "installed",
+            "npc_id": npc_id,
+            "object_id": object_id,
+            "activity_id": activity_id,
+            "damage": [{"formula": "1", "type": "bludgeoning"}],
+            "attack": {"ability": "str", "proficient": False},
+        }
+
     @staticmethod
     def _latest_processed_dawn_marker(world_time: str) -> str:
         """Return the most recent dawn that has already occurred at world_time."""
@@ -448,18 +696,32 @@ class RulesKernel:
             return self._upsert_profile_db(db, campaign_id, actor_kind, actor_id, **changes)
 
     def define_object(self, campaign_id: str, object_id: str, name: str, object_kind: str, **data: Any) -> dict[str, Any]:
+        self._object_definition_identity(object_id, object_kind, data)
+        self.e._ensure_campaign_exists(campaign_id)
+        with self.e._write_db() as db:
+            return self.define_object_db(db, campaign_id, object_id, name, object_kind, **data)
+
+    def _object_definition_identity(self, object_id: str, object_kind: str, data: dict[str, Any]) -> tuple[str, str]:
         if object_kind not in self.OBJECT_KINDS:
             raise ValueError("invalid rule object kind")
         version = str(data.get("rules_version","2024"))
         if version not in self.RULE_VERSIONS:
             raise ValueError("rules_version must be 2014, 2024, or both")
-        object_id = self.e._clean_id(object_id)
-        self.e._ensure_campaign_exists(campaign_id)
-        with self.e._write_db() as db:
-            db.execute("""INSERT INTO rule_objects(campaign_id,id,name,object_kind,rules_version,level,source,source_ref,tags_json,metadata_json,updated_at)
+        return self.e._clean_id(object_id), version
+
+    def define_object_db(self, db: sqlite3.Connection, campaign_id: str, object_id: str, name: str, object_kind: str, **data: Any) -> dict[str, Any]:
+        """Trusted definition in the caller's transaction; does not grant it."""
+        if not db.in_transaction:
+            raise RuntimeError("rule object definition requires an outer transaction")
+        object_id, version = self._object_definition_identity(object_id, object_kind, data)
+        db.execute("""INSERT INTO rule_objects(campaign_id,id,name,object_kind,rules_version,level,source,source_ref,tags_json,metadata_json,updated_at)
                           VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(campaign_id,id) DO UPDATE SET name=excluded.name,object_kind=excluded.object_kind,rules_version=excluded.rules_version,level=excluded.level,source=excluded.source,source_ref=excluded.source_ref,tags_json=excluded.tags_json,metadata_json=excluded.metadata_json,updated_at=excluded.updated_at""",
                        (campaign_id,object_id,name[:200],object_kind,version,data.get("level"),data.get("source"),data.get("source_ref"),self.e._dumps(data.get("tags",[])),self.e._dumps(data.get("metadata",{})),self.e._now()))
-        return self.get_object(campaign_id, object_id)
+        row = db.execute("SELECT * FROM rule_objects WHERE campaign_id=? AND id=?", (campaign_id, object_id)).fetchone()
+        out = dict(row)
+        out["tags"] = self.e._loads(out.pop("tags_json"))
+        out["metadata"] = self.e._loads(out.pop("metadata_json"))
+        return out
 
     def get_object(self, campaign_id: str, object_id: str) -> dict[str, Any]:
         with self.e._db() as db:
@@ -469,6 +731,13 @@ class RulesKernel:
         out=dict(row); out["tags"]=self.e._loads(out.pop("tags_json")); out["metadata"]=self.e._loads(out.pop("metadata_json")); return out
 
     def define_activity(self, campaign_id: str, activity_id: str, name: str, activity_type: str, **data: Any) -> dict[str, Any]:
+        with self.e._write_db() as db:
+            return self.define_activity_db(db, campaign_id, activity_id, name, activity_type, **data)
+
+    def define_activity_db(self, db: sqlite3.Connection, campaign_id: str, activity_id: str, name: str, activity_type: str, **data: Any) -> dict[str, Any]:
+        """Trusted definition sharing the caller's rollback boundary."""
+        if not db.in_transaction:
+            raise RuntimeError("rule activity definition requires an outer transaction")
         if activity_type not in self.ACTIVITY_TYPES:
             raise ValueError("invalid activity_type")
         activation = str(data.get("activation","action"))
@@ -487,14 +756,14 @@ class RulesKernel:
         effects=list(data.get("effects",[])); consumption=list(data.get("consumption",[]))
         if len(effects) > self.MAX_EFFECTS_PER_ACTIVITY:
             raise ValueError(f"effects cap is {self.MAX_EFFECTS_PER_ACTIVITY}")
-        with self.e._write_db() as db:
-            if object_id and not db.execute("SELECT 1 FROM rule_objects WHERE campaign_id=? AND id=?",(campaign_id,object_id)).fetchone():
-                raise KeyError(f"unknown rule object: {object_id}")
-            db.execute("""INSERT INTO rule_activities(campaign_id,id,object_id,name,activity_type,activation,rules_version,attack_json,save_json,damage_json,healing_json,targeting_json,consumption_json,effects_json,scaling_json,special_json,tags_json,world_event_type,enabled,updated_at)
+        if object_id and not db.execute("SELECT 1 FROM rule_objects WHERE campaign_id=? AND id=?",(campaign_id,object_id)).fetchone():
+            raise KeyError(f"unknown rule object: {object_id}")
+        db.execute("""INSERT INTO rule_activities(campaign_id,id,object_id,name,activity_type,activation,rules_version,attack_json,save_json,damage_json,healing_json,targeting_json,consumption_json,effects_json,scaling_json,special_json,tags_json,world_event_type,enabled,updated_at)
                           VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                           ON CONFLICT(campaign_id,id) DO UPDATE SET object_id=excluded.object_id,name=excluded.name,activity_type=excluded.activity_type,activation=excluded.activation,rules_version=excluded.rules_version,attack_json=excluded.attack_json,save_json=excluded.save_json,damage_json=excluded.damage_json,healing_json=excluded.healing_json,targeting_json=excluded.targeting_json,consumption_json=excluded.consumption_json,effects_json=excluded.effects_json,scaling_json=excluded.scaling_json,special_json=excluded.special_json,tags_json=excluded.tags_json,world_event_type=excluded.world_event_type,enabled=excluded.enabled,updated_at=excluded.updated_at""",
                        (campaign_id,activity_id,object_id,name[:200],activity_type,activation,version,self.e._dumps(data.get("attack",{})),self.e._dumps(data.get("save",{})),self.e._dumps(data.get("damage",[])),self.e._dumps(data.get("healing",[])),self.e._dumps(target),self.e._dumps(consumption),self.e._dumps(effects),self.e._dumps(data.get("scaling",{})),self.e._dumps(data.get("special",{})),self.e._dumps(data.get("tags",[])),data.get("world_event_type"),int(bool(data.get("enabled",True))),self.e._now()))
-        return self.get_activity(campaign_id, activity_id)
+        row = db.execute("SELECT * FROM rule_activities WHERE campaign_id=? AND id=?", (campaign_id, activity_id)).fetchone()
+        return self._decode_activity(row)
 
     def _decode_activity(self, row: sqlite3.Row | dict[str,Any]) -> dict[str,Any]:
         out=dict(row)
@@ -512,15 +781,92 @@ class RulesKernel:
             raise KeyError(f"unknown activity: {activity_id}")
         return self._decode_activity(row)
 
+    def grant_object_db(
+        self,
+        db: sqlite3.Connection,
+        campaign_id: str,
+        actor_kind: str,
+        actor_id: str,
+        object_id: str,
+        *,
+        source: str | None = None,
+        metadata: dict[str, Any] | None = None,
+        revision: int | None = None,
+        when: str | datetime | None = None,
+        preserve_existing: bool = False,
+    ) -> dict[str, Any]:
+        """Grant one authored object inside the caller's transaction.
+
+        Legacy public grants retain their update-on-conflict behavior.  Composite
+        settlement domains can set ``preserve_existing`` so a replay or a grant
+        from another source never overwrites the earlier ownership receipt.
+        """
+        actor_kind = self._kind(actor_kind)
+        self.e._get_actor_db(db, campaign_id, actor_kind, actor_id)
+        if not db.execute(
+            "SELECT 1 FROM rule_objects WHERE campaign_id=? AND id=?",
+            (campaign_id, object_id),
+        ).fetchone():
+            raise KeyError(f"unknown rule object: {object_id}")
+        existing = db.execute(
+            """SELECT source,metadata_json,granted_at FROM rule_actor_objects
+               WHERE campaign_id=? AND actor_kind=? AND actor_id=? AND object_id=?""",
+            (campaign_id, actor_kind, actor_id, object_id),
+        ).fetchone()
+        if existing is not None and preserve_existing:
+            return {
+                "campaign_id": campaign_id,
+                "actor_kind": actor_kind,
+                "actor_id": actor_id,
+                "object_id": object_id,
+                "source": existing["source"],
+                "created": False,
+                "updated": False,
+                "idempotent": True,
+                "revision": revision,
+                "granted_at": str(existing["granted_at"]),
+            }
+        granted_at = (
+            when.isoformat()
+            if isinstance(when, datetime)
+            else str(when) if when is not None
+            else self.e._now()
+        )
+        db.execute(
+            """INSERT INTO rule_actor_objects(
+                   campaign_id,actor_kind,actor_id,object_id,source,metadata_json,granted_at)
+               VALUES(?,?,?,?,?,?,?)
+               ON CONFLICT(campaign_id,actor_kind,actor_id,object_id) DO UPDATE SET
+                   source=excluded.source,metadata_json=excluded.metadata_json""",
+            (
+                campaign_id,
+                actor_kind,
+                actor_id,
+                object_id,
+                source,
+                self.e._dumps(metadata or {}),
+                granted_at,
+            ),
+        )
+        return {
+            "campaign_id": campaign_id,
+            "actor_kind": actor_kind,
+            "actor_id": actor_id,
+            "object_id": object_id,
+            "source": source,
+            "created": existing is None,
+            "updated": existing is not None,
+            "idempotent": False,
+            "revision": revision,
+            "granted_at": granted_at,
+        }
+
     def grant_object(self, campaign_id: str, actor_kind: str, actor_id: str, object_id: str, *, source: str|None=None, metadata: dict[str,Any]|None=None) -> dict[str,Any]:
-        actor_kind=self._kind(actor_kind)
         with self.e._write_db() as db:
-            self.e._get_actor_db(db,campaign_id,actor_kind,actor_id)
-            if not db.execute("SELECT 1 FROM rule_objects WHERE campaign_id=? AND id=?",(campaign_id,object_id)).fetchone():
-                raise KeyError(f"unknown rule object: {object_id}")
-            db.execute("""INSERT INTO rule_actor_objects(campaign_id,actor_kind,actor_id,object_id,source,metadata_json,granted_at) VALUES(?,?,?,?,?,?,?)
-                          ON CONFLICT(campaign_id,actor_kind,actor_id,object_id) DO UPDATE SET source=excluded.source,metadata_json=excluded.metadata_json""",
-                       (campaign_id,actor_kind,actor_id,object_id,source,self.e._dumps(metadata or {}),self.e._now()))
+            self.grant_object_db(
+                db, campaign_id, actor_kind, actor_id, object_id,
+                source=source, metadata=metadata, preserve_existing=False,
+            )
         return {"campaign_id":campaign_id,"actor_kind":actor_kind,"actor_id":actor_id,"object_id":object_id,"source":source}
 
     def set_resource(self, campaign_id: str, actor_kind: str, actor_id: str, resource_key: str, current: int, maximum: int, *, recovery: str="long_rest", recovery_amount: int|None=None) -> dict[str,Any]:
@@ -561,15 +907,25 @@ class RulesKernel:
         return {"campaign_id":campaign_id,"id":reaction_id,"owner_kind":owner_kind,"owner_id":owner_id,"trigger":trigger,"name":name,"selection_mode":selection_mode}
 
     def define_advancement(self, campaign_id: str, advancement_id: str, class_id: str, level: int, *, rules_version: str="2024", grant_objects: Sequence[str]=(), resources: dict[str,Any]|None=None, metadata: dict[str,Any]|None=None) -> dict[str,Any]:
+        with self.e._write_db() as db:
+            return self.define_advancement_db(
+                db, campaign_id, advancement_id, class_id, level,
+                rules_version=rules_version, grant_objects=grant_objects,
+                resources=resources, metadata=metadata,
+            )
+
+    def define_advancement_db(self, db: sqlite3.Connection, campaign_id: str, advancement_id: str, class_id: str, level: int, *, rules_version: str="2024", grant_objects: Sequence[str]=(), resources: dict[str,Any]|None=None, metadata: dict[str,Any]|None=None) -> dict[str,Any]:
+        """Declare authored progression without applying or earning a level."""
+        if not db.in_transaction:
+            raise RuntimeError("rule advancement definition requires an outer transaction")
         if not 1 <= int(level) <= 20:
             raise ValueError("level must be 1..20")
         if rules_version not in self.RULE_VERSIONS:
             raise ValueError("invalid rules_version")
-        with self.e._write_db() as db:
-            for object_id in grant_objects:
-                if not db.execute("SELECT 1 FROM rule_objects WHERE campaign_id=? AND id=?",(campaign_id,object_id)).fetchone():
-                    raise KeyError(f"unknown rule object: {object_id}")
-            db.execute("""INSERT INTO rule_advancements(campaign_id,id,class_id,level,rules_version,grant_objects_json,resources_json,metadata_json,updated_at)
+        for object_id in grant_objects:
+            if not db.execute("SELECT 1 FROM rule_objects WHERE campaign_id=? AND id=?",(campaign_id,object_id)).fetchone():
+                raise KeyError(f"unknown rule object: {object_id}")
+        db.execute("""INSERT INTO rule_advancements(campaign_id,id,class_id,level,rules_version,grant_objects_json,resources_json,metadata_json,updated_at)
                           VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(campaign_id,id) DO UPDATE SET class_id=excluded.class_id,level=excluded.level,rules_version=excluded.rules_version,grant_objects_json=excluded.grant_objects_json,resources_json=excluded.resources_json,metadata_json=excluded.metadata_json,updated_at=excluded.updated_at""",
                        (campaign_id,self.e._clean_id(advancement_id),class_id[:100],int(level),rules_version,self.e._dumps(list(grant_objects)),self.e._dumps(resources or {}),self.e._dumps(metadata or {}),self.e._now()))
         return {"campaign_id":campaign_id,"id":advancement_id,"class_id":class_id,"level":int(level),"rules_version":rules_version}
@@ -1012,9 +1368,74 @@ class RulesKernel:
 
     # ---------- checks, resources, damage ----------
 
+    def available_resource_db(
+        self,
+        db: sqlite3.Connection,
+        campaign_id: str,
+        actor_kind: str,
+        actor_id: str,
+        resource_key: str,
+        *,
+        exclude_reservation_id: str | None = None,
+    ) -> dict[str, int]:
+        """Read Rules resource availability after open maintenance reservations."""
+        row = db.execute(
+            """SELECT current_value,max_value FROM rule_resources
+               WHERE campaign_id=? AND actor_kind=? AND actor_id=? AND resource_key=?""",
+            (campaign_id, actor_kind, actor_id, resource_key),
+        ).fetchone()
+        current = int(row["current_value"]) if row else 0
+        maximum = int(row["max_value"]) if row else 0
+        reserved = 0
+        if db.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='equipment_rule_resource_reservations'"
+        ).fetchone():
+            sql = """SELECT COALESCE(SUM(r.quantity),0) AS quantity
+                     FROM equipment_rule_resource_reservations r
+                     JOIN equipment_maintenance_jobs j
+                       ON j.campaign_id=r.campaign_id AND j.job_id=r.job_id
+                     WHERE r.campaign_id=? AND r.actor_kind=? AND r.actor_id=?
+                       AND r.resource_key=? AND j.status IN ('active','interrupted')"""
+            params: list[Any] = [campaign_id, actor_kind, actor_id, resource_key]
+            if exclude_reservation_id is not None:
+                sql += " AND r.job_id<>?"
+                params.append(exclude_reservation_id)
+            reserved = int(db.execute(sql, params).fetchone()["quantity"])
+        if current < reserved:
+            raise ValueError("Rules resource is below its maintenance reservations")
+        return {
+            "current": current,
+            "maximum": maximum,
+            "reserved": reserved,
+            "available": current - reserved,
+        }
+
+    def consume_maintenance_resources_db(
+        self,
+        db: sqlite3.Connection,
+        campaign_id: str,
+        actor_kind: str,
+        actor_id: str,
+        costs: Mapping[str, int],
+    ) -> list[dict[str, Any]]:
+        """Consume already-authorized maintenance costs in the owner transaction."""
+        specs = [
+            {"resource": str(key), "amount": int(value)}
+            for key, value in sorted(costs.items())
+        ]
+        return self._consume_resources_db(
+            db,
+            campaign_id,
+            actor_kind,
+            actor_id,
+            specs,
+            slot_level=None,
+        )
+
     def _consume_resources_db(self, db: sqlite3.Connection, campaign_id: str, actor_kind: str, actor_id: str, specs: Sequence[dict[str,Any]], *, slot_level: int|None) -> list[dict[str,Any]]:
-        # Validate the full consumption set before mutating any resource.
-        plan=[]
+        # A chosen spell slot and an explicit slot key can name the same pool.
+        # Sum the resolved costs before checking availability or writing any row.
+        totals: dict[str, int] = {}
         for spec in specs:
             key=str(spec.get("resource") or "")
             if not key:
@@ -1027,8 +1448,14 @@ class RulesKernel:
             amount=int(spec.get("amount",1))
             if amount < 0:
                 raise ValueError("resource amount must be non-negative")
+            totals[key] = totals.get(key, 0) + amount
+        plan = []
+        for key, amount in totals.items():
             row=db.execute("SELECT * FROM rule_resources WHERE campaign_id=? AND actor_kind=? AND actor_id=? AND resource_key=?",(campaign_id,actor_kind,actor_id,key)).fetchone()
-            if not row or int(row["current_value"]) < amount:
+            available = self.available_resource_db(
+                db, campaign_id, actor_kind, actor_id, key
+            )
+            if not row or int(available["available"]) < amount:
                 raise ValueError(f"insufficient resource: {key}")
             plan.append((row,amount))
         out=[]
@@ -1101,7 +1528,7 @@ class RulesKernel:
             applied.append({**part,"type":damage_type,"applied":amount,"mitigation":"+".join(steps) if steps else "normal"}); total+=amount
         return applied,total
 
-    def _apply_damage_db(self, db: sqlite3.Connection, campaign_id: str, target_kind: str, target_id: str, parts: Sequence[dict[str,Any]], *, revision: int, source_name: str, combat_id: str|None=None, allow_concentration: bool=True) -> dict[str,Any]:
+    def _apply_damage_db(self, db: sqlite3.Connection, campaign_id: str, target_kind: str, target_id: str, parts: Sequence[dict[str,Any]], *, revision: int, source_name: str, combat_id: str|None=None, allow_concentration: bool=True, critical: bool=False, public_damage_source: Mapping[str, Any]|None=None) -> dict[str,Any]:
         actor=self.e._get_actor_db(db,campaign_id,target_kind,target_id)
         provisional,provisional_total=self._mitigate_parts_db(db,campaign_id,target_kind,target_id,parts)
         reaction=self._fire_reactions_db(db,campaign_id,"before_damage",{"target_kind":target_kind,"target_id":target_id,"damage_type":provisional[0]["type"] if len(provisional)==1 else "mixed","damage":provisional_total,"hp_fraction":int(actor["hp"])/max(1,int(actor["max_hp"]))},combat_id=combat_id,group_id=f"damage:{revision}:{target_id}",owners=[(target_kind,target_id)])
@@ -1117,15 +1544,68 @@ class RulesKernel:
         old_hp=int(actor["hp"]); new_hp=max(0,old_hp-remaining); table=self.e._actor_table(target_kind); db.execute(f"UPDATE {table} SET hp=?,updated_at=? WHERE campaign_id=? AND id=?",(new_hp,self.e._now(),campaign_id,target_id))
         concentration=self._concentration_check_db(db,campaign_id,target_kind,target_id,total,revision=revision) if allow_concentration and total>0 else None
         died=False; unconscious=False
+        actor_alive = str(actor.get("status", "alive")) == "alive"
         if old_hp>0 and new_hp==0:
-            if target_kind=="npc" and str(actor.get("status","alive"))=="alive":
+            if target_kind=="npc" and actor_alive:
                 world_time=db.execute("SELECT world_time FROM campaigns WHERE id=?",(campaign_id,)).fetchone()["world_time"]; self.e._mark_npc_dead_db(db,campaign_id,target_id,revision=revision,world_time=world_time,cause=source_name); died=True
-            elif target_kind=="character":
-                unconscious=True; conditions=set(actor.get("conditions",[])); conditions.add("unconscious"); db.execute("UPDATE characters SET conditions_json=?,updated_at=? WHERE campaign_id=? AND id=?",(self.e._dumps(sorted(conditions)),self.e._now(),campaign_id,target_id)); self._upsert_profile_db(db,campaign_id,target_kind,target_id,death_successes=0,death_failures=0,stable=False)
+            elif target_kind=="character" and actor_alive:
+                # Massive damage is measured after mitigation and temporary-HP
+                # absorption, from the damage left after reducing actual HP to 0.
+                instant_death = max(0, remaining-old_hp) >= int(actor["max_hp"])
+                if instant_death:
+                    world_time=db.execute("SELECT world_time FROM campaigns WHERE id=?",(campaign_id,)).fetchone()["world_time"]
+                    db.execute("UPDATE characters SET status='dead',died_on=?,updated_at=? WHERE campaign_id=? AND id=?",(world_time,self.e._now(),campaign_id,target_id)); died=True
+                    from .political_succession import PoliticalSuccessionKernel
+                    PoliticalSuccessionKernel(self.e).resolve_character_death_db(
+                        db, campaign_id, target_id, revision=revision, world_time=world_time,
+                    )
+                    self._upsert_profile_db(db,campaign_id,target_kind,target_id,stable=False)
+                else:
+                    unconscious=True; conditions=set(actor.get("conditions",[])); conditions.add("unconscious"); db.execute("UPDATE characters SET conditions_json=?,updated_at=? WHERE campaign_id=? AND id=?",(self.e._dumps(sorted(conditions)),self.e._now(),campaign_id,target_id)); self._upsert_profile_db(db,campaign_id,target_kind,target_id,death_successes=0,death_failures=0,stable=False)
+        elif target_kind=="character" and actor_alive and old_hp==0 and total>0:
+            # Temporary HP absorb numerical damage but do not mean the creature
+            # avoided taking damage. At 0 HP, any post-mitigation damage therefore
+            # ends stability and causes one failure (two for a server-rolled crit).
+            failures = int(profile.get("death_failures", 0))
+            successes = int(profile.get("death_successes", 0))
+            if bool(profile.get("stable")):
+                successes = 0
+                failures = 0
+            failures = min(3, failures + (2 if critical else 1))
+            instant_death = total >= int(actor["max_hp"])
+            self._upsert_profile_db(
+                db,campaign_id,target_kind,target_id,
+                death_successes=successes,death_failures=failures,stable=False,
+            )
+            if instant_death or failures>=3:
+                world_time=db.execute("SELECT world_time FROM campaigns WHERE id=?",(campaign_id,)).fetchone()["world_time"]
+                db.execute("UPDATE characters SET status='dead',died_on=?,updated_at=? WHERE campaign_id=? AND id=?",(world_time,self.e._now(),campaign_id,target_id)); died=True
+                from .political_succession import PoliticalSuccessionKernel
+                PoliticalSuccessionKernel(self.e).resolve_character_death_db(
+                    db, campaign_id, target_id, revision=revision, world_time=world_time,
+                )
+        # Only the validated public activity path supplies this server-owned
+        # context. Record the damage-time allegation before reactions can heal
+        # or revive the victim; the jurisdiction policy remains default-off.
+        justice_allegation = None
+        if public_damage_source is not None and target_kind == "npc" and total > 0 and actor_alive and old_hp > 0:
+            from .justice import JusticeKernel
+            justice_allegation = JusticeKernel(self.e).record_combat_outcome_db(
+                db, campaign_id, revision=revision,
+                public_actor_kind=str(public_damage_source["actor_kind"]),
+                public_actor_id=str(public_damage_source["actor_id"]),
+                victim_kind=target_kind, victim_id=target_id,
+                damage={"applied_total": total, "old_hp": old_hp, "new_hp": new_hp, "died": died},
+                combat_id=combat_id, source_kind="rule_activity",
+                source_id=str(public_damage_source["source_id"]),
+            )
         after=self._fire_reactions_db(db,campaign_id,"after_damage",{"target_kind":target_kind,"target_id":target_id,"damage":total,"damage_type":applied[0]["type"] if len(applied)==1 else "mixed","hp_fraction":new_hp/max(1,int(actor["max_hp"])),"died":died},combat_id=combat_id,group_id=f"after-damage:{revision}:{target_id}",owners=[(target_kind,target_id)])
         if died:
             self._fire_reactions_db(db,campaign_id,"on_death",{"target_kind":target_kind,"target_id":target_id},combat_id=combat_id,group_id=f"death:{revision}:{target_id}")
-        return {"parts":applied,"raw_total":sum(int(x.get("raw",0)) for x in parts),"applied_total":total,"temp_hp_absorbed":absorbed,"temp_hp_remaining":new_temp,"old_hp":old_hp,"new_hp":new_hp,"unconscious":unconscious,"died":died,"concentration":concentration,"reactions":{"before_damage":reaction,"after_damage":after}}
+        receipt = {"parts":applied,"raw_total":sum(int(x.get("raw",0)) for x in parts),"applied_total":total,"temp_hp_absorbed":absorbed,"temp_hp_remaining":new_temp,"old_hp":old_hp,"new_hp":new_hp,"unconscious":unconscious,"died":died,"concentration":concentration,"reactions":{"before_damage":reaction,"after_damage":after}}
+        if justice_allegation is not None:
+            receipt["justice_allegation"] = justice_allegation
+        return receipt
 
     def _heal_db(self, db: sqlite3.Connection, campaign_id: str, target_kind: str, target_id: str, rolled: Sequence[dict[str,Any]]) -> dict[str,Any]:
         actor=self.e._get_actor_db(db,campaign_id,target_kind,target_id)
@@ -1375,21 +1855,188 @@ class RulesKernel:
 
     # ---------- generalized activity resolution ----------
 
-    def resolve_activity(self, campaign_id: str, activity_id: str, actor_kind: str, actor_id: str, *, targets: Sequence[dict[str,str]]=(), combat_id: str|None=None, slot_level: int|None=None, center: dict[str,Any]|None=None, mode: str|None=None) -> dict[str,Any]:
+    @staticmethod
+    def _public_activity_unavailable() -> ActionContractError:
+        return ActionContractError(
+            "ACTION_REFERENCE_NOT_AVAILABLE",
+            stage="availability",
+        )
+
+    def _validate_public_activity_scope_db(
+        self,
+        db: sqlite3.Connection,
+        campaign_id: str,
+        *,
+        actor_kind: str,
+        actor_id: str,
+        actor: dict[str, Any],
+        targets: Sequence[dict[str, str]],
+        combat_id: str | None,
+        public_actor_kind: str | None,
+        public_actor_id: str | None,
+    ) -> None:
+        """Recheck player activity scope in the provider write transaction."""
+
+        if public_actor_kind is None and public_actor_id is None:
+            return
+        unavailable = self._public_activity_unavailable
+        if (
+            public_actor_kind != "character"
+            or actor_kind != public_actor_kind
+            or not public_actor_id
+            or actor_id != public_actor_id
+        ):
+            raise unavailable()
+
+        actor_location = str(actor.get("location") or "")
+        if not actor_location:
+            raise unavailable()
+        for target in targets:
+            try:
+                target_actor = self.e._get_actor_db(
+                    db,
+                    campaign_id,
+                    str(target["kind"]),
+                    str(target["id"]),
+                )
+            except (KeyError, TypeError, ValueError):
+                raise unavailable() from None
+            if str(target_actor.get("location") or "") != actor_location:
+                raise unavailable()
+
+        active_rows = db.execute(
+            """SELECT id,location,participants_json FROM combats
+               WHERE campaign_id=? AND status='active' ORDER BY id""",
+            (campaign_id,),
+        ).fetchall()
+        actor_ref = (actor_kind, actor_id)
+        active_for_actor: dict[str, set[tuple[str, str]]] = {}
+        for row in active_rows:
+            participants = {
+                (str(item.get("kind") or ""), str(item.get("id") or ""))
+                for item in self.e._loads(row["participants_json"] or "[]")
+                if isinstance(item, dict)
+            }
+            if actor_ref in participants:
+                active_for_actor[str(row["id"])] = participants
+
+        if combat_id is None:
+            if active_for_actor:
+                raise unavailable()
+            return
+        participants = active_for_actor.get(str(combat_id))
+        combat_row = next(
+            (row for row in active_rows if str(row["id"]) == str(combat_id)),
+            None,
+        )
+        if (
+            participants is None
+            or combat_row is None
+            or str(combat_row["location"] or "") != actor_location
+            or any((str(target["kind"]), str(target["id"])) not in participants for target in targets)
+        ):
+            raise unavailable()
+
+    def resolve_item_activity_db(
+        self,
+        db: sqlite3.Connection,
+        campaign_id: str,
+        activity_id: str,
+        actor_kind: str,
+        actor_id: str,
+        *,
+        item_object_id: str,
+        targets: Sequence[dict[str, str]] = (),
+        combat_id: str | None = None,
+        center: dict[str, Any] | None = None,
+        public_actor_kind: str | None = None,
+        public_actor_id: str | None = None,
+    ) -> dict[str, Any]:
+        """Resolve one physical item's authored activity in the caller's write.
+
+        This is intentionally narrower than a grant: the override is accepted
+        only when the activity belongs to the supplied physical-item Rules
+        object (``magic_item`` or an explicitly authored mundane ``other``).
+        Equipment validates physical ownership before entering this seam.
+        """
+
+        return self.resolve_activity(
+            campaign_id,
+            activity_id,
+            actor_kind,
+            actor_id,
+            targets=targets,
+            combat_id=combat_id,
+            center=center,
+            public_actor_kind=public_actor_kind,
+            public_actor_id=public_actor_id,
+            _db=db,
+            _item_object_id=item_object_id,
+        )
+
+    def resolve_activity(self, campaign_id: str, activity_id: str, actor_kind: str, actor_id: str, *, targets: Sequence[dict[str,str]]=(), combat_id: str|None=None, slot_level: int|None=None, center: dict[str,Any]|None=None, mode: str|None=None, public_actor_kind: str|None=None, public_actor_id: str|None=None, _db: sqlite3.Connection|None=None, _item_object_id: str|None=None) -> dict[str,Any]:
         campaign_id=self.e._clean_id(campaign_id); activity_id=self.e._clean_id(activity_id); actor_kind=self._kind(actor_kind)
-        with self.e._write_db() as db:
+        with (nullcontext(_db) if _db is not None else self.e._write_db()) as db:
             row=db.execute("SELECT * FROM rule_activities WHERE campaign_id=? AND id=? AND enabled=1",(campaign_id,activity_id)).fetchone()
             if not row:
                 raise KeyError(f"unknown or disabled activity: {activity_id}")
             activity=self._decode_activity(row); actor=self.e._get_actor_db(db,campaign_id,actor_kind,actor_id)
+            if (
+                public_actor_kind is not None or public_actor_id is not None
+            ) and (
+                public_actor_kind != "character"
+                or actor_kind != public_actor_kind
+                or not public_actor_id
+                or actor_id != public_actor_id
+            ):
+                raise self._public_activity_unavailable()
             if str(actor.get("status","alive"))!="alive" or int(actor.get("hp",0))<=0:
                 raise ValueError("actor cannot use activity while dead or unconscious")
             cfg=self._config_db(db,campaign_id); active_version=cfg["rules_version"]
             if activity["rules_version"] not in {"both",active_version}:
                 raise ValueError(f"activity {activity_id} is {activity['rules_version']} rules but campaign uses {active_version}")
-            if activity.get("object_id") and not db.execute("SELECT 1 FROM rule_actor_objects WHERE campaign_id=? AND actor_kind=? AND actor_id=? AND object_id=?",(campaign_id,actor_kind,actor_id,activity["object_id"])).fetchone():
-                raise ValueError(f"actor does not possess rule object: {activity['object_id']}")
+            object_id = activity.get("object_id")
+            item_object_owned = False
+            if _item_object_id is not None:
+                item_object_id = self.e._clean_id(_item_object_id)
+                item_object = db.execute(
+                    "SELECT object_kind FROM rule_objects WHERE campaign_id=? AND id=?",
+                    (campaign_id, item_object_id),
+                ).fetchone()
+                if (
+                    not item_object
+                    or str(item_object["object_kind"]) not in {"magic_item", "other"}
+                    or object_id != item_object_id
+                ):
+                    raise ValueError("item activity does not belong to the authored physical item")
+                item_object_owned = True
+            object_owned = bool(
+                item_object_owned
+                or (
+                    object_id
+                    and db.execute(
+                        "SELECT 1 FROM rule_actor_objects WHERE campaign_id=? AND actor_kind=? AND actor_id=? AND object_id=?",
+                        (campaign_id, actor_kind, actor_id, object_id),
+                    ).fetchone()
+                )
+            )
+            if public_actor_kind is not None or public_actor_id is not None:
+                if not object_owned:
+                    raise self._public_activity_unavailable()
+            elif object_id and not object_owned:
+                raise ValueError(f"actor does not possess rule object: {object_id}")
             resolved_targets,target_report=self._resolve_targets_db(db,campaign_id,activity,actor_kind,actor_id,targets,combat_id=combat_id,center=center)
+            self._validate_public_activity_scope_db(
+                db,
+                campaign_id,
+                actor_kind=actor_kind,
+                actor_id=actor_id,
+                actor=actor,
+                targets=resolved_targets,
+                combat_id=combat_id,
+                public_actor_kind=public_actor_kind,
+                public_actor_id=public_actor_id,
+            )
             # Validate action economy and all consumable resources before the first mutation.
             action_use=self._consume_action_economy_db(db,campaign_id,combat_id,actor_kind,actor_id,activity["activation"])
             consumption=self._consume_resources_db(db,campaign_id,actor_kind,actor_id,activity["consumption"],slot_level=slot_level)
@@ -1411,8 +2058,17 @@ class RulesKernel:
             if activity["activity_type"] in {"save","damage"} and damage_parts:
                 shared_damage=self._roll_parts_db(db,campaign_id,damage_parts,critical=False,namespace=f"activity:{activity_id}:shared",bonus=int(source_modifiers["damage_bonus"]))
             results=[]
-            for target_ref in resolved_targets:
+            for target_index, target_ref in enumerate(resolved_targets):
                 target_kind,target_id=target_ref["kind"],target_ref["id"]; target=self.e._get_actor_db(db,campaign_id,target_kind,target_id); result={"target":{"kind":target_kind,"id":target_id,"name":target["name"]}}
+                public_damage_source = None
+                if public_actor_kind == actor_kind == "character" and public_actor_id == actor_id:
+                    public_damage_source = {
+                        "actor_kind": actor_kind,
+                        "actor_id": actor_id,
+                        "source_id": "activity-outcome:" + hashlib.sha256(
+                            f"{activity_id}\x00{revision}\x00{target_index}\x00{target_kind}\x00{target_id}".encode("utf-8")
+                        ).hexdigest(),
+                    }
                 activity_type=activity["activity_type"]
                 if activity_type=="attack":
                     attack=activity["attack"] or {}; ability=str(attack.get("ability") or (actor_profile.get("spellcasting_ability") if attack.get("classification")=="spell" else "str") or "str"); bonus=self._actor_mod(actor,ability)+int(attack.get("bonus",0))+int(source_modifiers["attack_bonus"])+(self._prof_bonus(actor) if bool(attack.get("proficient",True)) else 0)
@@ -1424,7 +2080,7 @@ class RulesKernel:
                         hit_reactions=self._fire_reactions_db(db,campaign_id,"after_hit",{"hit":True,"critical":critical,"activity_tags":activity["tags"],"target_kind":target_kind,"target_id":target_id},combat_id=combat_id,group_id=group_id)
                         result["reactions"]["after_hit"]=hit_reactions
                         if damage_parts:
-                            rolled=self._roll_parts_db(db,campaign_id,damage_parts,critical=critical,namespace=f"activity:{activity_id}:damage:{target_id}",bonus=int(source_modifiers["damage_bonus"])); result["damage"]=self._apply_damage_db(db,campaign_id,target_kind,target_id,rolled,revision=revision,source_name=activity["name"],combat_id=combat_id)
+                            rolled=self._roll_parts_db(db,campaign_id,damage_parts,critical=critical,namespace=f"activity:{activity_id}:damage:{target_id}",bonus=int(source_modifiers["damage_bonus"])); result["damage"]=self._apply_damage_db(db,campaign_id,target_kind,target_id,rolled,revision=revision,source_name=activity["name"],combat_id=combat_id,critical=critical,public_damage_source=public_damage_source)
                 elif activity_type=="save":
                     save=activity["save"] or {}; ability=str(save.get("ability") or "dex"); dc=self._spell_dc(actor,actor_profile,save); self._fire_reactions_db(db,campaign_id,"before_save",{"target_kind":target_kind,"target_id":target_id,"activity_tags":activity["tags"]},combat_id=combat_id,group_id=group_id,owners=[(target_kind,target_id)]); modifier,save_mode=self._save_modifier_db(db,campaign_id,target_kind,target_id,ability); check=self.e._resolve_check_db(db,campaign_id,modifier,dc,mode or save_mode,namespace=f"activity:{activity_id}:save:{target_id}"); save_reactions=self._fire_reactions_db(db,campaign_id,"after_save",{"save_failed":not check["success"],"target_kind":target_kind,"target_id":target_id,"activity_tags":activity["tags"]},combat_id=combat_id,group_id=group_id,owners=[(target_kind,target_id)]); result["save"]={"ability":ability,**check}; result["reactions"]={"after_save":save_reactions}
                     if shared_damage:
@@ -1434,9 +2090,9 @@ class RulesKernel:
                             if check["success"]:
                                 amount=raw//2 if outcome=="half" else (0 if outcome=="none" else raw)
                             adjusted.append({**part,"raw":amount})
-                        result["damage"]=self._apply_damage_db(db,campaign_id,target_kind,target_id,adjusted,revision=revision,source_name=activity["name"],combat_id=combat_id)
+                        result["damage"]=self._apply_damage_db(db,campaign_id,target_kind,target_id,adjusted,revision=revision,source_name=activity["name"],combat_id=combat_id,public_damage_source=public_damage_source)
                 elif activity_type=="damage":
-                    result["damage"]=self._apply_damage_db(db,campaign_id,target_kind,target_id,shared_damage or [],revision=revision,source_name=activity["name"],combat_id=combat_id)
+                    result["damage"]=self._apply_damage_db(db,campaign_id,target_kind,target_id,shared_damage or [],revision=revision,source_name=activity["name"],combat_id=combat_id,public_damage_source=public_damage_source)
                 elif activity_type=="heal":
                     rolled=self._roll_parts_db(db,campaign_id,healing_parts,critical=False,namespace=f"activity:{activity_id}:heal:{target_id}"); result["healing"]=self._heal_db(db,campaign_id,target_kind,target_id,rolled)
                 elif activity_type=="transform":
@@ -1480,11 +2136,29 @@ class RulesKernel:
             before_actor=self.e._get_actor_db(db,campaign_id,actor_kind,actor_id)
             if str(before_actor.get("status","alive"))=="dead":
                 raise ValueError("a dead actor cannot complete an ordinary rest")
+            # The public action-time planner rejects this too, but resting is
+            # a world-clock operation and this durable provider must retain
+            # that invariant for every caller.  Otherwise a trusted/direct
+            # dispatch can advance the world through an active combat.
+            for combat in db.execute(
+                "SELECT participants_json FROM combats WHERE campaign_id=? AND status='active'",
+                (campaign_id,),
+            ):
+                participants = self.e._loads(combat["participants_json"] or "[]")
+                if any(
+                    isinstance(item, dict)
+                    and str(item.get("kind")) == actor_kind
+                    and str(item.get("id")) == actor_id
+                    for item in participants
+                ):
+                    raise ValueError("an actor in active combat cannot complete an ordinary rest")
             if rest_type=="short" and hit_dice_count:
                 if not hit_die_formula:
                     raise ValueError("short-rest hit dice require hit_die_formula")
-                resource=db.execute("SELECT current_value FROM rule_resources WHERE campaign_id=? AND actor_kind=? AND actor_id=? AND resource_key='hit_dice'",(campaign_id,actor_kind,actor_id)).fetchone()
-                if not resource or int(resource["current_value"])<hit_dice_count:
+                resource = self.available_resource_db(
+                    db, campaign_id, actor_kind, actor_id, "hit_dice"
+                )
+                if int(resource["available"]) < hit_dice_count:
                     raise ValueError("insufficient hit dice")
             for row in db.execute("SELECT id,conditions_json FROM rule_reactions WHERE campaign_id=? AND owner_kind=? AND owner_id=? AND trigger='on_rest' AND enabled=1 AND selection_mode='prompt'",(campaign_id,actor_kind,actor_id)).fetchall():
                 if self._reaction_conditions_match(self.e._loads(row["conditions_json"]),{"rest_type":rest_type,"actor_kind":actor_kind,"actor_id":actor_id}):
@@ -1525,6 +2199,15 @@ class RulesKernel:
             self.e._insert_event(db,campaign_id,revision,"rule_rest",summary,actor_id=actor_id,payload=payload)
             return {"campaign_id":campaign_id,"revision":revision,"world":world,**payload}
 
+    def _character_awaits_death_save_db(
+        self, db, campaign_id: str, actor: Mapping[str, Any],
+    ) -> bool:
+        return (
+            str(actor.get("status", "alive")) == "alive"
+            and int(actor["hp"]) == 0
+            and not self._profile_db(db, campaign_id, "character", str(actor["id"]))["stable"]
+        )
+
     def _death_save_db(self, db, campaign_id: str, actor_kind: str, actor_id: str) -> dict[str,Any]:
         """Resolve one death save inside an existing authoritative transaction."""
         actor_kind=self._kind(actor_kind)
@@ -1558,6 +2241,10 @@ class RulesKernel:
                 self.e._mark_npc_dead_db(db,campaign_id,actor_id,revision=revision,world_time=world_time,cause="failed death saves")
             else:
                 db.execute("UPDATE characters SET status='dead',died_on=?,updated_at=? WHERE campaign_id=? AND id=?",(world_time,self.e._now(),campaign_id,actor_id))
+                from .political_succession import PoliticalSuccessionKernel
+                PoliticalSuccessionKernel(self.e).resolve_character_death_db(
+                    db, campaign_id, actor_id, revision=revision, world_time=world_time,
+                )
         self._upsert_profile_db(db,campaign_id,actor_kind,actor_id,death_successes=successes,death_failures=failures,stable=stable)
         self.e._insert_event(db,campaign_id,revision,"death_save",f"{actor['name']} death save: {outcome}",actor_id=actor_id,payload={"roll":roll,"successes":successes,"failures":failures,"stable":stable,"outcome":outcome})
         return {"campaign_id":campaign_id,"revision":revision,"roll":roll,"successes":successes,"failures":failures,"stable":stable,"outcome":outcome}
@@ -1566,48 +2253,58 @@ class RulesKernel:
         with self.e._write_db() as db:
             return self._death_save_db(db,campaign_id,actor_kind,actor_id)
 
-    def apply_advancement(self, campaign_id: str, actor_kind: str, actor_id: str, class_id: str, level: int) -> dict[str,Any]:
+    def apply_advancement_db(self, db: sqlite3.Connection, campaign_id: str, actor_kind: str, actor_id: str, class_id: str, level: int) -> dict[str,Any]:
+        """Apply one earned, authored advancement in the caller's transaction."""
+
         actor_kind=self._kind(actor_kind); level=int(level)
         if not 1<=level<=20:
             raise ValueError("level must be 1..20")
-        with self.e._write_db() as db:
-            actor=self.e._get_actor_db(db,campaign_id,actor_kind,actor_id); cfg=self._config_db(db,campaign_id)
-            if actor_kind=="character":
-                current=int(actor["level"])
-                if level != current + 1:
-                    raise ValueError(f"character advancement must apply exactly the next level ({current+1})")
-                prow=db.execute("SELECT pending_level,class_id FROM character_progression WHERE campaign_id=? AND character_id=?",(campaign_id,actor_id)).fetchone()
-                if not prow or prow["pending_level"] is None or int(prow["pending_level"]) < level:
-                    raise ValueError("character is not eligible for this level; award XP or a milestone first")
-                if prow["class_id"] and str(prow["class_id"]) != str(class_id):
-                    raise ValueError("advancement class does not match authoritative progression class")
-            rows=db.execute("SELECT * FROM rule_advancements WHERE campaign_id=? AND class_id=? AND level=? AND rules_version IN (?, 'both') ORDER BY id",(campaign_id,class_id,level,cfg["rules_version"])).fetchall(); granted=[]; resources=[]
-            for row in rows:
-                for object_id in self.e._loads(row["grant_objects_json"]):
-                    db.execute("INSERT OR IGNORE INTO rule_actor_objects(campaign_id,actor_kind,actor_id,object_id,source,metadata_json,granted_at) VALUES(?,?,?,?,?,'{}',?)",(campaign_id,actor_kind,actor_id,object_id,f"advancement:{class_id}:{level}",self.e._now())); granted.append(object_id)
-                for key,spec in self.e._loads(row["resources_json"]).items():
-                    if isinstance(spec,int):
-                        spec={"max":spec,"current":spec,"recovery":"long_rest"}
-                    maximum=int(spec.get("max",0)); current=int(spec.get("current",maximum)); recovery=str(spec.get("recovery","long_rest"))
-                    if recovery not in self.RECOVERY:
-                        raise ValueError(f"invalid advancement recovery: {recovery}")
-                    db.execute("""INSERT INTO rule_resources(campaign_id,actor_kind,actor_id,resource_key,current_value,max_value,recovery,recovery_amount,last_recovery_marker,updated_at) VALUES(?,?,?,?,?,?,?,?,NULL,?)
-                                  ON CONFLICT(campaign_id,actor_kind,actor_id,resource_key) DO UPDATE SET current_value=MAX(rule_resources.current_value,excluded.current_value),max_value=excluded.max_value,recovery=excluded.recovery,recovery_amount=excluded.recovery_amount,updated_at=excluded.updated_at""",
-                               (campaign_id,actor_kind,actor_id,key,current,maximum,recovery,spec.get("recovery_amount"),self.e._now())); resources.append(key)
-            if actor_kind=="character":
-                now=self.e._now()
-                db.execute("UPDATE characters SET level=?,updated_at=? WHERE campaign_id=? AND id=?",(level,now,campaign_id,actor_id))
-                # Advancement consumes a pending level-up while preserving cumulative XP.
-                db.execute("""INSERT INTO character_progression(campaign_id,character_id,mode,xp,pending_level,milestone_count,class_id,last_level_up_at,updated_at)
-                              VALUES(?,?,'xp',?,NULL,0,?,?,?)
-                              ON CONFLICT(campaign_id,character_id) DO UPDATE SET pending_level=CASE WHEN character_progression.pending_level IS NULL OR character_progression.pending_level<=? THEN NULL ELSE character_progression.pending_level END,class_id=excluded.class_id,last_level_up_at=excluded.last_level_up_at,updated_at=excluded.updated_at""",
-                           (campaign_id,actor_id,0,class_id,now,now,level))
-            revision=self.e._next_revision(db,campaign_id); self.e._insert_event(db,campaign_id,revision,"advancement",f"{actor['name']} advanced in {class_id} to level {level}",actor_id=actor_id,payload={"class_id":class_id,"level":level,"granted_objects":granted,"resources":resources})
+        actor=self.e._get_actor_db(db,campaign_id,actor_kind,actor_id); cfg=self._config_db(db,campaign_id)
+        if actor_kind=="character":
+            current=int(actor["level"])
+            if level != current + 1:
+                raise ValueError(f"character advancement must apply exactly the next level ({current+1})")
+            prow=db.execute("SELECT pending_level,class_id FROM character_progression WHERE campaign_id=? AND character_id=?",(campaign_id,actor_id)).fetchone()
+            if not prow or prow["pending_level"] is None or int(prow["pending_level"]) < level:
+                raise ValueError("character is not eligible for this level; award XP or a milestone first")
+            if prow["class_id"] and str(prow["class_id"]) != str(class_id):
+                raise ValueError("advancement class does not match authoritative progression class")
+        rows=db.execute("SELECT * FROM rule_advancements WHERE campaign_id=? AND class_id=? AND level=? AND rules_version IN (?, 'both') ORDER BY id",(campaign_id,class_id,level,cfg["rules_version"])).fetchall()
+        if not rows:
+            raise ValueError("no authored advancement supports this class, level, and rules version")
+        granted=[]; resources=[]
+        for row in rows:
+            for object_id in self.e._loads(row["grant_objects_json"]):
+                db.execute("INSERT OR IGNORE INTO rule_actor_objects(campaign_id,actor_kind,actor_id,object_id,source,metadata_json,granted_at) VALUES(?,?,?,?,?,'{}',?)",(campaign_id,actor_kind,actor_id,object_id,f"advancement:{class_id}:{level}",self.e._now())); granted.append(object_id)
+            for key,spec in self.e._loads(row["resources_json"]).items():
+                if isinstance(spec,int):
+                    spec={"max":spec,"current":spec,"recovery":"long_rest"}
+                maximum=int(spec.get("max",0)); current=int(spec.get("current",maximum)); recovery=str(spec.get("recovery","long_rest"))
+                if recovery not in self.RECOVERY:
+                    raise ValueError(f"invalid advancement recovery: {recovery}")
+                db.execute("""INSERT INTO rule_resources(campaign_id,actor_kind,actor_id,resource_key,current_value,max_value,recovery,recovery_amount,last_recovery_marker,updated_at) VALUES(?,?,?,?,?,?,?,?,NULL,?)
+                              ON CONFLICT(campaign_id,actor_kind,actor_id,resource_key) DO UPDATE SET current_value=MAX(rule_resources.current_value,excluded.current_value),max_value=excluded.max_value,recovery=excluded.recovery,recovery_amount=excluded.recovery_amount,updated_at=excluded.updated_at""",
+                           (campaign_id,actor_kind,actor_id,key,current,maximum,recovery,spec.get("recovery_amount"),self.e._now())); resources.append(key)
+        if actor_kind=="character":
+            now=self.e._now()
+            db.execute("UPDATE characters SET level=?,updated_at=? WHERE campaign_id=? AND id=?",(level,now,campaign_id,actor_id))
+            # Advancement consumes a pending level-up while preserving cumulative XP.
+            db.execute("""INSERT INTO character_progression(campaign_id,character_id,mode,xp,pending_level,milestone_count,class_id,last_level_up_at,updated_at)
+                          VALUES(?,?,'xp',?,NULL,0,?,?,?)
+                          ON CONFLICT(campaign_id,character_id) DO UPDATE SET pending_level=CASE WHEN character_progression.pending_level IS NULL OR character_progression.pending_level<=? THEN NULL ELSE character_progression.pending_level END,class_id=excluded.class_id,last_level_up_at=excluded.last_level_up_at,updated_at=excluded.updated_at""",
+                       (campaign_id,actor_id,0,class_id,now,now,level))
+        revision=self.e._next_revision(db,campaign_id); self.e._insert_event(db,campaign_id,revision,"advancement",f"{actor['name']} advanced in {class_id} to level {level}",actor_id=actor_id,payload={"class_id":class_id,"level":level,"granted_objects":granted,"resources":resources})
         return {"campaign_id":campaign_id,"revision":revision,"actor_id":actor_id,"class_id":class_id,"level":level,"granted_objects":granted,"resources":resources}
+
+    def apply_advancement(self, campaign_id: str, actor_kind: str, actor_id: str, class_id: str, level: int) -> dict[str,Any]:
+        with self.e._write_db() as db:
+            return self.apply_advancement_db(
+                db, campaign_id, actor_kind, actor_id, class_id, level
+            )
 
     # ---------- dispatch ----------
 
-    def dispatch(self, operation: str, campaign_id: str="default", payload: dict[str,Any]|None=None) -> Any:
+    def dispatch(self, operation: str, campaign_id: str="default", payload: dict[str,Any]|None=None, *, public_actor_kind: str|None=None, public_actor_id: str|None=None) -> Any:
         data=dict(payload or {})
         if operation=="configure": return self.configure(campaign_id,**data)
         if operation=="set_actor_profile": return self.set_actor_profile(campaign_id,**data)
@@ -1616,7 +2313,7 @@ class RulesKernel:
         if operation=="grant_object": return self.grant_object(campaign_id,**data)
         if operation=="set_resource": return self.set_resource(campaign_id,**data)
         if operation=="define_reaction": return self.define_reaction(campaign_id,**data)
-        if operation=="resolve_activity": return self.resolve_activity(campaign_id,**data)
+        if operation=="resolve_activity": return self.resolve_activity(campaign_id,**data,public_actor_kind=public_actor_kind,public_actor_id=public_actor_id)
         if operation=="move": return self.move_in_combat(campaign_id,**data)
         if operation=="rest": return self.rest(campaign_id,**data)
         if operation=="death_save": return self.death_save(campaign_id,**data)

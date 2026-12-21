@@ -46,6 +46,7 @@ ALLOWED_EXPORTS = frozenset(
         "retry_endpoint",
         "save_gpt_entry_url",
         "select_character",
+        "set_pbem_policy",
         "snapshot",
     }
 )
@@ -212,12 +213,29 @@ class BridgeResultConfidentialityTests(unittest.TestCase):
             pass
 
     def _results(self) -> dict[str, object]:
+        endpoint_unavailable = {
+            "status": "UNAVAILABLE",
+            "provider": "cloudflare_quick",
+            "error_code": "ENDPOINT_UNAVAILABLE",
+            "retryable": True,
+        }
+        with (
+            mock.patch(
+                "world_engine_startup.ensure_launcher_config",
+                return_value=("test-only-key", False),
+            ),
+            mock.patch(
+                "world_engine_startup.ensure_endpoint_outcome",
+                return_value=endpoint_unavailable,
+            ),
+        ):
+            retry_endpoint = self.api.retry_endpoint()
         return {
             "bootstrap": self.api.bootstrap(),
             "campaigns": self.api.campaigns("list", {"include_archived": True}),
             "snapshot": self.api.snapshot(),
             "select_character": self.api.select_character("pc"),
-            "retry_endpoint": self.api.retry_endpoint(),
+            "retry_endpoint": retry_endpoint,
         }
 
     def test_no_forbidden_key_in_any_bridge_result(self) -> None:
@@ -244,6 +262,31 @@ class BridgeResultConfidentialityTests(unittest.TestCase):
                 json.dumps(payload)
             except TypeError as exc:  # pragma: no cover - failure path
                 self.fail(f"{name} is not JSON-serializable: {exc}")
+
+    def test_pbem_policy_switch_is_finite_persistent_and_immediate(self) -> None:
+        data = Path(self.tmp.name)
+        with mock.patch("world_engine_companion.persistent_data_dir", return_value=data):
+            initial = self.api.bootstrap()["pbem_policy"]
+            enabled = self.api.set_pbem_policy(True)
+            refreshed = self.api.bootstrap()["pbem_policy"]
+            disabled = self.api.set_pbem_policy(False)
+            rejected = self.api.set_pbem_policy("yes")  # type: ignore[arg-type]
+
+        self.assertEqual(
+            {"enabled": False, "default": False, "restart_required": False}, initial
+        )
+        self.assertEqual(
+            {
+                "ok": True,
+                "enabled": True,
+                "restart_required": False,
+                "message": "PBEM compatibility policy enabled.",
+            },
+            enabled,
+        )
+        self.assertTrue(refreshed["enabled"])
+        self.assertFalse(disabled["enabled"])
+        self.assertEqual("INVALID_PBEM_POLICY_SETTING", rejected["code"])
 
     def test_cross_campaign_state_is_not_reachable(self) -> None:
         engine = self.api._engine  # type: ignore[attr-defined]

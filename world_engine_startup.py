@@ -49,10 +49,29 @@ from world_engine_permanent_endpoint import (
     write_permanent_schema,
 )
 
-VERSION = "5.5.2"
+VERSION = "5.7.0"
 LOCAL_URL = "http://127.0.0.1:8000"
+_RUNTIME_REQUIREMENT_IMPORTS = (
+    ("fastapi", "fastapi"),
+    ("uvicorn", "uvicorn"),
+    ("httpx", "httpx"),
+    ("pywebview", "webview"),
+    ("mapwright", "mapwright"),
+    ("numpy", "numpy"),
+)
+_RUNTIME_TRANSITIVE_IMPORTS = ("pydantic",)
+_RUNTIME_EXACT_VERSIONS = (
+    ("mapwright", "0.27.1"),
+    ("numpy", "2.3.3"),
+)
 COMPANION_INSTANCE_LOCK = "world_engine_companion.lock"
 COMPANION_INSTANCE_RECEIPT = "companion_instance.json"
+STARTUP_PREFERENCES = "startup_preferences.json"
+MANAGED_USER_STARTUP_NAMES = (
+    "WorldEngineBackend.vbs",
+    "WorldEnginePermanentUser.vbs",
+    "WorldEngine4Auto.vbs",
+)
 AUTHTOKEN_URL = "https://dashboard.ngrok.com/get-started/your-authtoken"
 TOKEN_ENV_VARS = ("WORLD_ENGINE_NGROK_AUTHTOKEN", "NGROK_AUTHTOKEN")
 TOKEN_RE = re.compile(r"^[A-Za-z0-9_.=-]{20,512}$")
@@ -545,6 +564,21 @@ def _runtime_probe(command: list[str], *, timeout: float) -> subprocess.Complete
         return subprocess.CompletedProcess(command, 1, "", f"{type(exc).__name__}: {exc}")
 
 
+def _runtime_dependency_probe_command(py: Path) -> list[str]:
+    modules = tuple(module for _distribution, module in _RUNTIME_REQUIREMENT_IMPORTS)
+    modules += _RUNTIME_TRANSITIVE_IMPORTS
+    expected = dict(_RUNTIME_EXACT_VERSIONS)
+    code = (
+        "import importlib,importlib.metadata as _metadata;"
+        f"_modules={modules!r};_expected={expected!r};"
+        "[importlib.import_module(_name) for _name in _modules];"
+        "_actual={_name:_metadata.version(_name) for _name in _expected};"
+        "raise SystemExit(0 if _actual == _expected else "
+        "f'runtime version mismatch: expected {_expected!r}, got {_actual!r}')"
+    )
+    return [str(py), "-c", code]
+
+
 def ensure_runtime_python(root: Path, status: Callable[[str], None] = print) -> Path:
     py = venv_python(root)
     log_path = _dependency_log_path()
@@ -574,7 +608,7 @@ def ensure_runtime_python(root: Path, status: Callable[[str], None] = print) -> 
                 _record_dependency_step(log_path, "pip verification after rebuild", pip_check)
                 raise _dependency_failure("private pip verification after rebuild", pip_check, log_path)
 
-    import_command = [str(py), "-c", "import fastapi,pydantic,uvicorn,webview"]
+    import_command = _runtime_dependency_probe_command(py)
     check = _runtime_probe(import_command, timeout=30)
     if check.returncode != 0:
         status(f"[{VERSION}] Installing/checking World Engine runtime dependencies...")
@@ -1211,7 +1245,7 @@ def install_combined_user_startup(
     base = Path(appdata_dir) if appdata_dir is not None else Path(os.environ.get("APPDATA") or str(Path.home()))
     startup_dir = base / "Microsoft" / "Windows" / "Start Menu" / "Programs" / "Startup"
     startup_dir.mkdir(parents=True, exist_ok=True)
-    for stale in ("WorldEngineBackend.vbs", "WorldEnginePermanentUser.vbs", "WorldEngine4Auto.vbs"):
+    for stale in MANAGED_USER_STARTUP_NAMES:
         try:
             (startup_dir / stale).unlink()
         except FileNotFoundError:
@@ -1226,6 +1260,53 @@ def install_combined_user_startup(
         encoding="utf-8",
     )
     return {"status": "INSTALLED_USER_STARTUP", "startup": str(vbs), "ordered": ["backend", "permanent_endpoint", "verification", "continuous_supervision"], "requires_admin": False}
+
+
+def remove_combined_user_startup(
+    *,
+    platform_name: str | None = None,
+    appdata_dir: Path | None = None,
+) -> dict[str, Any]:
+    """Remove only World Engine-owned login entries when login launch is off."""
+    platform_name = platform_name or os.name
+    if platform_name != "nt":
+        return {"status": "NOT_WINDOWS", "removed": []}
+    base = Path(appdata_dir) if appdata_dir is not None else Path(
+        os.environ.get("APPDATA") or str(Path.home())
+    )
+    startup_dir = base / "Microsoft" / "Windows" / "Start Menu" / "Programs" / "Startup"
+    removed: list[str] = []
+    for name in MANAGED_USER_STARTUP_NAMES:
+        target = startup_dir / name
+        try:
+            target.unlink()
+        except FileNotFoundError:
+            continue
+        removed.append(str(target))
+    return {
+        "status": "DISABLED_USER_STARTUP",
+        "removed": removed,
+        "requires_admin": False,
+    }
+
+
+def launch_at_login_preference(data: Path) -> bool:
+    """Missing or malformed preference is safely OFF."""
+    value = load_json(Path(data) / STARTUP_PREFERENCES).get("launch_at_login")
+    return value is True
+
+
+def save_launch_at_login_preference(data: Path, enabled: bool) -> Path:
+    path = Path(data) / STARTUP_PREFERENCES
+    atomic_json(
+        path,
+        {
+            "version": 1,
+            "launch_at_login": bool(enabled),
+            "updated_at_unix": int(time.time()),
+        },
+    )
+    return path
 
 
 def _acquire_supervisor_lock(data: Path):
@@ -1512,7 +1593,8 @@ def automatic_startup(
     launch_ui: bool = True,
     reveal_setup_artifacts: bool = True,
     force_copy_api_key: bool = False,
-    start_supervisor: bool = True,
+    launch_at_login: bool | None = None,
+    start_supervisor: bool | None = None,
     status: Callable[[str], None] = print,
 ) -> dict[str, Any]:
     root = normalize_install_root(root)
@@ -1520,6 +1602,11 @@ def automatic_startup(
         raise StartupError(f"World Engine app.py not found under {root}")
     data = persistent_data_dir()
     data.mkdir(parents=True, exist_ok=True)
+    if launch_at_login is None:
+        login_startup_enabled = launch_at_login_preference(data)
+    else:
+        login_startup_enabled = bool(launch_at_login)
+        save_launch_at_login_preference(data, login_startup_enabled)
     migration = migrate_legacy_data(root / "data", data)
     previous_migration = auto_migrate_from_previous_install(root, data)
     install_environment(data)
@@ -1548,9 +1635,18 @@ def automatic_startup(
         allow_download=allow_download,
         clipboard_timeout=clipboard_timeout, status=status,
     )
-    # One ordered per-user bootstrap avoids a race between separate backend and endpoint entries.
-    backend_startup = install_combined_user_startup(root, python_exe, data)
-    supervisor = start_supervisor_process(root, python_exe) if start_supervisor else {"status": "DISABLED"}
+    # Background login launch is optional. Older releases installed this entry
+    # on every run; missing preference now means OFF and removes that residue.
+    if login_startup_enabled:
+        backend_startup = install_combined_user_startup(root, python_exe, data)
+    else:
+        backend_startup = remove_combined_user_startup()
+    supervisor_enabled = login_startup_enabled if start_supervisor is None else bool(start_supervisor)
+    supervisor = (
+        start_supervisor_process(root, python_exe)
+        if supervisor_enabled
+        else {"status": "DISABLED", "reason": "launch_at_login_not_enabled"}
+    )
     endpoint_ready = endpoint.get("status") == EndpointStatus.READY.value and bool(endpoint.get("public_url"))
     if endpoint_ready:
         verification = verify_endpoint(str(endpoint["public_url"]), api_key, attempts=3, delay=0.5)
@@ -1606,6 +1702,7 @@ def automatic_startup(
         "final_verification": verification,
         "backend_startup": backend_startup,
         "supervisor": supervisor,
+        "launch_at_login": login_startup_enabled,
         "ready_file": str(ready_path) if endpoint_ready else None,
         "local_ready_file": str(local_ready_path),
     }
@@ -1626,7 +1723,7 @@ def automatic_startup(
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description=f"World Engine {VERSION} automatic backend + public HTTPS startup")
+    parser = argparse.ArgumentParser(description=f"World Engine {VERSION} local Companion startup")
     parser.add_argument("--root", default=str(Path(__file__).resolve().parent))
     parser.add_argument("--non-interactive", action="store_true")
     parser.add_argument("--no-download", action="store_true")
@@ -1636,9 +1733,19 @@ def main() -> int:
     parser.add_argument("--copy-api-key", action="store_true")
     parser.add_argument("--supervise", action="store_true")
     parser.add_argument("--supervisor-interval", type=int, default=30)
+    login_group = parser.add_mutually_exclusive_group()
+    login_group.add_argument("--enable-launch-at-login", action="store_true")
+    login_group.add_argument("--disable-launch-at-login", action="store_true")
     args = parser.parse_args()
     if args.supervise:
         return supervise(Path(args.root), interval_seconds=args.supervisor_interval)
+    launch_at_login = (
+        True
+        if args.enable_launch_at_login
+        else False
+        if args.disable_launch_at_login
+        else None
+    )
     try:
         result = automatic_startup(
             Path(args.root), interactive=not args.non_interactive,
@@ -1647,6 +1754,7 @@ def main() -> int:
             launch_ui=not args.no_launcher,
             reveal_setup_artifacts=not args.no_reveal,
             force_copy_api_key=args.copy_api_key,
+            launch_at_login=launch_at_login,
         )
         print(json.dumps({
             "status": result["status"],

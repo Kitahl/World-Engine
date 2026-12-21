@@ -166,7 +166,9 @@ def test_maximum_public_bootstrap_configuration_passes_dry_run(monkeypatch: pyte
         assert result["world"]["counts"] == {
             "locations": 8,
             "factions": 4,
-            "npcs": 12,
+            # Twelve faction members plus one generated local service provider
+            # for each of the eight playable locations.
+            "npcs": 20,
             "characters": 1,
             "resource_nodes": 10,
             "quests": 4,

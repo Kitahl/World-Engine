@@ -1,0 +1,4 @@
+fastapi>=0.128,<1
+pydantic>=2.12,<3
+numpy==2.3.3
+mapwright==0.27.1

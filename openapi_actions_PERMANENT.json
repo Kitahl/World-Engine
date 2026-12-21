@@ -1,0 +1,1628 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "World Engine GPT Actions API",
+    "description": "Persistent authoritative world/game-state API for the World Engine GPT, including the World Engine Turn Protocol (WETP-1.0), capability routing, a universal entity/relationship graph, knowledge provenance, a bounded context compiler, deterministic tabletop-RPG rules, WORLD/SCENE spatial layers, off-screen simulation, automatic image cues, persistent visual continuity, and a shadow-safe narrative director/dialogue/prose-quality compiler. ChatGPT normalizes intent and renders prose; this service owns facts, routing, context selection, mutations, narrative contracts, and audit records.",
+    "version": "5.7.0",
+    "x-action-contract-version": "WE-ACTION-CONTRACT-2.27"
+  },
+  "paths": {
+    "/api/turn": {
+      "post": {
+        "summary": "Resolve Turn",
+        "description": "Route one normalized player turn through the World Engine Turn Protocol (WETP-1.0).\n\nChatGPT supplies bounded intent objects; the backend selects capabilities,\ncompiles relevant context, executes deterministic providers, records\nidempotency/revisions, and returns an auditable result packet.",
+        "operationId": "resolveTurn",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResolveTurnRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Resolveturn",
+                  "properties": {}
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionErrorResponse"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Content Too Large",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Content",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "x-openai-isConsequential": false
+      }
+    },
+    "/api/visual/profile": {
+      "post": {
+        "summary": "Save Visual Profile",
+        "description": "Persist authoritative appearance/gear descriptors and request a canonical identity reference when due.",
+        "operationId": "saveVisualProfile",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VisualProfileRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Savevisualprofile",
+                  "properties": {}
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "x-openai-isConsequential": false
+      }
+    },
+    "/api/visual/cue": {
+      "post": {
+        "summary": "Build Image Cue",
+        "description": "Build a prompt/package for ChatGPT native image generation at scene starts, battle starts, new locations, or event choices.",
+        "operationId": "buildImageCue",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ImageCueRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Buildimagecue",
+                  "properties": {}
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "x-openai-isConsequential": false
+      }
+    },
+    "/api/visual/record": {
+      "post": {
+        "summary": "Record Image Generation",
+        "description": "Record that an image cue has already been served so repeated scenes do not spam duplicate images.",
+        "operationId": "recordImageGeneration",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ImageRecordRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Recordimagegeneration",
+                  "properties": {}
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "x-openai-isConsequential": false
+      }
+    },
+    "/api/presentation": {
+      "post": {
+        "summary": "Publish Presentation",
+        "description": "Validate and durably publish exact accepted narration without mutating world state.",
+        "operationId": "publishPresentation",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PublishPresentationRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Publishpresentation",
+                  "properties": {}
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "x-openai-isConsequential": false
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "ActionErrorDetail": {
+        "properties": {
+          "code": {
+            "type": "string",
+            "title": "Code"
+          },
+          "stage": {
+            "type": "string",
+            "enum": [
+              "schema",
+              "availability",
+              "authorization",
+              "feasibility",
+              "revision",
+              "dependency"
+            ],
+            "title": "Stage"
+          },
+          "retryable": {
+            "type": "boolean",
+            "title": "Retryable"
+          },
+          "recovery": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "title": "Recovery",
+            "properties": {}
+          },
+          "field": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Field"
+          },
+          "intent_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Intent Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "code",
+          "stage",
+          "retryable",
+          "recovery"
+        ],
+        "title": "ActionErrorDetail"
+      },
+      "ActionErrorResponse": {
+        "properties": {
+          "detail": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ActionErrorDetail"
+              },
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "properties": {}
+                },
+                "type": "array"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Detail"
+          }
+        },
+        "type": "object",
+        "required": [
+          "detail"
+        ],
+        "title": "ActionErrorResponse"
+      },
+      "CampaignBootstrapConfig": {
+        "properties": {
+          "location_count": {
+            "type": "integer",
+            "maximum": 20.0,
+            "minimum": 3.0,
+            "title": "Location Count",
+            "default": 6
+          },
+          "faction_count": {
+            "type": "integer",
+            "maximum": 4.0,
+            "minimum": 2.0,
+            "title": "Faction Count",
+            "default": 3
+          },
+          "npcs_per_faction": {
+            "type": "integer",
+            "maximum": 3.0,
+            "minimum": 1.0,
+            "title": "Npcs Per Faction",
+            "default": 2
+          },
+          "resource_count": {
+            "type": "integer",
+            "maximum": 10.0,
+            "minimum": 1.0,
+            "title": "Resource Count",
+            "default": 6
+          },
+          "quest_count": {
+            "type": "integer",
+            "maximum": 4.0,
+            "minimum": 1.0,
+            "title": "Quest Count",
+            "default": 2
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "CampaignBootstrapConfig"
+      },
+      "CampaignBootstrapRequest": {
+        "properties": {
+          "creature_profile": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object",
+                "properties": {}
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Creature Profile",
+            "description": "Play a creature. Supply a preset species or explicit anatomy, manipulators, terrain and diet."
+          },
+          "wild_creature_profile": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object",
+                "properties": {}
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Wild Creature Profile",
+            "description": "Observe independent wild individuals with this profile as a human player."
+          },
+          "seed": {
+            "type": "string",
+            "maxLength": 256,
+            "minLength": 1,
+            "title": "Seed",
+            "default": "my-world"
+          },
+          "namespace": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,39}$",
+            "title": "Namespace",
+            "default": "bootstrap"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 120,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "premise": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 2000,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Premise"
+          },
+          "tone": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 120,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tone"
+          },
+          "magic": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 120,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Magic"
+          },
+          "player_name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 120,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Player Name"
+          },
+          "player_concept": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 500,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Player Concept"
+          },
+          "origin": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OriginProfile"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "player_ancestry": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 120,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Player Ancestry",
+            "description": "Setting-authentic ancestry/species identity for the starting character. It is persisted as authoritative character identity, but grants no rules effects unless installed mechanics explicitly reference it."
+          },
+          "spatial_mode": {
+            "type": "string",
+            "enum": [
+              "original",
+              "custom",
+              "canonical"
+            ],
+            "title": "Spatial Mode",
+            "description": "Generate playable geography for any original or named fan-fiction setting, without a geography pack. All values use generated campaign geography; canonical is retained as a compatibility spelling, not certified map fidelity.",
+            "default": "original"
+          },
+          "setting": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CampaignSettingBrief"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional ChatGPT-authored setting locations, factions and NPCs, applied in generated order. The first location is the starting location. Supply at most config.location_count locations, config.faction_count factions and config.faction_count * config.npcs_per_faction NPCs. Unspecified entries are generated. No research, license declaration or geography pack is required."
+          },
+          "spatial_brief": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CampaignSpatialBrief"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional explicit starting terrain, compatible climate, and distance relationship scale. This is authoritative typed input; premise and setting prose are never mined for spatial facts."
+          },
+          "config": {
+            "$ref": "#/components/schemas/CampaignBootstrapConfig"
+          },
+          "enable_autonomous_items": {
+            "type": "boolean",
+            "title": "Enable Autonomous Items",
+            "description": "Enable the explicit humanoid item policy for this new world: NPC needs and supply management on the world clock. Never automates the player or retrofits an existing save.",
+            "default": true
+          },
+          "enable_survival": {
+            "type": "boolean",
+            "title": "Enable Survival",
+            "description": "Enable the bounded player hunger, thirst, fatigue and weather-exposure profile for the generated starting character. This is separate from NPC autonomous item management and never changes an existing save.",
+            "default": true
+          },
+          "enable_wildlife_stock": {
+            "type": "boolean",
+            "title": "Enable Wildlife Stock",
+            "description": "Add a finite, regenerating wild game resource to the starting region.",
+            "default": false
+          },
+          "enable_starter_farm": {
+            "type": "boolean",
+            "title": "Enable Starter Farm",
+            "description": "Add one character-owned starter crop plot to this new world. Seed and water remain finite market goods; no player inventory is granted and existing saves are never retrofitted.",
+            "default": false
+          },
+          "enable_institution_favor": {
+            "type": "boolean",
+            "title": "Enable Institution Favor",
+            "description": "Add one funded local institution favor to this new world. The accepting character must perform the real objective action; existing saves are never retrofitted.",
+            "default": false
+          },
+          "enable_starter_business_offer": {
+            "type": "boolean",
+            "title": "Enable Starter Business Offer",
+            "description": "Add a separate inactive local producer offered for purchase in this new world. Purchase costs existing money, transfers only that producer, and grants no stock or extra player funds. Existing saves and essential local production remain unchanged.",
+            "default": false
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "CampaignBootstrapRequest",
+        "description": "Closed creative brief for first-time, validated world generation."
+      },
+      "CampaignSettingBrief": {
+        "properties": {
+          "locations": {
+            "items": {
+              "$ref": "#/components/schemas/CampaignSettingEntry"
+            },
+            "type": "array",
+            "maxItems": 20,
+            "title": "Locations"
+          },
+          "factions": {
+            "items": {
+              "$ref": "#/components/schemas/CampaignSettingEntry"
+            },
+            "type": "array",
+            "maxItems": 4,
+            "title": "Factions"
+          },
+          "npcs": {
+            "items": {
+              "$ref": "#/components/schemas/CampaignSettingEntry"
+            },
+            "type": "array",
+            "maxItems": 12,
+            "title": "Npcs"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "CampaignSettingBrief",
+        "description": "Creative setting content; generated IDs and mechanics remain server-owned."
+      },
+      "CampaignSettingEntry": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Name"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 1000,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "title": "CampaignSettingEntry"
+      },
+      "CampaignSpatialBrief": {
+        "properties": {
+          "starting_terrain": {
+            "type": "string",
+            "enum": [
+              "forest",
+              "plains",
+              "coast",
+              "highlands",
+              "wetlands",
+              "desert",
+              "tundra"
+            ],
+            "title": "Starting Terrain",
+            "description": "Required terrain at the first (starting) location."
+          },
+          "starting_climate": {
+            "type": "string",
+            "enum": [
+              "temperate",
+              "coastal",
+              "alpine",
+              "arid",
+              "arctic"
+            ],
+            "title": "Starting Climate",
+            "description": "Required climate at the first (starting) location."
+          },
+          "relationship_scale": {
+            "type": "string",
+            "enum": [
+              "nearby",
+              "regional"
+            ],
+            "title": "Relationship Scale",
+            "description": "Use nearby for a compact local frontier whose generated locations and terrain routes are only a few miles apart; regional preserves the normal regional atlas scale."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "starting_terrain",
+          "starting_climate",
+          "relationship_scale"
+        ],
+        "title": "CampaignSpatialBrief",
+        "description": "Typed spatial intent; Mapwright still owns generated physical geometry."
+      },
+      "HTTPValidationError": {
+        "properties": {
+          "detail": {
+            "items": {
+              "$ref": "#/components/schemas/ValidationError"
+            },
+            "type": "array",
+            "title": "Detail"
+          }
+        },
+        "type": "object",
+        "title": "HTTPValidationError"
+      },
+      "ImageCueRequest": {
+        "properties": {
+          "campaign_id": {
+            "type": "string",
+            "title": "Campaign Id",
+            "default": "default"
+          },
+          "trigger_type": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "scene_start",
+                  "battle_start",
+                  "new_location",
+                  "event_choice",
+                  "character_reference",
+                  "npc_reference"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trigger Type"
+          },
+          "location_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Location Id"
+          },
+          "combat_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Combat Id"
+          },
+          "scene_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scene Key"
+          },
+          "summary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Summary"
+          },
+          "choice_options": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Choice Options"
+          },
+          "aspect_ratio": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Aspect Ratio"
+          },
+          "force": {
+            "type": "boolean",
+            "title": "Force",
+            "default": false
+          },
+          "decision_phase": {
+            "type": "string",
+            "enum": [
+              "before",
+              "after"
+            ],
+            "title": "Decision Phase",
+            "default": "before"
+          },
+          "entity_kind": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "character",
+                  "npc"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Entity Kind"
+          },
+          "entity_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Entity Id"
+          },
+          "recover_current": {
+            "type": "boolean",
+            "title": "Recover Current",
+            "default": false
+          }
+        },
+        "type": "object",
+        "title": "ImageCueRequest"
+      },
+      "ImageRecordRequest": {
+        "properties": {
+          "campaign_id": {
+            "type": "string",
+            "title": "Campaign Id",
+            "default": "default"
+          },
+          "trigger_type": {
+            "type": "string",
+            "enum": [
+              "scene_start",
+              "battle_start",
+              "new_location",
+              "event_choice",
+              "character_reference",
+              "npc_reference"
+            ],
+            "title": "Trigger Type"
+          },
+          "scene_key": {
+            "type": "string",
+            "title": "Scene Key"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "prompt": {
+            "type": "string",
+            "title": "Prompt"
+          },
+          "aspect_ratio": {
+            "type": "string",
+            "title": "Aspect Ratio",
+            "default": "4:3"
+          },
+          "location_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Location Id"
+          },
+          "combat_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Combat Id"
+          },
+          "image_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Image Ref"
+          },
+          "cue_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 100,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cue Id",
+            "description": "Optional server-issued pending cue identifier; copy it unchanged when present."
+          },
+          "cue_token": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 64,
+            "title": "Cue Token",
+            "description": "Opaque integrity token returned by buildImageCue; copy it unchanged."
+          },
+          "observed_title": {
+            "type": "string",
+            "maxLength": 240,
+            "minLength": 1,
+            "title": "Observed Title",
+            "description": "The title visibly returned by native ChatGPT image generation."
+          },
+          "observed_description": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 1200
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Observed Description",
+            "description": "Optional visible description returned with the native generated image."
+          },
+          "status": {
+            "type": "string",
+            "maxLength": 40,
+            "title": "Status",
+            "description": "Generation lifecycle. Completed records require a server-issued cue token and a matching native result title/description; World Engine still does not receive or certify image pixels.",
+            "default": "generated"
+          },
+          "visual_context": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Visual Context",
+            "properties": {}
+          },
+          "entity_kind": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "character",
+                  "npc"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Entity Kind"
+          },
+          "entity_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Entity Id"
+          },
+          "set_as_primary_reference": {
+            "type": "boolean",
+            "title": "Set As Primary Reference",
+            "default": false
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "trigger_type",
+          "scene_key",
+          "title",
+          "prompt",
+          "cue_token",
+          "observed_title"
+        ],
+        "title": "ImageRecordRequest"
+      },
+      "OriginProfile": {
+        "properties": {
+          "circumstance": {
+            "type": "string",
+            "enum": [
+              "poor",
+              "wealthy",
+              "indebted",
+              "employed",
+              "imprisoned",
+              "politically_connected"
+            ],
+            "title": "Circumstance"
+          },
+          "background": {
+            "type": "string",
+            "enum": [
+              "artisan",
+              "scholar",
+              "scout"
+            ],
+            "title": "Background",
+            "default": "scout"
+          },
+          "abilities": {
+            "items": {
+              "type": "string",
+              "enum": [
+                "str",
+                "dex",
+                "con",
+                "int",
+                "wis",
+                "cha"
+              ]
+            },
+            "type": "array",
+            "maxItems": 3,
+            "minItems": 3,
+            "title": "Abilities"
+          },
+          "equipment": {
+            "type": "string",
+            "enum": [
+              "provisions",
+              "supplies"
+            ],
+            "title": "Equipment",
+            "default": "provisions"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "circumstance"
+        ],
+        "title": "OriginProfile"
+      },
+      "PublishPresentationRequest": {
+        "properties": {
+          "campaign_id": {
+            "type": "string",
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Campaign Id",
+            "default": "default"
+          },
+          "presentation_id": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Presentation Id"
+          },
+          "packet_id": {
+            "type": "string",
+            "maxLength": 160,
+            "minLength": 1,
+            "title": "Packet Id"
+          },
+          "turn_id": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Turn Id"
+          },
+          "expected_revision": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Expected Revision"
+          },
+          "narration": {
+            "type": "string",
+            "maxLength": 24000,
+            "minLength": 1,
+            "title": "Narration"
+          },
+          "choices": {
+            "items": {
+              "type": "string",
+              "maxLength": 500,
+              "minLength": 1
+            },
+            "type": "array",
+            "maxItems": 12,
+            "title": "Choices"
+          },
+          "image_generation_id": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Image Generation Id",
+            "description": "Optional already-recorded image generation for this accepted turn. This stores provenance only; it does not provide image pixels or a render URL."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "presentation_id",
+          "packet_id",
+          "turn_id",
+          "expected_revision",
+          "narration"
+        ],
+        "title": "PublishPresentationRequest"
+      },
+      "ResolveTurnRequest": {
+        "properties": {
+          "campaign_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_.:-]{1,100}$",
+            "title": "Campaign Id",
+            "default": "default"
+          },
+          "actor_kind": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "character"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actor Kind"
+          },
+          "actor_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actor Id"
+          },
+          "player_text": {
+            "type": "string",
+            "maxLength": 20000,
+            "title": "Player Text",
+            "default": ""
+          },
+          "intents": {
+            "items": {
+              "$ref": "#/components/schemas/TurnIntentRequest"
+            },
+            "type": "array",
+            "maxItems": 20,
+            "title": "Intents"
+          },
+          "expected_revision": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Revision"
+          },
+          "expected_catalog_hash": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Catalog Hash",
+            "description": "Copy catalog_hash from the current capabilities response. A changed contract rejects execution before gameplay mutation; refresh capabilities and rebuild the request."
+          },
+          "capability_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9_.]{0,99}$"
+                },
+                "type": "array",
+                "maxItems": 16,
+                "minItems": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Capability Ids",
+            "description": "For mode=capabilities only: request complete schemas for these exact advertised capability IDs. Omit for the full catalog or a schema-free index when the complete response is too large. catalog_hash always identifies the complete current contract."
+          },
+          "idempotency_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Idempotency Key"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "execute",
+              "plan",
+              "context_only",
+              "capabilities",
+              "campaigns",
+              "new_game",
+              "resume",
+              "bootstrap"
+            ],
+            "title": "Mode",
+            "description": "Use campaigns/new_game/resume/bootstrap for the save lifecycle. After a ready resume or bootstrap, send its returned next_request exactly. For player-safe discovery use execute with an advertised discovery or options action. Narrative enforce rejects raw context_only/plan; never invent a scene-opening capability or disable enforcement.",
+            "default": "execute"
+          },
+          "save_slot_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_.:-]{1,100}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Save Slot Id",
+            "description": "For mode=bootstrap: the engine-returned empty slot is required. For mode=resume, omit to use the active save."
+          },
+          "save_name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Save Name",
+            "description": "For mode=new_game only: the player-facing name of the new save."
+          },
+          "max_context_chars": {
+            "type": "integer",
+            "maximum": 60000.0,
+            "minimum": 2000.0,
+            "title": "Max Context Chars",
+            "default": 14000
+          },
+          "include_archive": {
+            "type": "boolean",
+            "title": "Include Archive",
+            "default": false
+          },
+          "continue_on_error": {
+            "type": "boolean",
+            "title": "Continue On Error",
+            "default": false
+          },
+          "retry_failed": {
+            "type": "boolean",
+            "title": "Retry Failed",
+            "default": false
+          },
+          "location_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Location Id"
+          },
+          "image_trigger_type": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "scene_start",
+                  "battle_start",
+                  "new_location",
+                  "event_choice",
+                  "character_reference",
+                  "npc_reference"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Image Trigger Type"
+          },
+          "image_summary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Image Summary"
+          },
+          "choice_options": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Choice Options"
+          },
+          "decision_phase": {
+            "type": "string",
+            "enum": [
+              "before",
+              "after"
+            ],
+            "title": "Decision Phase",
+            "default": "before"
+          },
+          "major_consequence": {
+            "type": "boolean",
+            "title": "Major Consequence",
+            "default": false
+          },
+          "narrative_mode_override": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "off",
+                  "shadow",
+                  "compare",
+                  "enforce"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Narrative Mode Override"
+          },
+          "narrative_hint": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Narrative Hint",
+            "description": "Optional presentation-only inputs such as scene_function, speaker_id, speech_act, facts_to_reveal, information_to_withhold, subtext, and mechanically_supported_player_effects. These cannot overwrite authoritative state.",
+            "properties": {}
+          },
+          "campaign_setup": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CampaignBootstrapRequest"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For mode=bootstrap only: a bounded creative brief used to generate, validate, dry-run, and atomically promote the first playable world and character."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "ResolveTurnRequest"
+      },
+      "TurnIntentRequest": {
+        "properties": {
+          "intent_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Intent Id",
+            "description": "Stable identifier within this turn; defaults to intent_1, intent_2, etc."
+          },
+          "type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Type",
+            "description": "Use only an alias returned by the current mode=capabilities contract. An internal or historical alias does not grant public authority. Do not invent scene, inspect, narrative, or setup aliases; opening or refreshing a scene uses the lifecycle next_request or an advertised execute options action."
+          },
+          "capability": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Capability",
+            "description": "Exact capability ID advertised by mode=capabilities; it takes precedence over type. Never infer or invent a capability ID."
+          },
+          "estimated_minutes": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 43200.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Estimated Minutes",
+            "description": "Optional player estimate in minutes. Omit to use the server baseline; capability-specific time bounds still apply."
+          },
+          "parameters": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Parameters",
+            "description": "Canonical action parameters: obtain this capability's executable input_schema from mode=capabilities. Follow its required fields, types, ranges and conditional requirements exactly; do not supply unadvertised fields or caller-owned mechanics.",
+            "properties": {}
+          },
+          "depends_on": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Depends On"
+          },
+          "requires_success_of": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Requires Success Of",
+            "description": "Intent IDs that must expose explicit success=true before this intent may execute."
+          },
+          "optional": {
+            "type": "boolean",
+            "title": "Optional",
+            "default": false
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "TurnIntentRequest"
+      },
+      "ValidationError": {
+        "properties": {
+          "loc": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Location"
+          },
+          "msg": {
+            "type": "string",
+            "title": "Message"
+          },
+          "type": {
+            "type": "string",
+            "title": "Error Type"
+          },
+          "input": {
+            "title": "Input"
+          },
+          "ctx": {
+            "type": "object",
+            "title": "Context",
+            "properties": {}
+          }
+        },
+        "type": "object",
+        "required": [
+          "loc",
+          "msg",
+          "type"
+        ],
+        "title": "ValidationError"
+      },
+      "VisualProfileRequest": {
+        "properties": {
+          "campaign_id": {
+            "type": "string",
+            "title": "Campaign Id",
+            "default": "default"
+          },
+          "entity_kind": {
+            "type": "string",
+            "enum": [
+              "character",
+              "npc"
+            ],
+            "title": "Entity Kind"
+          },
+          "entity_id": {
+            "type": "string",
+            "title": "Entity Id"
+          },
+          "profile": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Profile",
+            "description": "Persistent visual descriptors used only as scene-image continuity inputs; this does not trigger a portrait.",
+            "properties": {}
+          },
+          "merge": {
+            "type": "boolean",
+            "title": "Merge",
+            "default": true
+          }
+        },
+        "type": "object",
+        "required": [
+          "entity_kind",
+          "entity_id"
+        ],
+        "title": "VisualProfileRequest"
+      }
+    },
+    "securitySchemes": {
+      "HTTPBearer": {
+        "type": "http",
+        "scheme": "bearer"
+      }
+    }
+  },
+  "servers": [
+    {
+      "url": "https://YOUR-HOST"
+    }
+  ]
+}

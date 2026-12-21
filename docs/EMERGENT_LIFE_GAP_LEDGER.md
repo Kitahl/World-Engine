@@ -1,0 +1,38 @@
+# Emergent-life integration gap ledger
+
+Current development status is maintained in `EMERGENT_LIFE_IMPLEMENTATION_STATUS.md`. The dated ledger below is the historical Phase 1/1B gap assessment; its Open labels must not be mistaken for a fresh audit of the now-integrated schema-27 source. Employment, organization, demographic, construction, mission, teaching, knowledge and wait adapters now have working implementations and focused gates; full combined/source/package qualification remains pending. General civilization/LOD and autonomous construction planning remain open.
+
+Date: 2026-09-04. Baseline 5.5.2 / schema 26. This ledger separates implemented changes from future work; it is not a whole-product release approval.
+
+| ID | Status | Gap and next gate |
+|---|---|---|
+| EL-001 | Implemented and source-qualified | The normal scheduler did not create initial plans for existing generated NPC goals. The patch uses the existing bounded planner/MOP path, living-NPC eligibility, private retries, fair goal selection, and actual boundary timestamps. Final source suite: 1,011 tests plus 46 subtests passed; 17 new Agency cases. See the Phase 1 verification report. |
+| EL-002 | Open before dynamic provider integration | Malformed registered runtime providers can raise before per-goal failure handling and abort a direct scheduler call. The canonical scheduler currently constructs a fresh Agency kernel with the validated stored provider only; no production registration caller was found. Add provider-local failure isolation, private diagnostics, and bounded retries before connecting new emergent providers. |
+| EL-003 | Implemented and source-qualified | Reproduced an existing active NPC plan executing at zero HP. The executor now defers alive/zero-HP NPCs without attempts, domain effects, receipts or fake step counts; recovery retains the plan. Four new regressions cover multi-step interruption/reopen/recovery, living peers, duplicate boundary, dead-NPC failure and unchanged explicit-character behavior. This is not a universal incapacity gate across all game capabilities or completed job/death cleanup. See CPU scheduler verification. |
+| EL-004 | Open | New goals from needs, roles, beliefs, and opportunities are not implemented by EL-001. Require a real world condition to create a structured goal, select a valid opportunity, and execute through its owner without a test directly authoring that goal. |
+| EL-005 | Design corrected; implementation open | Paid jobs need funded balances, explicit wage mode, real elapsed commute/work, canonical receipts, actor occupancy, and death/release reconciliation. No parallel job, wallet, or headcount authority. Failed intervals must never become retroactive wages. |
+| EL-006 | Open | Existing factions are not yet the proposed operational organizations. Add roles, membership, facilities, authority, obligations, and succession while reusing jobs/economy/property. Require real hiring/payment and lawful leadership transition. |
+| EL-007 | Open | Generated demographic cohorts lack sufficient aging configuration; named materialization and aggregate people must reconcile. Preserve unknown ages in existing saves, require explicit setting mortality/aging profiles, and test births/deaths/movement/households without duplicating people. |
+| EL-008 | Open | Construction needs incremental WESPACE changes backed by actual land, inputs, labor, and project receipts. Full promotion is not a safe add-building operation. Require unrelated geography/discoveries to survive and partial/failed projects to conserve resources. |
+| EL-009 | Open | A mission preseeded in a test is not a condition-generated mission. Demonstrate a legitimate condition → actor knowledge/goal → funded authorized offer → independent acceptance → work → once-only settlement chain. Do not require it in every random seed. |
+| EL-010 | Open | Perceived simulation events do not generally become traceable player WETP beliefs/transfers. Test both confidentiality before discovery and legitimate later acquisition; do not expose unrestricted raw events or public knowledge writes. |
+| EL-011 | Open | Long player actions do not yet stop at relevant world events. Reuse one activity/time authority, settle only elapsed progress, persist the residual interval, and resume exactly once. Private or irrelevant events must not leak through interruption behavior. |
+| EL-012 | Open qualification | Existing week/month stress fixtures exercise configured domains and chunking, not a full autonomous civilization or free-form LLM campaign. Add combined actor-driven positive scenarios, multiple worlds/characters, extreme cases, causal receipts, and longer measured horizons only after the prerequisite features exist. |
+| EL-013 | Not performed for this slice | New-version packaging, clean-extracted qualification, Windows graphical interaction, live ChatGPT Actions/ngrok, and player-save upgrade validation are separate release gates. No new ZIP or live deployment is claimed by this patch. |
+| EL-014 | Implemented and source-qualified | A private row-based helper removes duplicate actor/event lookups within a scheduler batch; the public lookup wrapper remains and callback emission invalidates reuse. Fifteen new parity/privacy/query/cursor/callback tests passed. Matched 256-blocked-NPC month: 31.235s to 16.273s profiled, 1,100,288 fewer SQL calls, identical checked canonical state and counters. Synthetic Agency-only diagnostic, not whole-world scale proof. See CPU scheduler verification. |
+| EL-015 | Open scale qualification | The CPU-scalable report supplies architecture and targets, not proof of ten-million-person capacity. Profile represented counts versus active work and event fan-out; measure latency, memory, backlog and DB/WAL growth. Durable wakeups/LOD need explicit conservation, chronology, fairness and invalidation contracts before adoption. |
+| EL-016 | Open release runtime qualification | Current project runtime: Python 3.13.15 / SQLite 3.50.4, WAL enabled. SQLite's upstream rare WAL-reset race is fixed in 3.50.7 / 3.51.3 or later. No engine corruption reproduced. Qualify a supported patched runtime and save/backup/concurrency behavior before release; do not silently swap system binaries. See CPU research review. |
+
+## Closed defects found during this patch's review
+
+- Zero-HP NPCs with status still `alive` were initially allowed to acquire a new autonomous plan; eligibility now checks both status and HP.
+- An unrelated newly available action initially reset blocked-goal backoff; signatures now follow planning-relevant state/effects instead.
+- A static priority-sorted 32-goal prefix could permanently starve a feasible lower-ranked goal; candidate selection now uses durable least-recent-attempt fairness, then priority/ID.
+- Empty already-satisfied plans must not count as executed actions, and a terminal previous plan digest must not be reported as a new active plan.
+- Malformed legacy activation metadata must not crash the scheduler. Regression cases cover nonobject metadata, invalid numeric strings, overflow, and invalid retry timestamps.
+
+## Measurement limits
+
+The limits bound actors served, candidate goals decoded, planner expansion, and actual attempts/steps. They do not imply that the database does constant work regardless of stored goal count; SQL filtering/sorting still has a data-dependent cost. Opportunity changes are reconsidered when a goal enters the bounded window, not through an instantaneous global watcher.
+
+Test databases are disposable. No player world was seeded, reset, migrated, or deleted, and no running deployment or public Action definition was changed for this slice.

@@ -1,0 +1,150 @@
+{
+  "source_sha256": "5d0cc2152319da4a7143234e7df283343f295d56b755681eddc68522171e63aa",
+  "scope": "Typed parameters from same test function, ordinary bridge and local approval. No menu access inferred.",
+  "requested": 23,
+  "unresolved": [],
+  "observations": [
+    {
+      "operation": "combat.start",
+      "test": "tests/test_c1_legacy_paths.py::test_duel_response_and_controlled_withdrawal",
+      "stage": "completed",
+      "typed_parameters": true
+    },
+    {
+      "operation": "economy.interact:barter",
+      "test": "tests/test_public_market_barter.py::test_public_barter_reopens_replays_and_projects_no_market_private_state",
+      "stage": "completed",
+      "typed_parameters": true
+    },
+    {
+      "operation": "environment.interact:extinguish",
+      "test": "tests/test_c12_outdoor_operations.py::test_public_environment_uses_owned_items_and_persists_the_effect",
+      "stage": "completed",
+      "selected_existing_slot": true,
+      "typed_parameters": true
+    },
+    {
+      "operation": "npc.dialogue.context",
+      "test": "tests/test_c1_legacy_paths.py::test_cue_dialogue_and_server_owned_roll",
+      "stage": "completed",
+      "typed_parameters": true
+    },
+    {
+      "operation": "player.business.interact:post_vacancy",
+      "test": "tests/test_c12_business_operations.py::test_production_and_vacancy_receipts_follow_owned_producer",
+      "stage": "completed",
+      "typed_parameters": true
+    },
+    {
+      "operation": "player.organization_civic.interact:donate_item",
+      "test": "tests/test_checklist_civic_cascades.py::test_public_association_donations_feed_autonomous_capacity_migration_and_development",
+      "stage": "completed",
+      "typed_parameters": true
+    },
+    {
+      "operation": "player.organization_civic.interact:donate_money",
+      "test": "tests/test_checklist_civic_cascades.py::test_public_association_donations_feed_autonomous_capacity_migration_and_development",
+      "stage": "completed",
+      "typed_parameters": true
+    },
+    {
+      "operation": "player.organizations.interact:contribute_item",
+      "test": "tests/test_checklist_civic_cascades.py::test_public_association_donations_feed_autonomous_capacity_migration_and_development",
+      "stage": "completed",
+      "typed_parameters": true
+    },
+    {
+      "operation": "player.organizations.interact:contribute_money",
+      "test": "tests/test_checklist_civic_cascades.py::test_public_association_donations_feed_autonomous_capacity_migration_and_development",
+      "stage": "completed",
+      "typed_parameters": true
+    },
+    {
+      "operation": "player.organizations.interact:create_role",
+      "test": "tests/test_checklist_civic_cascades.py::test_public_association_donations_feed_autonomous_capacity_migration_and_development",
+      "stage": "completed",
+      "typed_parameters": true
+    },
+    {
+      "operation": "player.organizations.interact:form",
+      "test": "tests/test_checklist_civic_cascades.py::test_public_association_donations_feed_autonomous_capacity_migration_and_development",
+      "stage": "completed",
+      "typed_parameters": true
+    },
+    {
+      "operation": "player.organizations.interact:grant_money",
+      "test": "tests/test_c12_group_operations.py::test_member_labor_and_grants_balance_after_reopening",
+      "stage": "completed",
+      "typed_parameters": true
+    },
+    {
+      "operation": "player.organizations.interact:set_resource_policy",
+      "test": "tests/test_checklist_civic_cascades.py::test_public_association_donations_feed_autonomous_capacity_migration_and_development",
+      "stage": "completed",
+      "typed_parameters": true
+    },
+    {
+      "operation": "player.organizations.interact:set_rules",
+      "test": "tests/test_player_organizations.py::test_public_role_rules_and_step_down_preserve_members_and_authority",
+      "stage": "completed",
+      "typed_parameters": true
+    },
+    {
+      "operation": "player.possessions.interact:dispatch",
+      "test": "tests/test_player_shipping.py::test_shipping_loss_is_terminal_idempotent_and_does_not_create_title",
+      "stage": "completed",
+      "typed_parameters": true
+    },
+    {
+      "operation": "player.possessions.interact:gift",
+      "test": "tests/test_property_223.py::test_stolen_quantity_is_not_owned_or_giftable",
+      "stage": "completed",
+      "typed_parameters": true
+    },
+    {
+      "operation": "player.possessions.interact:lend",
+      "test": "tests/test_property_223.py::test_lending_partial_recovery_conserves_title_and_stock",
+      "stage": "completed",
+      "typed_parameters": true
+    },
+    {
+      "operation": "player.possessions.interact:reclaim",
+      "test": "tests/test_property_223.py::test_lending_partial_recovery_conserves_title_and_stock",
+      "stage": "completed",
+      "typed_parameters": true
+    },
+    {
+      "operation": "player.possessions.interact:store",
+      "test": "tests/test_property_223.py::test_shared_retrieval_keeps_remaining_title",
+      "stage": "completed",
+      "typed_parameters": true
+    },
+    {
+      "operation": "player.wilderness.interact:forage",
+      "test": "tests/test_c1_engine_safety.py::test_lone_patch_has_one_winner_and_stable_failure_after_reopen",
+      "stage": "completed",
+      "selected_existing_slot": true,
+      "typed_parameters": true
+    },
+    {
+      "operation": "rules.check:skill",
+      "test": "tests/test_c12_rules_operations.py::test_skill_and_fpc_derive_modifier_and_difficulty_on_the_public_turn",
+      "stage": "completed",
+      "selected_existing_slot": true,
+      "typed_parameters": true
+    },
+    {
+      "operation": "rules.generic:move",
+      "test": "tests/test_c12_rules_operations.py::test_tactical_move_spends_the_controlled_actors_saved_movement_once",
+      "stage": "completed",
+      "selected_existing_slot": true,
+      "typed_parameters": true
+    },
+    {
+      "operation": "visual.cue:event_choice",
+      "test": "tests/test_c12_visual_routes.py::test_visual_triggers_hide_scene_features_and_stacks",
+      "stage": "completed",
+      "typed_parameters": true
+    }
+  ]
+}

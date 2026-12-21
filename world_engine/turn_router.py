@@ -1,41 +1,105 @@
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 import logging
 import math
+import os
 import re
 import sqlite3
+import threading
 import time
-import copy
 from collections import defaultdict, deque
-from datetime import datetime, timezone
-from typing import TYPE_CHECKING, Any, Iterable, Sequence
+from collections.abc import Mapping, Sequence
+from contextlib import contextmanager, nullcontext
+from datetime import datetime, timedelta
+from functools import partial
+from typing import TYPE_CHECKING, Any
 
-from .context.authorization import authorize_candidate, resolve_principal
-from .context.scoring import fixed_point_score
+from .action_contracts import (
+    ACTION_CONTRACT_VERSION,
+    PUBLIC_ACTION_CAPABILITIES,
+    action_input_schema,
+    validate_action,
+)
+from .action_errors import ActionContractError, ContextBudgetError
+from .action_references import resolve_action_references
 from .action_time import (
-    ActionTimeError,
     MAX_PLAYER_TIME_ADVANCE_MINUTES,
+    ActionTimeError,
+    active_combat_id,
     plan_action_times,
     replan_route_from_actual,
 )
-from .pbem import PBEM_VERSION, PBEMPolicy, explicit_step_success
+from .activities import ActivityError
+from .agency import AgencyKernel
+from .context.authorization import authorize_candidate, resolve_principal
+from .context.scoring import fixed_point_score
+from .pbem import (
+    DIRECT_CONSEQUENCE_CAPABILITIES,
+    LEGACY_UNSAFE_PUBLIC_CAPABILITIES,
+    PBEM_VERSION,
+    PLAYER_SAFE_RULE_OPERATIONS,
+    PBEMPolicy,
+    explicit_step_success,
+)
+from .player_checks import prepare_player_check
+from .public_turn_contract import (
+    PUBLIC_TURN_ALIAS_TO_ACTION,
+    PUBLIC_TURN_ALIAS_TO_CAPABILITY,
+    PUBLIC_TURN_ALLOWED_CAPABILITIES,
+    available_public_capabilities_db,
+    public_action_discovery_db,
+)
+from .public_action_providers import PUBLIC_ACTION_REGISTRY
+from .quests import QuestRuntimeKernel
+from .rules import RulesKernel
+from .simulation import SimulationKernel
+from .training import TrainingKernel
 
 logger = logging.getLogger(__name__)
+
+# The engine's per-path lock coordinates local threads and processes. The
+# advisory file lock is not recursive. Nested context compilation and the
+# same thread's turn callbacks must reuse the outer reservation.
+_TURN_SCOPE = threading.local()
+
+
+@contextmanager
+def _shared_turn_lock(engine: "WorldEngine"):
+    from .engine import _database_init_lock
+
+    path = engine.db_path.resolve()
+    key = (os.getpid(), path)
+    held = getattr(_TURN_SCOPE, "held", frozenset())
+    if key in held:
+        yield
+        return
+    # Use the same sidecar as schema installation. A worker cannot observe
+    # half a turn or enter time recovery while the original worker is alive.
+    with _database_init_lock(path):
+        _TURN_SCOPE.held = held | {key}
+        try:
+            yield
+        finally:
+            _TURN_SCOPE.held = held
+
 
 # Public turns may execute already-authored gameplay rules, but they may not
 # author or reconfigure the rules kernel. Keep this guard in the router as
 # defense in depth for callers that bypass the HTTP request model.
-PUBLIC_RULES_GENERIC_OPERATIONS = frozenset({
-    "resolve_activity",
-    "move",
-    "rest",
-    "death_save",
-    "list_effects",
-    "end_effect",
-    "get_actor_rules",
-})
+PUBLIC_RULES_GENERIC_OPERATIONS = PLAYER_SAFE_RULE_OPERATIONS
+
+# Bump when the model-facing read-only context projection changes.  This is
+# deliberately separate from execution idempotency: persisted context/plan
+# responses are safe to recompile after a projection change, while execution
+# records must retain their original replay identity.
+CONTEXT_COMPILER_VERSION = "WECC-1.2"
+
+# Detail retrieval is deliberately bounded.  The full semantic catalog remains
+# the source of its catalog_hash even when a caller asks for only some schemas.
+CAPABILITY_CATALOG_SELECTION_LIMIT = 16
 
 if TYPE_CHECKING:
     from .engine import WorldEngine
@@ -212,6 +276,29 @@ CREATE TABLE IF NOT EXISTS we4_turn_records (
 CREATE INDEX IF NOT EXISTS idx_we4_turn_records_campaign
     ON we4_turn_records(campaign_id, created_at DESC, turn_id);
 
+-- The provider action and router-owned time charge intentionally commit in
+-- separate transactions.  This durable receipt makes the narrow recovery
+-- window idempotent without ever re-running the provider action.
+CREATE TABLE IF NOT EXISTS we4_router_time_recovery_receipts (
+    campaign_id TEXT NOT NULL,
+    turn_id TEXT NOT NULL,
+    intent_id TEXT NOT NULL,
+    planned_minutes INTEGER NOT NULL CHECK(planned_minutes > 0),
+    world_time_before TEXT NOT NULL,
+    world_time_after TEXT NOT NULL,
+    state TEXT NOT NULL CHECK(state IN ('pending','charging','applied')),
+    claim_token TEXT,
+    claimed_at TEXT,
+    applied_at TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY(campaign_id, turn_id, intent_id),
+    FOREIGN KEY(campaign_id, turn_id)
+        REFERENCES we4_turn_records(campaign_id, turn_id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_we4_router_time_recovery_pending
+    ON we4_router_time_recovery_receipts(campaign_id, state, updated_at);
+
 -- Schema 14: authorization-first epistemic claim store and compiler receipts.
 CREATE TABLE IF NOT EXISTS knowledge_claims (
     campaign_id TEXT NOT NULL,
@@ -356,20 +443,32 @@ DEFAULT_CAPABILITIES: tuple[dict[str, Any], ...] = (
     {
         "capability_id": "actor.move", "mode": "RESOLVED", "provider": "engine.move_actor",
         "engine_domain": "space_geography", "version": "4.0.0",
-        "requires": ["actor", "destination"], "writes": ["actor.location", "events"],
+        "requires": ["destination"], "writes": ["actor.location", "events"],
         "context_tiers": ["HOT", "WARM"], "priority": 850, "metadata": {"foundation": 2},
     },
     {
         "capability_id": "space.route", "mode": "READ", "provider": "world_systems.find_path",
-        "engine_domain": "space_geography", "version": "4.0.0",
-        "requires": ["start", "goal"], "writes": [], "context_tiers": ["HOT", "WARM"],
-        "priority": 850, "metadata": {"foundation": 2},
+        "engine_domain": "space_geography", "version": "5.7.0",
+        "requires": [], "writes": [], "context_tiers": ["HOT", "WARM"],
+        "priority": 850, "metadata": {
+            "foundation": 2,
+            "description": "Read-only routing: mode=map uses start/goal map points; mode=travel previews the actual character's canonical route to a known destination. Conditional fields are defined by input_schema.",
+            "travel_provider": "spatial.preview_actor_travel",
+        },
     },
     {
         "capability_id": "rules.check", "mode": "RESOLVED", "provider": "engine.resolve_check",
         "engine_domain": "rules", "version": "4.0.0",
-        "requires": ["modifier", "dc"], "writes": ["rng_ledger"],
-        "context_tiers": ["HOT"], "priority": 860, "metadata": {"foundation": 8},
+        "requires": ["ability?", "skill?", "dc?", "pbem_fpc?"], "writes": ["rng_ledger"],
+        "context_tiers": ["HOT"], "priority": 860,
+        "metadata": {
+            "foundation": 8,
+            "public_parameters": {
+                "preferred": "ability or skill; modifier is derived from the controlled actor",
+                "dc": {"type": "integer", "minimum": 1, "maximum": 30, "default_with_ability_or_skill": 10},
+                "fpc": "separate constrained-check policy; severity determines DC, never arbitrary success",
+            },
+        },
     },
     {
         "capability_id": "rules.attack", "mode": "RESOLVED", "provider": "engine.resolve_attack",
@@ -381,7 +480,7 @@ DEFAULT_CAPABILITIES: tuple[dict[str, Any], ...] = (
     {
         "capability_id": "rules.generic", "mode": "RESOLVED", "provider": "engine.rules_dispatch",
         "engine_domain": "rules", "version": "4.0.0",
-        "requires": ["operation", "payload"], "writes": ["rules_state", "events"],
+        "requires": ["operation", "payload?"], "writes": ["rules_state", "events"],
         "context_tiers": ["HOT", "WARM"], "priority": 840, "metadata": {"foundation": 8},
     },
     {
@@ -411,8 +510,13 @@ DEFAULT_CAPABILITIES: tuple[dict[str, Any], ...] = (
     {
         "capability_id": "npc.dialogue.context", "mode": "RESOLVED", "provider": "context_compiler",
         "engine_domain": "agent_planning_knowledge", "version": "4.0.0",
-        "requires": ["npc", "topic?"], "writes": ["events"], "context_tiers": ["HOT", "WARM", "ARCHIVE"],
-        "priority": 900, "metadata": {"foundation": 7, "description": "Facts for model-authored natural dialogue; no hidden chain of thought."},
+        "requires": ["npc_id", "topic?"], "writes": ["events"], "context_tiers": ["HOT", "WARM", "ARCHIVE"],
+        "priority": 900, "metadata": {
+            "foundation": 7,
+            "description": "Facts for model-authored natural dialogue; no hidden chain of thought.",
+            "target": "npc_id of a living, available NPC at the controlled character's current location",
+            "example_parameters": {"npc_id": "use_a_local_npc_id", "topic": "Ask about local work"},
+        },
     },
     {
         "capability_id": "npc.plan", "mode": "RESOLVED", "provider": "npc_life.plan",
@@ -445,15 +549,40 @@ DEFAULT_CAPABILITIES: tuple[dict[str, Any], ...] = (
         "requires": ["action", "target", "source?"],
         "writes": ["environment_targets", "environment_effects", "world_state", "terrain?", "events"],
         "context_tiers": ["HOT", "WARM", "COLD"], "priority": 895,
-        "metadata": {"foundation": 3, "description": "Actor-local, server-derived physical interaction with sparse authoritative environmental state."},
+        "metadata": {
+            "foundation": 3,
+            "description": "Actor-local, server-derived physical interaction with sparse authoritative environmental state.",
+            "actions": ["inspect", "ignite", "extinguish", "douse"],
+            "target": {
+                "type": "object",
+                "canonical_locator_variants": {
+                    "location": ["type", "id"],
+                    "tile": ["type", "map_id", "x", "y", "z?"],
+                    "scene_feature": ["type", "scene_id", "id"],
+                    "actor": ["type", "actor_kind", "actor_id"],
+                },
+                "restriction": "Existing local locator only; no material, state or outcome overrides",
+            },
+            "example_parameters": {"action": "inspect", "target": {"type": "location", "id": "use_current_location_id"}},
+            "source": "Ignition/extinguishing require a permitted available source; inspection does not.",
+        },
     },
     {
         "capability_id": "economy.interact", "mode": "RESOLVED", "provider": "economy.interact",
         "engine_domain": "economy_production_logistics", "version": "4.7.0",
-        "requires": ["action", "market_id", "item_id?", "qty?"],
+        "requires": ["action", "market_id?", "item_id?", "qty?", "obligation_id?"],
         "writes": ["inventories?", "owner_balances?", "economy_transactions?", "events?"],
         "context_tiers": ["HOT", "WARM", "COLD"], "priority": 894,
-        "metadata": {"foundation": 4, "description": "Actor-bound finite-stock market interaction with server-derived idempotency."},
+        "metadata": {
+            "foundation": 4,
+            "description": "Actor-bound finite-stock market interaction with server-derived idempotency.",
+            "actions": ["inspect", "browse", "market", "quote", "buy", "sell", "barter",
+                        "finances", "borrow", "lend", "repay", "collect", "pay_tax"],
+            "conditional_required": {"quote": ["item_id"], "buy": ["item_id"], "sell": ["item_id"], "barter": ["item_id", "offer_item_id", "offer_qty"]},
+            "market_id": "Existing active public market at the actor's location",
+            "qty": {"default": 1, "exclusive_minimum": 0, "maximum": 1000000000000},
+            "read_actions": ["inspect", "browse", "market", "quote", "finances"],
+        },
     },
     {
         "capability_id": "population.inspect", "mode": "READ", "provider": "population.public_snapshot",
@@ -479,13 +608,13 @@ DEFAULT_CAPABILITIES: tuple[dict[str, Any], ...] = (
         "capability_id": "combat.start", "mode": "RESOLVED", "provider": "engine.start_combat",
         "engine_domain": "rules", "version": "4.0.0",
         "requires": ["combat_id", "location", "participants"], "writes": ["combat", "rng_ledger", "events"],
-        "context_tiers": ["HOT"], "priority": 880, "metadata": {"foundation": 8},
+        "context_tiers": ["HOT"], "priority": 880, "metadata": {"foundation": 8, "player_workflow": "The controlled character and 1..8 local NPC opponents; the server adds consenting combat companions and stages missing tactical positions."},
     },
     {
         "capability_id": "combat.next", "mode": "RESOLVED", "provider": "engine.next_turn",
         "engine_domain": "rules", "version": "4.0.0",
         "requires": ["combat_id"], "writes": ["combat", "effects", "death_saves", "events"],
-        "context_tiers": ["HOT"], "priority": 880, "metadata": {"foundation": 8},
+        "context_tiers": ["HOT"], "priority": 880, "metadata": {"foundation": 8, "player_workflow": "End the controlled character's turn and resolve bounded server-owned NPC turns until your next turn or terminal combat. Inspect npc_responses; never invent actions for an unsupported configuration."},
     },
     {
         "capability_id": "combat.end", "mode": "RESOLVED", "provider": "engine.end_combat",
@@ -525,10 +654,65 @@ DEFAULT_CAPABILITIES: tuple[dict[str, Any], ...] = (
         "context_tiers": ["HOT", "WARM"], "priority": 500,
         "metadata": {"description": "Presentation directive only; never mechanical authority."},
     },
+    {
+        "capability_id": "player.interact", "mode": "SIMULATED",
+        "provider": "player.interact", "engine_domain": "local_interactions", "version": "5.7.0",
+        "requires": ["action"], "writes": ["inventories", "balances", "events", "world_time"],
+        "context_tiers": ["HOT", "WARM"], "priority": 894,
+        "metadata": {
+            "description": "Local social interactions, authored lodging, and explicitly public reachable scene objects. Server owns outcomes, inventory, state and costs.",
+            "discovery": "action=options is read-only and returns current local people, lodging terms and public reachable object affordances; use exact returned IDs.",
+            "time": "server-authored exact duration; caller estimates forbidden",
+        },
+    },
+    {
+        "capability_id": "equipment.interact", "mode": "SIMULATED",
+        "provider": "equipment.interact", "engine_domain": "rules_inventory", "version": "5.7.0",
+        "requires": ["action"], "writes": ["inventories", "equipment_units", "equipment_maintenance_jobs", "rules", "events"],
+        "context_tiers": ["HOT", "WARM"], "priority": 893,
+        "metadata": {
+            "description": "Inspect owned item options, equip, unequip or execute an authored physical-item action. The server owns compatibility, quantities and effects.",
+            "discovery": "Use action=snapshot for actor-owned compatible items and exact use_action names.",
+            "time": "snapshot is read-only; out-of-combat changes/use follow bounded activity time; combat use follows Rules action economy",
+        },
+    },
+    {
+        "capability_id": "agency.affordance.execute", "mode": "SIMULATED",
+        "provider": "agency.public_affordance",
+        "engine_domain": "agent_planning_knowledge", "version": "5.6.0",
+        "requires": ["affordance_id"],
+        "writes": ["world_state", "events", "world_time"],
+        "context_tiers": ["HOT", "WARM"], "priority": 892,
+        "metadata": {
+            "description": "Actor-bound activation of a local authored investigation affordance.",
+            "execution_profile": "procedural_investigation_v1",
+            "allowed_effect_ops": ["world_state.set"],
+            "parameters": {
+                "required": ["affordance_id"],
+                "affordance_id": "use an ID returned by agency.available_affordances",
+            },
+            "time": "exact ceil(stored operator cost_hours * 60); caller estimates are forbidden",
+        },
+    },
+) + tuple(provider.manifest() for provider in PUBLIC_ACTION_REGISTRY)
+
+# The stored/public schema is generated from the same executable definition
+# used at admission. Trusted-only manifests retain their historical schema.
+DEFAULT_CAPABILITIES = tuple(
+    {
+        **manifest,
+        "input_schema": action_input_schema(manifest["capability_id"]),
+    }
+    if manifest["capability_id"] in PUBLIC_ACTION_CAPABILITIES
+    else manifest
+    for manifest in DEFAULT_CAPABILITIES
 )
 
 
+
 INTENT_ALIASES: dict[str, str] = {
+    "affordance": "agency.affordance.execute",
+    "equipment": "equipment.interact",
     "observe": "context.compile",
     "look": "context.compile",
     "inspect": "context.compile",
@@ -561,6 +745,7 @@ INTENT_ALIASES: dict[str, str] = {
     "buy": "economy.interact",
     "sell": "economy.interact",
     "quote": "economy.interact",
+    "barter": "economy.interact",
     "population": "population.inspect",
     "settlement": "population.inspect",
     "census": "population.inspect",
@@ -582,6 +767,7 @@ INTENT_ALIASES: dict[str, str] = {
     "image": "visual.cue",
     "narrative": "narrative.manage",
     "prose": "narrative.manage",
+    "institutions": "institutions.interact",
 }
 
 
@@ -589,7 +775,14 @@ TIER_ORDER = {"HOT": 0, "WARM": 1, "COLD": 2, "ARCHIVE": 3}
 MUTATING_MODES = {"RESOLVED", "SIMULATED", "AUTHOR"}
 def _public_step_error(exc: Exception) -> dict[str, Any]:
     """Map failures to stable public codes without reflecting exception text."""
-    if isinstance(exc, ActionTimeError):
+    if isinstance(exc, ActionContractError):
+        return exc.public_detail()
+    from .player_wilderness import WildernessError
+    if isinstance(exc, WildernessError) and exc.code == "WILDERNESS_STOCK_UNAVAILABLE":
+        # Only reached after an actor-owned, local discovery has been resolved.
+        # Do not report whether the node disappeared or the amount changed.
+        return ActionContractError("WILDERNESS_STOCK_UNAVAILABLE", stage="feasibility").public_detail()
+    if isinstance(exc, (ActionTimeError, ActivityError)):
         code = exc.code
     elif isinstance(exc, KeyError):
         code = "RESOURCE_NOT_FOUND"
@@ -603,7 +796,14 @@ def _public_step_error(exc: Exception) -> dict[str, Any]:
         code = "ACTION_RUNTIME_FAILED"
     else:
         code = "ACTION_FAILED"
-    return {"code": code, "retryable": isinstance(exc, (TimeoutError, ConnectionError))}
+    stage = (
+        "availability" if isinstance(exc, KeyError)
+        else "authorization" if isinstance(exc, PermissionError)
+        else "feasibility"
+    )
+    detail = ActionContractError(code, stage=stage).public_detail()
+    detail["retryable"] = isinstance(exc, (TimeoutError, ConnectionError))
+    return detail
 
 
 
@@ -719,7 +919,17 @@ class TurnRouter:
                        mode=excluded.mode,provider=excluded.provider,engine_domain=excluded.engine_domain,
                        version=excluded.version,requires_json=excluded.requires_json,writes_json=excluded.writes_json,
                        context_tiers_json=excluded.context_tiers_json,input_schema_json=excluded.input_schema_json,
-                       priority=excluded.priority,metadata_json=excluded.metadata_json,updated_at=excluded.updated_at""",
+                       priority=excluded.priority,metadata_json=excluded.metadata_json,updated_at=excluded.updated_at
+                   WHERE we4_capability_manifests.mode IS NOT excluded.mode
+                      OR we4_capability_manifests.provider IS NOT excluded.provider
+                      OR we4_capability_manifests.engine_domain IS NOT excluded.engine_domain
+                      OR we4_capability_manifests.version IS NOT excluded.version
+                      OR we4_capability_manifests.requires_json IS NOT excluded.requires_json
+                      OR we4_capability_manifests.writes_json IS NOT excluded.writes_json
+                      OR we4_capability_manifests.context_tiers_json IS NOT excluded.context_tiers_json
+                      OR we4_capability_manifests.input_schema_json IS NOT excluded.input_schema_json
+                      OR we4_capability_manifests.priority IS NOT excluded.priority
+                      OR we4_capability_manifests.metadata_json IS NOT excluded.metadata_json""",
                 (
                     campaign_id,
                     manifest["capability_id"],
@@ -1086,9 +1296,67 @@ class TurnRouter:
         except (KeyError, ValueError):
             return False
         relation_id = self._relation_id(source_key, relation_type, target_key, namespace)
+        valid_from = None
+        actor_location_sync = (
+            relation_type == "located_in"
+            and namespace in {"character_location", "npc_location"}
+            and target_key.startswith("location:")
+            and (
+                (namespace == "character_location" and source_key.startswith("character:"))
+                or (namespace == "npc_location" and source_key.startswith("npc:"))
+            )
+        )
+        if actor_location_sync:
+            world_time = str(
+                db.execute(
+                    "SELECT world_time FROM campaigns WHERE id=?", (campaign_id,)
+                ).fetchone()["world_time"]
+            )
+            active_rows = db.execute(
+                """SELECT relation_id,target_key FROM we4_relations
+                   WHERE campaign_id=? AND source_key=? AND relation_type='located_in'
+                     AND target_key LIKE 'location:%' AND valid_to IS NULL
+                   ORDER BY created_at,relation_id""",
+                (campaign_id, source_key),
+            ).fetchall()
+            active_current = [
+                row for row in active_rows if str(row["target_key"]) == target_key
+            ]
+            stale_ids = [
+                str(row["relation_id"])
+                for row in active_rows
+                if str(row["target_key"]) != target_key
+            ]
+            if stale_ids:
+                marks = ",".join("?" for _ in stale_ids)
+                db.execute(
+                    f"""UPDATE we4_relations SET valid_to=?,updated_at=?
+                        WHERE campaign_id=? AND relation_id IN ({marks})
+                          AND valid_to IS NULL""",
+                    (world_time, self.e._now(), campaign_id, *stale_ids),
+                )
+            if active_current:
+                return True
+            valid_from = world_time
+            prior_periods = int(
+                db.execute(
+                    """SELECT COUNT(*) FROM we4_relations
+                       WHERE campaign_id=? AND source_key=?
+                         AND relation_type='located_in' AND target_key=?""",
+                    (campaign_id, source_key, target_key),
+                ).fetchone()[0]
+            )
+            if prior_periods:
+                relation_id = self._relation_id(
+                    source_key,
+                    relation_type,
+                    target_key,
+                    f"{namespace}:period:{prior_periods + 1}",
+                )
         self._upsert_relation_db(
             db, campaign_id, source_key, relation_type, target_key,
             relation_id=relation_id, strength=strength, directed=directed,
+            valid_from=valid_from,
             provenance={"source": "typed_table_sync", "namespace": namespace}, metadata=metadata or {},
         )
         return True
@@ -1521,6 +1789,11 @@ class TurnRouter:
         belief["revision"] = revision
         return belief
 
+    def transfer_information_db(self, db, campaign_id, fact_id, receiver, **kwargs):
+        """Strict sender-belief transfer inside the caller's transaction."""
+        from .knowledge_transfer import transfer_information_db
+        return transfer_information_db(self, db, campaign_id, fact_id, receiver, **kwargs)
+
     def transfer_information(
         self,
         campaign_id: str,
@@ -1534,9 +1807,21 @@ class TurnRouter:
         distortion: float = 0.0,
         parent_transfer_id: str | None = None,
         payload: dict[str, Any] | None = None,
+        require_sender_belief: bool = False,
+        minimum_sender_confidence: float = 0.1,
     ) -> dict[str, Any]:
-        self.sync_existing_entities(campaign_id)
         fact_id = self.e._clean_id(fact_id)
+        if require_sender_belief:
+            if sender is None or not transfer_id:
+                raise ValueError("strict transfer requires a sender and stable transfer_id")
+            with self.e._write_db() as db:
+                return self.transfer_information_db(
+                    db, campaign_id, fact_id, receiver, sender=sender, transfer_id=transfer_id,
+                    channel=channel, credibility=credibility, distortion=distortion,
+                    minimum_sender_confidence=minimum_sender_confidence,
+                    parent_transfer_id=parent_transfer_id, payload=payload,
+                )
+        self.sync_existing_entities(campaign_id)
         with self.e._write_db() as db:
             fact = db.execute("SELECT * FROM we4_facts WHERE campaign_id=? AND fact_id=?", (campaign_id, fact_id)).fetchone()
             if not fact:
@@ -1608,6 +1893,8 @@ class TurnRouter:
                 (campaign_id, receiver_key, fact_id),
             ).fetchone()
             t = dict(transfer)
+            t.pop("request_digest", None)
+            t.pop("result_json", None)
             t["payload"] = self.e._loads(t.pop("payload_json"))
             decoded_belief = self._decode_belief_row(belief)
             revision = self.e._next_revision(db, campaign_id)
@@ -1721,6 +2008,8 @@ class TurnRouter:
                 params.append(limit)
                 for row in db.execute(sql, params).fetchall():
                     data = dict(row)
+                    data.pop("request_digest", None)
+                    data.pop("result_json", None)
                     data["payload"] = self.e._loads(data.pop("payload_json"))
                     transfers.append(data)
         return {
@@ -1737,49 +2026,107 @@ class TurnRouter:
     # Intent normalization and capability planning
     # ------------------------------------------------------------------
 
-    def _normalize_intents(self, campaign_id: str, intents: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
+    def _normalize_intents(
+        self,
+        campaign_id: str,
+        intents: Sequence[dict[str, Any]],
+        *,
+        enforce_action_contracts: bool = False,
+    ) -> list[dict[str, Any]]:
         if len(intents) > 20:
+            if enforce_action_contracts:
+                raise ActionContractError("ACTION_INTENT_LIMIT_EXCEEDED", field="intents")
             raise ValueError("a turn may contain at most 20 intents")
         available = {m["capability_id"]: m for m in self.list_capabilities(campaign_id, enabled_only=True)}
         normalized: list[dict[str, Any]] = []
         ids: set[str] = set()
         for index, raw in enumerate(intents):
             if not isinstance(raw, dict):
+                if enforce_action_contracts:
+                    raise ActionContractError("ACTION_INTENT_INVALID", field=f"intents.{index}")
                 raise ValueError(f"intent {index+1} must be an object")
             intent_id = str(raw.get("intent_id") or f"intent_{index+1}").strip()
             intent_id = self.e._clean_id(intent_id)
             if intent_id in ids:
+                if enforce_action_contracts:
+                    raise ActionContractError(
+                        "ACTION_INTENT_ID_DUPLICATE", field="intent_id", intent_id=intent_id,
+                    )
                 raise ValueError(f"duplicate intent_id: {intent_id}")
             ids.add(intent_id)
             capability = str(raw.get("capability") or "").strip().lower()
+            capability_was_explicit = bool(capability)
             intent_type = str(raw.get("type") or raw.get("intent_type") or "").strip().lower()
             if not capability:
-                capability = INTENT_ALIASES.get(intent_type, intent_type)
+                aliases = PUBLIC_TURN_ALIAS_TO_CAPABILITY if enforce_action_contracts else INTENT_ALIASES
+                capability = aliases.get(intent_type, intent_type)
             if capability not in available:
+                if enforce_action_contracts:
+                    raise ActionContractError(
+                        "ACTION_CAPABILITY_UNAVAILABLE", stage="availability",
+                        field="capability", intent_id=intent_id,
+                    )
                 raise ValueError(f"intent {intent_id} routes to unavailable capability: {capability}")
             params = raw.get("parameters", raw.get("params", {}))
-            if not isinstance(params, dict):
+            if not enforce_action_contracts and not isinstance(params, dict):
                 raise ValueError(f"intent {intent_id} parameters must be an object")
             depends_on = raw.get("depends_on", [])
             if not isinstance(depends_on, list) or not all(isinstance(x, str) for x in depends_on):
+                if enforce_action_contracts:
+                    raise ActionContractError(
+                        "DEPENDENCY_INVALID", stage="dependency", field="depends_on",
+                        intent_id=intent_id,
+                    )
                 raise ValueError(f"intent {intent_id} depends_on must be a list of intent IDs")
             requires_success_of = raw.get("requires_success_of", [])
             if not isinstance(requires_success_of, list) or not all(isinstance(x, str) for x in requires_success_of):
+                if enforce_action_contracts:
+                    raise ActionContractError(
+                        "DEPENDENCY_INVALID", stage="dependency",
+                        field="requires_success_of", intent_id=intent_id,
+                    )
                 raise ValueError(f"intent {intent_id} requires_success_of must be a list of intent IDs")
             clean_depends = [self.e._clean_id(x) for x in depends_on]
             clean_success = [self.e._clean_id(x) for x in requires_success_of]
             for ref in clean_success:
                 if ref not in clean_depends:
                     clean_depends.append(ref)
-            clean_params = dict(params)
+            if enforce_action_contracts:
+                implied_action = (
+                    PUBLIC_TURN_ALIAS_TO_ACTION.get(intent_type)
+                    if not capability_was_explicit
+                    else None
+                )
+                if implied_action is not None and isinstance(params, Mapping):
+                    supplied_action = params.get("action")
+                    if supplied_action is not None and supplied_action != implied_action:
+                        raise ActionContractError(
+                            "ACTION_SCHEMA_INVALID",
+                            field="action",
+                            intent_id=intent_id,
+                        )
+                    params = {**params, "action": implied_action}
+                try:
+                    clean_params = validate_action(capability, params)
+                except ActionContractError as exc:
+                    raise ActionContractError(
+                        exc.code, stage=exc.stage, field=exc.field, intent_id=intent_id,
+                    ) from None
+            else:
+                clean_params = dict(params)
             estimated_minutes = raw.get("estimated_minutes")
             if estimated_minutes is not None and (
                 isinstance(estimated_minutes, bool) or not isinstance(estimated_minutes, int)
             ):
+                if enforce_action_contracts:
+                    raise ActionContractError(
+                        "ACTION_ESTIMATED_TIME_INVALID", field="estimated_minutes",
+                        intent_id=intent_id,
+                    )
                 raise ValueError(f"intent {intent_id} estimated_minutes must be an integer")
-            if capability == "environment.interact" and not clean_params.get("action"):
+            if not enforce_action_contracts and capability == "environment.interact" and not clean_params.get("action"):
                 clean_params["action"] = intent_type if intent_type in {"ignite", "extinguish", "douse", "inspect"} else "inspect"
-            if capability == "economy.interact" and not clean_params.get("action"):
+            if not enforce_action_contracts and capability == "economy.interact" and not clean_params.get("action"):
                 clean_params["action"] = (
                     "market" if intent_type in {"shop", "trade"}
                     else intent_type if intent_type in {"buy", "sell", "quote", "market"}
@@ -1800,11 +2147,20 @@ class TurnRouter:
         for intent in normalized:
             missing = [x for x in intent["depends_on"] if x not in known]
             if missing:
+                if enforce_action_contracts:
+                    raise ActionContractError(
+                        "DEPENDENCY_INVALID", stage="dependency", field="depends_on",
+                        intent_id=intent["intent_id"],
+                    )
                 raise ValueError(f"intent {intent['intent_id']} has unknown dependencies: {missing}")
-        return self._topological_order(normalized)
+        return self._topological_order(
+            normalized, enforce_action_contracts=enforce_action_contracts,
+        )
 
     @staticmethod
-    def _topological_order(intents: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    def _topological_order(
+        intents: list[dict[str, Any]], *, enforce_action_contracts: bool = False,
+    ) -> list[dict[str, Any]]:
         by_id = {x["intent_id"]: x for x in intents}
         indegree = {x["intent_id"]: 0 for x in intents}
         children: dict[str, list[str]] = defaultdict(list)
@@ -1824,11 +2180,23 @@ class TurnRouter:
                     ready.append(child)
                     ready.sort(key=lambda x: order_index[x])
         if len(result) != len(intents):
+            if enforce_action_contracts:
+                raise ActionContractError(
+                    "DEPENDENCY_CYCLE", stage="dependency", field="depends_on",
+                )
             raise ValueError("intent dependency graph contains a cycle")
         return result
 
-    def capability_plan(self, campaign_id: str, intents: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
-        normalized = self._normalize_intents(campaign_id, intents)
+    def capability_plan(
+        self,
+        campaign_id: str,
+        intents: Sequence[dict[str, Any]],
+        *,
+        enforce_action_contracts: bool = False,
+    ) -> list[dict[str, Any]]:
+        normalized = self._normalize_intents(
+            campaign_id, intents, enforce_action_contracts=enforce_action_contracts,
+        )
         plan = []
         for order, intent in enumerate(normalized, start=1):
             manifest = intent["manifest"]
@@ -1850,7 +2218,6 @@ class TurnRouter:
                 "parameters": intent["parameters"],
             })
         return plan
-
     # ------------------------------------------------------------------
     # Bounded context compiler + activation inspector
     # ------------------------------------------------------------------
@@ -1936,13 +2303,60 @@ class TurnRouter:
 
     @staticmethod
     def _public_npc_payload(npc: dict[str, Any]) -> dict[str, Any]:
-        private = {"beliefs", "goals", "routine", "memory", "cognition"}
-        return {k: v for k, v in npc.items() if k not in private}
+        private = {
+            "beliefs",
+            "goals",
+            "routine",
+            "memory",
+            "cognition",
+            "hp",
+            "max_hp",
+            "ac",
+            "faction_id",
+        }
+        result = {k: v for k, v in npc.items() if k not in private}
+        if isinstance(result.get("stats"), dict):
+            result["stats"] = {k: v for k, v in result["stats"].items() if k != "population_embedding"}
+        return result
 
     @staticmethod
     def _public_faction_payload(faction: dict[str, Any]) -> dict[str, Any]:
         private = {"goals", "state"}
         return {k: v for k, v in faction.items() if k not in private}
+
+    @staticmethod
+    def _public_active_scene_payload(
+        scene: Any, actor_kind: str | None, actor_id: str | None
+    ) -> dict[str, Any] | None:
+        """Project scene geometry without leaking arbitrary authored feature state.
+
+        Public scene-object discovery is capability-owned by ``player.interact``.
+        A generic context packet consequently never promotes hidden features or
+        author notes into player knowledge just because an active scene exists.
+        """
+        if not isinstance(scene, Mapping):
+            return None
+        result = {
+            key: copy.deepcopy(scene.get(key))
+            for key in ("id", "location_id", "scene_type", "status", "radius_m", "entity_limit")
+            if key in scene
+        }
+        if actor_kind == "character" and actor_id:
+            result["controlled_entity"] = next(
+                (
+                    {
+                        key: copy.deepcopy(entity.get(key))
+                        for key in ("actor_kind", "actor_id", "x", "y", "z", "zone", "stance")
+                        if key in entity
+                    }
+                    for entity in scene.get("entities", [])
+                    if isinstance(entity, Mapping)
+                    and entity.get("actor_kind") == actor_kind
+                    and entity.get("actor_id") == actor_id
+                ),
+                None,
+            )
+        return result
 
     def _sync_safe_knowledge_fts(self, db: "sqlite3.Connection", campaign_id: str, snapshot_revision: int) -> int:
         """Index only public/world, non-secret knowledge claims.
@@ -2000,6 +2414,150 @@ class TurnRouter:
                 out.append(d)
         return out
 
+    def _quest_projection_freshness(self, campaign_id: str) -> dict[str, Any]:
+        """Describe only whether the bounded quest cursor has due work.
+
+        Event identifiers and counts remain private. Callers invoke this only
+        when a public quest projection is already present, so the marker cannot
+        disclose the existence or activity of private quests.
+        """
+
+        with self.e._db() as db:
+            active_work = db.execute(
+                """SELECT 1 FROM quests q JOIN quest_nodes n
+                     ON n.campaign_id=q.campaign_id AND n.quest_id=q.id
+                   WHERE q.campaign_id=? AND q.status='active'
+                     AND n.status IN ('inactive','active') LIMIT 1""",
+                (campaign_id,),
+            ).fetchone()
+            if active_work is None:
+                return {
+                    "freshness": "fresh",
+                    "backlog_remaining": False,
+                    "bounded": True,
+                }
+            campaign = db.execute(
+                "SELECT world_time FROM campaigns WHERE id=?", (campaign_id,)
+            ).fetchone()
+            if campaign is None:
+                raise KeyError(f"unknown campaign: {campaign_id}")
+            cursor = db.execute(
+                "SELECT last_event_id FROM quest_event_cursors WHERE campaign_id=?",
+                (campaign_id,),
+            ).fetchone()
+            last_event_id = int(cursor["last_event_id"]) if cursor else 0
+            next_event = db.execute(
+                """SELECT world_time FROM events
+                   WHERE campaign_id=? AND id>? ORDER BY id LIMIT 1""",
+                (campaign_id, last_event_id),
+            ).fetchone()
+        backlog_remaining = bool(
+            next_event is not None
+            and datetime.fromisoformat(str(next_event["world_time"]))
+            <= datetime.fromisoformat(str(campaign["world_time"]))
+        )
+        return {
+            "freshness": "stale" if backlog_remaining else "fresh",
+            "backlog_remaining": backlog_remaining,
+            "bounded": True,
+        }
+
+    @staticmethod
+    def _quest_freshness_from_context(context: Mapping[str, Any]) -> dict[str, Any]:
+        for tier in ("HOT", "WARM", "COLD", "ARCHIVE"):
+            for item in context.get("context", {}).get(tier, []):
+                if item.get("kind") == "quest_projection_freshness":
+                    payload = item.get("payload")
+                    if isinstance(payload, Mapping):
+                        return dict(payload)
+        return {"freshness": "fresh", "backlog_remaining": False, "bounded": True}
+
+    def _public_actor_quest_context(
+        self,
+        campaign_id: str,
+        actor_id: str,
+        location_id: str | None,
+        location_record: Mapping[str, Any] | None,
+        *,
+        limit: int = 50,
+    ) -> dict[str, Any]:
+        """Return a bounded public quest window owned by or local to the actor."""
+
+        limit = max(1, min(int(limit), 50))
+        region = (
+            location_record.get("region")
+            if isinstance(location_record, Mapping)
+            else location_id
+        )
+        visibility_join = """LEFT JOIN quest_runtime_instances r
+                                  ON r.campaign_id=q.campaign_id AND r.quest_id=q.id"""
+        public_filter = "COALESCE(r.visibility,'public')='public'"
+        runtime = QuestRuntimeKernel(self.e)
+        with self.e._db() as db:
+            owned_total = int(
+                db.execute(
+                    f"""SELECT COUNT(*) FROM quests q {visibility_join}
+                         WHERE q.campaign_id=? AND q.status='active'
+                           AND q.owner_id=? AND {public_filter}""",
+                    (campaign_id, actor_id),
+                ).fetchone()[0]
+            )
+            owned_rows = db.execute(
+                f"""SELECT q.id FROM quests q {visibility_join}
+                     WHERE q.campaign_id=? AND q.status='active'
+                       AND q.owner_id=? AND {public_filter}
+                     ORDER BY q.updated_at DESC,q.id LIMIT ?""",
+                (campaign_id, actor_id, limit),
+            ).fetchall()
+            owned = [
+                runtime.public_projection_db(db, campaign_id, str(row["id"]))
+                for row in owned_rows
+            ]
+
+            remaining = max(0, limit - len(owned))
+            local_total = 0
+            local: list[dict[str, Any]] = []
+            if location_id is not None:
+                local_total = int(
+                    db.execute(
+                        f"""SELECT COUNT(*) FROM quests q {visibility_join}
+                             WHERE q.campaign_id=? AND q.status='active'
+                               AND q.owner_id IS NULL
+                               AND (q.region=? OR q.region IS NULL)
+                               AND {public_filter}""",
+                        (campaign_id, region),
+                    ).fetchone()[0]
+                )
+                if remaining:
+                    local_rows = db.execute(
+                        f"""SELECT q.id FROM quests q {visibility_join}
+                             WHERE q.campaign_id=? AND q.status='active'
+                               AND q.owner_id IS NULL
+                               AND (q.region=? OR q.region IS NULL)
+                               AND {public_filter}
+                             ORDER BY q.updated_at DESC,q.id LIMIT ?""",
+                        (campaign_id, region, remaining),
+                    ).fetchall()
+                    local = [
+                        runtime.public_projection_db(db, campaign_id, str(row["id"]))
+                        for row in local_rows
+                    ]
+
+        returned = len(owned) + len(local)
+        total = owned_total + local_total
+        return {
+            "owned": owned,
+            "local_unowned": local,
+            "window": {
+                "limit": limit,
+                "total_count": total,
+                "returned_count": returned,
+                "owned_total_count": owned_total,
+                "local_unowned_total_count": local_total,
+                "truncated": total > returned,
+            },
+        }
+
     def compile_context(
         self,
         campaign_id: str,
@@ -2014,6 +2572,7 @@ class TurnRouter:
         max_chars: int = 14_000,
         include_archive: bool = False,
         turn_id: str | None = None,
+        enforce_action_contracts: bool = False,
     ) -> dict[str, Any]:
         """Compile a deterministic, authorization-first context packet.
 
@@ -2024,15 +2583,46 @@ class TurnRouter:
         """
         started = time.perf_counter()
         self.e._ensure_campaign_exists(campaign_id)
+        if enforce_action_contracts and actor_kind == "character" and actor_id:
+            if not self._public_save_matches(campaign_id, actor_id):
+                # An execute rejection still needs a receipt digest, never a
+                # character sheet or actor-scoped provider projections.
+                if intents and turn_id:
+                    return {
+                        "actor_key": self._entity_key(actor_kind, actor_id),
+                        "context": {}, "digest": self._digest({}),
+                    }
+                raise ActionContractError(
+                    "ACTION_ACTIVE_SAVE_CHARACTER_MISMATCH", stage="authorization"
+                )
         max_chars = max(2_000, min(int(max_chars), 60_000))
         principal = resolve_principal(viewer_kind, viewer_id, actor_kind=actor_kind, actor_id=actor_id)
         privileged_view = principal.kind in {"gm", "system"}
 
-        # Project typed entities before taking the revision-pinned read snapshot.
-        self.sync_existing_entities(campaign_id)
-        normalized_intents = self._normalize_intents(campaign_id, intents) if intents else []
+        # Trusted callers retain legacy projection synchronization. Public action
+        # admission must remain read-only and happens before context compilation.
+        if not enforce_action_contracts:
+            self.sync_existing_entities(campaign_id)
+        normalized_intents = (
+            self._normalize_intents(
+                campaign_id,
+                intents,
+                enforce_action_contracts=enforce_action_contracts,
+            )
+            if intents
+            else []
+        )
         requested_caps = list(dict.fromkeys([*(capability_ids or []), *[x["capability_id"] for x in normalized_intents]]))
-        location_id = self._resolve_location(campaign_id, actor_kind, actor_id, location_id)
+        # Public/player context is always anchored to the controlled actor's
+        # authoritative location.  A caller-supplied location is only a trusted
+        # inspector hint; it cannot become a remote/private scene oracle and it
+        # cannot leave post-move narration stuck at the departed location.
+        location_id = self._resolve_location(
+            campaign_id,
+            actor_kind,
+            actor_id,
+            None if enforce_action_contracts and actor_kind in {"character", "npc"} else location_id,
+        )
         actor_ref = self._actor_ref_from_request(actor_kind, actor_id)
         plan_hash = self._digest({
             "intents": [
@@ -2068,19 +2658,55 @@ class TurnRouter:
                 "source": source, "source_revision": int(source_revision if source_revision is not None else snapshot_revision),
             })
 
-        with self.e._turn_lock:
+        with _shared_turn_lock(self.e), self.e._turn_lock:
             with self.e._db() as snapshot_db:
                 crow = snapshot_db.execute("SELECT revision FROM campaigns WHERE id=?", (campaign_id,)).fetchone()
                 if not crow:
                     raise KeyError(f"unknown campaign: {campaign_id}")
                 snapshot_revision = int(crow["revision"])
+                if enforce_action_contracts and actor_kind == "character" and actor_id:
+                    from .creature_access import current
+                    creature = current(snapshot_db, self.e, campaign_id, actor_id)
+                    if creature is not None:
+                        # No human memory, town, inventory or quest projections.
+                        packet = {"campaign_id": campaign_id, "actor_key": self._entity_key(actor_kind, actor_id),
+                                  "snapshot_revision": snapshot_revision, "location_id": location_id,
+                                  "context": {"HOT": [{"kind": "creature", "payload": creature}],
+                                              "WARM": [], "COLD": [], "ARCHIVE": []}}
+                        digest = self._digest(packet)
+                        return {**packet, "digest": digest, "compile_hash": digest}
+                available_public = (
+                    available_public_capabilities_db(snapshot_db, campaign_id)
+                    if enforce_action_contracts else frozenset()
+                )
                 # Zero means no shared search index participated in this
                 # compilation. Until knowledge search has a principal-scoped
                 # index, only privileged inspectors may use the WORLD corpus.
                 index_revision = 0
 
-            campaign = self.e.get_campaign(campaign_id)
-            add("HOT", "campaign", f"campaign:{campaign_id}", 1000, campaign, "authoritative campaign clock/revision", mandatory=True, scope_type="WORLD")
+            world_context = self.e.get_world_context(
+                campaign_id,
+                location_id,
+                event_limit=20,
+                entity_limit=40,
+                public_only=enforce_action_contracts,
+                viewer_kind=(
+                    actor_kind
+                    if enforce_action_contracts and actor_kind in {"character", "npc"}
+                    else None
+                ),
+                viewer_id=(
+                    actor_id
+                    if enforce_action_contracts and actor_kind in {"character", "npc"}
+                    else None
+                ),
+            )
+            add(
+                "HOT", "campaign", f"campaign:{campaign_id}", 1000,
+                world_context.get("campaign"),
+                "public campaign clock/revision with weather authority declared",
+                mandatory=True, scope_type="WORLD",
+            )
 
             if requested_caps:
                 manifests = []
@@ -2104,13 +2730,59 @@ class TurnRouter:
 
             if actor_ref:
                 try:
-                    actor_sheet = self.e.get_character_sheet(campaign_id, actor_id) if actor_kind == "character" else self.e.get_npc_sheet(campaign_id, actor_id)
+                    actor_sheet = (
+                        self.e.get_character_sheet(campaign_id, actor_id, public_only=enforce_action_contracts)
+                        if actor_kind == "character" else self.e.get_npc_sheet(campaign_id, actor_id)
+                    )
                     if actor_kind == "npc" and principal.kind not in {"gm", "system", "npc"}:
                         actor_sheet = self._public_npc_payload(actor_sheet)
                     add("HOT", "actor", f"actor:{actor_kind}:{actor_id}", 990, actor_sheet, "acting entity exact state", mandatory=True,
                         sensitivity="PRIVATE", scope_type="ENTITY", scope_kind=actor_kind, scope_id=actor_id)
                 except (KeyError, ValueError):
                     pass
+
+            if actor_kind == "character" and actor_id:
+                from .equipment import EquipmentKernel
+
+                with self.e._db() as db:
+                    equipment_snapshot = EquipmentKernel(self.e).snapshot_db(
+                        db,
+                        campaign_id,
+                        "character",
+                        actor_id,
+                        limit=16,
+                        public_actor_kind="character" if enforce_action_contracts else None,
+                        public_actor_id=actor_id if enforce_action_contracts else None,
+                    )
+                equipment_requested = "equipment.interact" in requested_caps
+                # Exact equipped-unit state is already present in the mandatory
+                # actor sheet.  Keep this companion projection focused on the
+                # canonical operation contract and currently usable item options.
+                equipment_context = {
+                    "contract_version": equipment_snapshot["contract_version"],
+                    "actor_kind": "character",
+                    "actor_id": actor_id,
+                    "profile_available": equipment_snapshot["profile_available"],
+                    "operations": equipment_snapshot["operations"],
+                    "options": equipment_snapshot["options"],
+                    "maintenance": equipment_snapshot.get("maintenance", {}),
+                    "truncated": equipment_snapshot["truncated"],
+                    "limit": equipment_snapshot["limit"],
+                    "equipped_units_basis": "actor_sheet.equipment.units",
+                }
+                add(
+                    "HOT" if equipment_requested else "WARM",
+                    "equipment_options",
+                    f"equipment:character:{actor_id}",
+                    956 if equipment_requested else 825,
+                    equipment_context,
+                    "controlled character's bounded canonical equipment operations and owned item options",
+                    mandatory=equipment_requested,
+                    sensitivity="PRIVATE",
+                    scope_type="ENTITY",
+                    scope_kind="character",
+                    scope_id=actor_id,
+                )
 
             target_refs = self._target_refs_from_intents(normalized_intents)
             if "npc.dialogue.context" in requested_caps:
@@ -2145,11 +2817,129 @@ class TurnRouter:
                 for key in [x for x in [actor_key, *resolved_target_keys] if x]:
                     add("WARM", "we4_relations", f"relations:{key}", 790, self._relations_db(db, campaign_id, key, direction="both", limit=60), f"relations connected to {key}")
 
-            world_context = self.e.get_world_context(campaign_id, location_id, event_limit=20, entity_limit=40)
+            # `get_world_context` is also used by trusted/internal callers and
+            # therefore carries rule state for every local actor.  A player
+            # turn must receive only its controlled character's exact rule
+            # resources, effects, and action economy; nearby actors' pools
+            # would disclose private tactical state (and, after a rest,
+            # recovery policy) without an authored observation.
+            public_rules_state = copy.deepcopy(world_context.get("rules_state") or {})
+            if actor_kind == "character" and actor_id:
+                public_rules_state["actors"] = [
+                    row for row in public_rules_state.get("actors", [])
+                    if isinstance(row, Mapping)
+                    and row.get("kind") == "character"
+                    and row.get("id") == actor_id
+                ]
+                public_rules_state["turn_states"] = [
+                    row for row in public_rules_state.get("turn_states", [])
+                    if isinstance(row, Mapping)
+                    and row.get("actor_kind") == "character"
+                    and row.get("actor_id") == actor_id
+                ]
+
+            public_scene = (
+                world_context.get("active_scene")
+                if privileged_view
+                else self._public_active_scene_payload(
+                    world_context.get("active_scene"), actor_kind, actor_id
+                )
+            )
             add("HOT", "location", f"location:{location_id or 'none'}", 970, world_context.get("location_record"), "active/requested location", mandatory=bool(location_id))
-            add("HOT", "scene", "scene:active", 965, world_context.get("active_scene"), "active scene exact state", mandatory=bool(world_context.get("active_scene")))
+            add("HOT", "scene", "scene:active", 965, public_scene, "active scene player-safe geometry", mandatory=bool(public_scene))
             add("HOT", "combat", "combat:active", 960, world_context.get("active_combats"), "active combat exact state", mandatory=bool(world_context.get("active_combats")))
-            add("HOT", "rules_state", "rules:local", 955, world_context.get("rules_state"), "local deterministic rules state", mandatory=any(c.startswith("rules.") or c.startswith("combat.") for c in requested_caps))
+            add("HOT", "rules_state", "rules:local", 955, public_rules_state, "controlled character deterministic rules state", mandatory=any(c.startswith("rules.") or c.startswith("combat.") for c in requested_caps))
+
+            raw_player_scene = world_context.get("player_scene")
+            if actor_kind == "character" and actor_id and isinstance(raw_player_scene, Mapping):
+                actor_scenes = [
+                    copy.deepcopy(scene)
+                    for scene in raw_player_scene.get("actor_scenes", [])
+                    if isinstance(scene, Mapping)
+                    and isinstance(scene.get("actor"), Mapping)
+                    and scene["actor"].get("kind") == "character"
+                    and scene["actor"].get("id") == actor_id
+                ][:1]
+                if actor_scenes:
+                    action_candidates = actor_scenes[0].pop("action_candidates", [])
+                    details = {
+                        key: copy.deepcopy(raw_player_scene.get(key))
+                        for key in ("detail_contract", "epistemic_basis", "layout", "features", "service_discovery")
+                        if raw_player_scene.get(key) is not None
+                    }
+                    details["action_candidates"] = action_candidates
+                    add(
+                        "WARM", "local_scene_detail", f"scene_detail:character:{actor_id}",
+                        830, details, "persisted local map and authored visible features; options do not grant authority",
+                        sensitivity="PRIVATE", scope_type="ENTITY", scope_kind="character", scope_id=actor_id,
+                    )
+                    player_scene = {
+                        "contract_version": raw_player_scene.get("contract_version"),
+                        "location_id": raw_player_scene.get("location_id"),
+                        "actor_scenes": actor_scenes,
+                        "exits": copy.deepcopy(raw_player_scene.get("exits", [])),
+                        "buildings": copy.deepcopy(raw_player_scene.get("buildings", [])),
+                        "services": copy.deepcopy(raw_player_scene.get("services", [])),
+                        "limits": copy.deepcopy(raw_player_scene.get("limits", {})),
+                    }
+                    # Keep route inputs and the layout/route namespace boundary
+                    # in the mandatory player packet.  Full local geometry stays
+                    # WARM in ``local_scene_detail``; a local layout is never a
+                    # tactical grid or a ``space.route`` map reference.
+                    layout = raw_player_scene.get("layout")
+                    if isinstance(layout, Mapping):
+                        player_scene["layout_route_contract"] = {
+                            "routable": bool(layout.get("routable", False)),
+                            "route_map_id": layout.get("route_map_id"),
+                            "coordinates_interchangeable_with_combat": bool(
+                                layout.get("coordinates_interchangeable_with_combat", False)
+                            ),
+                        }
+                    player_scene["route_maps"] = copy.deepcopy(
+                        actor_scenes[0].get("route_maps", [])
+                    )
+                    add(
+                        "HOT",
+                        "player_scene",
+                        f"player_scene:character:{actor_id}",
+                        958,
+                        player_scene,
+                        "controlled actor's bounded local affordances, exits, buildings and services",
+                        mandatory=True,
+                        sensitivity="PRIVATE",
+                        scope_type="ENTITY",
+                        scope_kind="character",
+                        scope_id=actor_id,
+                    )
+
+            if enforce_action_contracts and actor_kind == "character" and actor_id:
+                for registered_provider in PUBLIC_ACTION_REGISTRY:
+                    if registered_provider.capability_id not in available_public:
+                        continue
+                    if registered_provider.context_projector is None:
+                        continue
+                    try:
+                        registered_projection = registered_provider.context_projector(
+                            self.e, campaign_id, actor_kind, actor_id
+                        )
+                    except (KeyError, PermissionError, TypeError, ValueError):
+                        continue
+                    if not isinstance(registered_projection, Mapping):
+                        continue
+                    is_requested = registered_provider.capability_id in requested_caps
+                    add(
+                        "HOT" if is_requested else "WARM",
+                        "player_domain",
+                        f"player_domain:{registered_provider.capability_id}:{actor_id}",
+                        registered_provider.priority,
+                        registered_projection,
+                        registered_provider.discovery.projection,
+                        mandatory=is_requested,
+                        sensitivity="PRIVATE",
+                        scope_type="ENTITY",
+                        scope_kind="character",
+                        scope_id=actor_id,
+                    )
 
             add("WARM", "local_characters", "actors:characters", 820, world_context.get("characters"), "local living characters")
             public_npcs = [self._public_npc_payload(x) for x in (world_context.get("npcs") or [])]
@@ -2158,7 +2948,56 @@ class TurnRouter:
                 npc_id = cognition.get("npc_id") or cognition.get("id")
                 if npc_id:
                     add("WARM", "npc_cognition", f"npc:cognition:{npc_id}", 810, cognition, "private NPC cognition", sensitivity="PRIVATE", scope_type="ENTITY", scope_kind="npc", scope_id=str(npc_id))
-            add("WARM", "quests", "quests:active", 805, world_context.get("active_quests"), "active quest branches")
+            active_quests = world_context.get("active_quests") or []
+            if enforce_action_contracts and actor_kind == "character" and actor_id:
+                actor_quests = self._public_actor_quest_context(
+                    campaign_id,
+                    actor_id,
+                    location_id,
+                    world_context.get("location_record"),
+                )
+                owned_quests = actor_quests["owned"]
+                local_quests = actor_quests["local_unowned"]
+                add(
+                    "HOT", "quests", f"quests:owned:character:{actor_id}", 957,
+                    owned_quests, "controlled actor's public active quests across regions",
+                    sensitivity="PRIVATE", scope_type="ENTITY",
+                    scope_kind="character", scope_id=actor_id,
+                )
+                add(
+                    "WARM", "quests", "quests:active", 805,
+                    local_quests, "local unowned public active quest branches",
+                )
+                add(
+                    "WARM", "quest_window", f"quests:window:character:{actor_id}", 804,
+                    actor_quests["window"], "bounded actor-owned and local public quest window",
+                    sensitivity="PRIVATE", scope_type="ENTITY",
+                    scope_kind="character", scope_id=actor_id,
+                )
+                public_quests = [*owned_quests, *local_quests]
+            else:
+                add("WARM", "quests", "quests:active", 805, active_quests, "active quest branches")
+                public_quests = [
+                    quest
+                    for quest in active_quests
+                    if isinstance(quest, Mapping)
+                    and quest.get("visibility") == "public"
+                    and not quest.get("redacted")
+                ]
+            if actor_kind == "character" and actor_id and public_quests:
+                add(
+                    "HOT",
+                    "quest_projection_freshness",
+                    f"quests:freshness:character:{actor_id}",
+                    959,
+                    self._quest_projection_freshness(campaign_id),
+                    "controlled actor's bounded public quest projection freshness",
+                    mandatory=True,
+                    sensitivity="PRIVATE",
+                    scope_type="ENTITY",
+                    scope_kind="character",
+                    scope_id=actor_id,
+                )
             add("WARM", "directors", "directors:active", 800, world_context.get("directors"), "internal regional authority stack", sensitivity="PRIVATE", scope_type="GM")
             add("WARM", "world_graph", "world:graph", 795, world_context.get("world_graph"), "nearby geography and route data")
             add("WARM", "world_state", "world:location_state", 785, world_context.get("location_world_state"), "current location state")
@@ -2178,7 +3017,7 @@ class TurnRouter:
             add("WARM", "content_gaps", "authoring:gaps", 720, world_context.get("open_content_gaps"), "internal lazy-authoring gaps", sensitivity="PRIVATE", scope_type="GM")
             factions = [self._public_faction_payload(x) for x in (world_context.get("factions") or [])]
             add("COLD", "factions", "factions:regional", 620, factions, "regional public faction state")
-            add("COLD", "market", "economy:market", 610, world_context.get("market_prices"), "local supply/scarcity prices")
+            add("COLD", "market", "economy:market", 610, world_context.get("market_prices"), "internal resource-reserve estimates; not market quotes or purchasable stock", sensitivity="PRIVATE", scope_type="GM")
             add("COLD", "lifecycle", "population:lifecycle", 600, world_context.get("npc_lifecycle"), "local lifecycle state", sensitivity="PRIVATE", scope_type="GM")
             add("COLD", "tracking", "world:tracking", 590, world_context.get("world_tracking"), "aggregate world tracking")
             add("COLD", "world_bible", "world:bible", 580, world_context.get("world_bible"), "setting canon and constraints")
@@ -2257,6 +3096,8 @@ class TurnRouter:
             prepared = [(c, *envelope(c)) for c in authorized]
             mandatory_cost = sum(size for c, _e, size in prepared if c["mandatory"])
             if mandatory_cost > max_chars:
+                if enforce_action_contracts:
+                    raise ContextBudgetError(max_chars)
                 raise ValueError(f"CONTEXT_BUDGET_UNSAT: mandatory exact projection requires {mandatory_cost} chars but budget is {max_chars}")
 
             included: list[dict[str, Any]] = []
@@ -2272,7 +3113,7 @@ class TurnRouter:
                 raise ValueError(f"CONTEXT_SNAPSHOT_CHANGED: revision moved from {snapshot_revision} to {end_revision}")
 
             grouped = {tier: [x for x in included if x["tier"] == tier] for tier in TIER_ORDER}
-            compile_basis = {"compiler_version": "WECC-1.0", "campaign_id": campaign_id, "snapshot_revision": snapshot_revision, "plan_hash": plan_hash, "principal": principal.as_dict(), "budget_chars": max_chars, "included": included}
+            compile_basis = {"compiler_version": CONTEXT_COMPILER_VERSION, "campaign_id": campaign_id, "snapshot_revision": snapshot_revision, "plan_hash": plan_hash, "principal": principal.as_dict(), "budget_chars": max_chars, "included": included}
             compile_hash = self._digest(compile_basis)
             compilation_id = f"ctx_{compile_hash[:24]}"
             elapsed_ms = round((time.perf_counter() - started) * 1000.0, 3)
@@ -2283,7 +3124,7 @@ class TurnRouter:
                     """INSERT INTO context_compile_receipts(campaign_id,compile_id,compiler_version,snapshot_revision,index_revision,plan_hash,principal_json,requested_budget,usable_budget,used_chars,compile_hash,counts_json,timing_json,created_at)
                        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                        ON CONFLICT(campaign_id,compile_id) DO UPDATE SET used_chars=excluded.used_chars,counts_json=excluded.counts_json,timing_json=excluded.timing_json""",
-                    (campaign_id, compilation_id, "WECC-1.0", snapshot_revision, index_revision, plan_hash, self.e._dumps(principal.as_dict()), max_chars, max_chars, used, compile_hash, self.e._dumps(counts), self.e._dumps({"total": elapsed_ms}), self.e._now()),
+                    (campaign_id, compilation_id, CONTEXT_COMPILER_VERSION, snapshot_revision, index_revision, plan_hash, self.e._dumps(principal.as_dict()), max_chars, max_chars, used, compile_hash, self.e._dumps(counts), self.e._dumps({"total": elapsed_ms}), self.e._now()),
                 )
                 db.execute("DELETE FROM context_compile_items WHERE campaign_id=? AND compile_id=?", (campaign_id, compilation_id))
                 included_ids = {x["item_id"] for x in included}
@@ -2330,17 +3171,27 @@ class TurnRouter:
         mode: str,
         enforce_pbem: bool = False,
     ) -> str:
+        is_read_only_projection = mode in {"context_only", "plan"}
         if idempotency_key:
             cleaned = self.e._clean_id(idempotency_key)
-            digest = self._digest([
+            digest_basis = [
                 "PBEM" if enforce_pbem else "TRUSTED", PBEM_VERSION if enforce_pbem else "1",
-                campaign_id, actor_kind, actor_id, mode, cleaned,
-            ])[:24]
+                campaign_id, actor_kind, actor_id, mode,
+            ]
+            if is_read_only_projection:
+                digest_basis.extend(["context_projection", CONTEXT_COMPILER_VERSION])
+            digest_basis.append(cleaned)
+            digest = self._digest(digest_basis)[:24]
             return f"turn_{'pbem22_' if enforce_pbem else ''}{digest}"
-        digest = self._digest([
+        digest_basis = [
             campaign_id, actor_kind, actor_id, expected_revision,
             str(raw_player_text or ""), intents, mode, bool(enforce_pbem),
-        ])[:24]
+        ]
+        if is_read_only_projection:
+            digest_basis.extend(["context_projection", CONTEXT_COMPILER_VERSION])
+            if mode == "context_only" and enforce_pbem:
+                digest_basis.extend(["action_contract", ACTION_CONTRACT_VERSION])
+        digest = self._digest(digest_basis)[:24]
         return f"turn_{digest}"
 
     def _author_action(self, campaign_id: str, params: dict[str, Any]) -> Any:
@@ -2377,6 +3228,10 @@ class TurnRouter:
         actor_id: str | None,
         capability_id: str,
         params: dict[str, Any],
+        *,
+        enforce_pbem: bool = False,
+        automatic_minutes: int = 0,
+        automatic_reason: str | None = None,
     ) -> Any:
         p = dict(params)
         if capability_id == "context.compile":
@@ -2453,9 +3308,44 @@ class TurnRouter:
                     self.e.get_location(campaign_id, str(destination))
                 except KeyError as exc:
                     raise ValueError(f"actor.move destination is not a registered location: {destination}") from exc
-            return self.e.move_actor(campaign_id, kind, entity_id, destination, p.get("reason", "moved"))
+            return self.e.move_actor(
+                campaign_id,
+                kind,
+                entity_id,
+                destination,
+                p.get("reason", "moved"),
+                require_reachable=enforce_pbem,
+                travel_minutes=automatic_minutes,
+                travel_reason=automatic_reason,
+                pace=p.get("pace"),
+                accepted_toll_gp=p.get("accepted_toll_gp", 0),
+            )
         if capability_id == "space.route":
-            return self.e.world_systems_dispatch("find_path", campaign_id, p)
+            if p.get("mode") == "travel":
+                from .spatial import preview_actor_travel
+
+                if actor_kind != "character" or not actor_id:
+                    raise ActionContractError(
+                        "ACTION_REFERENCE_NOT_AVAILABLE", stage="availability",
+                    )
+                return preview_actor_travel(
+                    self.e, campaign_id, actor_kind, actor_id, p["destination"],
+                )
+            if actor_kind in {"character", "npc"} and actor_id:
+                from .world_systems import WorldSystemsKernel
+
+                return WorldSystemsKernel(self.e).find_path(
+                    campaign_id,
+                    p["start"],
+                    p["goal"],
+                    max_expanded=p.get("max_expanded", 50_000),
+                    allow_diagonal=p.get("allow_diagonal", False),
+                    viewer_kind=actor_kind,
+                    viewer_id=actor_id,
+                )
+            return self.e.world_systems_dispatch(
+                "find_path", campaign_id, {key: value for key, value in p.items() if key != "mode"},
+            )
         if capability_id == "rules.check":
             return self.e.resolve_check(int(p["modifier"]), int(p["dc"]), p.get("mode", "normal"), campaign_id)
         if capability_id == "rules.attack":
@@ -2474,7 +3364,11 @@ class TurnRouter:
             operation = str(p.get("operation") or "").strip().lower()
             if operation not in PUBLIC_RULES_GENERIC_OPERATIONS:
                 raise PermissionError("PUBLIC_RULES_OPERATION_NOT_ALLOWED")
-            return self.e.rules_dispatch(operation, campaign_id, p.get("payload") or {})
+            public_actor = (
+                {"public_actor_kind": actor_kind, "public_actor_id": actor_id}
+                if enforce_pbem and operation == "resolve_activity" else {}
+            )
+            return self.e.rules_dispatch(operation, campaign_id, p.get("payload") or {}, **public_actor)
         if capability_id == "actor.condition":
             kind = p.get("kind") or actor_kind
             entity_id = p.get("actor_id") or actor_id
@@ -2516,6 +3410,36 @@ class TurnRouter:
             npc_id = p.get("npc_id") or p.get("target_id")
             if not npc_id:
                 raise ValueError("npc.dialogue.context requires npc_id")
+            def require_local_dialogue(db):
+                from .public_visibility import PERSON_STATS_SQL, public_visibility_sql
+                if not enforce_pbem:
+                    return
+                actor = db.execute(
+                    "SELECT location FROM characters WHERE campaign_id=? AND id=?",
+                    (campaign_id, actor_id),
+                ).fetchone()
+                target = db.execute(
+                    f"""SELECT location,status,hp FROM npcs WHERE campaign_id=? AND id=?
+                        AND {public_visibility_sql('stats_json')} AND {PERSON_STATS_SQL}""",
+                    (campaign_id, npc_id),
+                ).fetchone()
+                slot = db.execute(
+                    "SELECT active_character_id,status FROM save_slots WHERE campaign_id=?",
+                    (campaign_id,),
+                ).fetchone()
+                if (
+                    actor_kind != "character" or actor is None or target is None
+                    or not actor["location"] or actor["location"] != target["location"]
+                    or str(target["status"] or "alive") != "alive"
+                    or int(target["hp"]) <= 0
+                    or (slot is not None and (
+                        slot["status"] != "active"
+                        or slot["active_character_id"] not in {None, actor_id}
+                    ))
+                ):
+                    raise ActionContractError("ACTION_REFERENCE_NOT_AVAILABLE", stage="availability")
+            with self.e._db() as dialogue_db:
+                require_local_dialogue(dialogue_db)
             topic = p.get("topic") or "general"
             dialogue_hint = dict(p.get("dialogue_hint") or {})
             for key in ("speech_act", "objective", "facts_to_reveal", "facts_to_conceal", "subtext", "desired_effect", "emotion", "dominant_motive", "status_difference", "interruptibility"):
@@ -2533,6 +3457,7 @@ class TurnRouter:
             )
             npc = self.e.get_npc_sheet(campaign_id, npc_id)
             with self.e._write_db() as db:
+                require_local_dialogue(db)
                 revision = self.e._next_revision(db, campaign_id)
                 event_id = self.e._insert_event(
                     db,
@@ -2591,15 +3516,59 @@ class TurnRouter:
                 "reason":p.get("reason","player environmental interaction"),
             })
         if capability_id == "economy.interact":
+            from .personal_finance import FINANCE_ACTIONS, finance
+            if p.get("action") in FINANCE_ACTIONS:
+                if actor_kind != "character":
+                    raise ValueError("Personal account requires a character")
+                return finance(self.e, campaign_id, actor_id, p)
             return self.e.economy_dispatch("interact", campaign_id, {
                 "action": p.get("action") or p.get("_intent_type") or "inspect",
                 "actor_kind": actor_kind, "actor_id": actor_id,
                 "market_id": p.get("market_id") or p.get("market") or p.get("target_id"),
                 "item_id": p.get("item_id") or p.get("item"),
                 "qty": p.get("qty", p.get("quantity", 1)),
+                "offer_item_id": p.get("offer_item_id"),
+                "offer_qty": p.get("offer_qty"),
                 "transaction_key": p.get("_server_transaction_key"),
                 "reason": p.get("reason", "player market interaction"),
             })
+        if capability_id == "player.interact":
+            from .player_interactions import PlayerInteractionKernel
+            return PlayerInteractionKernel(self.e).dispatch(
+                campaign_id, actor_kind=actor_kind, actor_id=actor_id,
+                payload={k: v for k, v in p.items() if k != "_server_execution_key"},
+            )
+        if capability_id == "equipment.interact":
+            from .equipment import EquipmentKernel
+            if actor_kind != "character" or not actor_id:
+                raise ValueError("public equipment operations require a controlled character")
+            operation = p.pop("action")
+            request_id = p.pop("_server_execution_key", None)
+            p.update(actor_kind=actor_kind, actor_id=actor_id)
+            if operation != "snapshot":
+                p["request_id"] = str(request_id or "")
+            return EquipmentKernel(self.e).dispatch(
+                operation, campaign_id, p,
+                public_actor_kind=actor_kind, public_actor_id=actor_id,
+            )
+        if capability_id == "agency.affordance.execute":
+            if actor_kind != "character" or not actor_id:
+                raise ValueError("public affordance execution requires a character actor")
+            execution_key = p.pop("_server_execution_key", None)
+            return AgencyKernel(self.e).execute_public_affordance(
+                campaign_id,
+                actor_kind,
+                actor_id,
+                str(p["affordance_id"]),
+                server_execution_key=str(execution_key or ""),
+            )
+        registered = PUBLIC_ACTION_REGISTRY.get(capability_id)
+        if registered is not None:
+            if registered.executor is None:
+                raise RuntimeError("registered capability has no executor")
+            return registered.executor(
+                self.e, campaign_id, actor_kind, actor_id, p
+            )
         if capability_id == "population.inspect":
             location_id = p.get("location_id") or p.get("location") or p.get("target_id")
             if actor_kind not in {"character", "npc"} or not actor_id:
@@ -2624,6 +3593,17 @@ class TurnRouter:
                 payload=p.get("payload") or {},
             )
         if capability_id == "world.advance":
+            execution_key = p.pop("_server_activity_execution_key", None)
+            if actor_kind == "character" and actor_id and execution_key:
+                return self.e.advance_player_wait(
+                    campaign_id,
+                    actor_kind,
+                    actor_id,
+                    int(p["minutes"]),
+                    execution_key=str(execution_key),
+                    activity_id=p.get("activity_id"),
+                    reason=p.get("reason", "elapsed time"),
+                )
             return self.e.advance_world(
                 campaign_id, int(p["minutes"]), p.get("reason", "elapsed time"),
                 weather=p.get("weather"), simulate=bool(p.get("simulate", True)), season=p.get("season"),
@@ -2633,11 +3613,12 @@ class TurnRouter:
                 campaign_id, p["combat_id"], p.get("location", "unknown"), p["participants"],
                 grid_width=int(p.get("grid_width", 20)), grid_height=int(p.get("grid_height", 20)),
                 positions=p.get("positions") or [], terrain=p.get("terrain") or [], scene_id=p.get("scene_id"),
+                require_player_authority=enforce_pbem, controlled_actor_id=actor_id,
             )
         if capability_id == "combat.next":
-            return self.e.next_turn(campaign_id, p["combat_id"])
+            return self.e.next_turn(campaign_id, p["combat_id"], require_player_authority=enforce_pbem, controlled_actor_id=actor_id)
         if capability_id == "combat.end":
-            return self.e.end_combat(campaign_id, p["combat_id"], p.get("reason", "combat ended"))
+            return self.e.end_combat(campaign_id, p["combat_id"], p.get("reason", "combat ended"), require_player_authority=enforce_pbem, controlled_actor_id=actor_id, disposition=p.get("disposition", "resolved"))
         if capability_id == "progression.manage":
             operation = p.get("operation")
             payload = p.get("payload") or {k: v for k, v in p.items() if k != "operation"}
@@ -2671,6 +3652,778 @@ class TurnRouter:
         data["result"] = self.e._loads(data.pop("result_json"))
         return data
 
+    def _public_save_matches(self, campaign_id: str, actor_id: str) -> bool:
+        """Preserve legacy campaigns without slots, never bypass an archive."""
+        with self.e._db() as db:
+            return self._public_save_matches_db(db, campaign_id, actor_id)
+
+    @staticmethod
+    def _public_save_matches_db(db, campaign_id: str, actor_id: str) -> bool:
+        slot = db.execute(
+            "SELECT status,active_character_id FROM save_slots WHERE campaign_id=?",
+            (campaign_id,),
+        ).fetchone()
+        return slot is None or (
+            slot["status"] == "active" and slot["active_character_id"] == actor_id
+        )
+
+    @staticmethod
+    def _check_provider_binding_db(db, campaign_id: str, actor_id: str, revision: int) -> None:
+        if not TurnRouter._public_save_matches_db(db, campaign_id, actor_id):
+            raise ActionContractError("ACTION_ACTIVE_SAVE_CHARACTER_MISMATCH", stage="authorization")
+        row = db.execute(
+            "SELECT c.revision FROM campaigns c JOIN characters a ON a.campaign_id=c.id "
+            "WHERE c.id=? AND a.id=?", (campaign_id, actor_id),
+        ).fetchone()
+        if row is None:
+            raise ActionContractError("ACTION_REFERENCE_NOT_AVAILABLE", stage="availability")
+        if row["revision"] != revision:
+            raise ActionContractError("ACTION_REVISION_CONFLICT", stage="revision", field="expected_revision")
+
+    def _refresh_public_step_db(
+        self, db, *, campaign_id, actor_id, intent, admitted, pbem_policy,
+        successful_fpc, planned_minutes, planned_route,
+    ) -> None:
+        """Repeat the public checks on the write snapshot, before domain mutation."""
+        capability = intent["capability_id"]
+        if capability not in available_public_capabilities_db(db, campaign_id):
+            raise ActionContractError("ACTION_CAPABILITY_UNAVAILABLE", stage="availability")
+        current = self._public_action_parameters(
+            campaign_id, "character", actor_id, capability, intent["parameters"],
+        )
+        if pbem_policy is not None:
+            decision = pbem_policy.evaluate(
+                campaign_id, actor_kind="character", actor_id=actor_id,
+                capability_id=capability, parameters=intent["parameters"],
+                successful_prerequisite=successful_fpc,
+            )
+            if not decision.allowed:
+                raise ActionContractError(decision.code, stage="authorization")
+            current = decision.effective_parameters
+        # The executor has already received its arguments. A different
+        # resolution must never silently substitute another target or roll.
+        if current != admitted:
+            raise ActionContractError("ACTION_REFERENCE_NOT_AVAILABLE", stage="availability")
+        quote = plan_action_times(
+            self.e, campaign_id, "character", actor_id, [intent],
+            effective_parameters={intent["intent_id"]: current},
+        )["entries"][0]
+        if planned_route is not None:
+            if quote["mode"] == "combat_clock":
+                raise ActionContractError("PBEM_WORLD_MOVE_NOT_ALLOWED_IN_COMBAT", stage="authorization")
+            if quote.get("route") != planned_route or quote["planned_minutes"] != planned_minutes:
+                raise ActionContractError("ACTION_TRAVEL_ROUTE_CHANGED", stage="feasibility")
+        if quote["planned_minutes"] != planned_minutes:
+            raise ActionContractError("ACTION_TIME_QUOTE_CHANGED", stage="feasibility")
+        if planned_minutes and quote["mode"] != "explicit_wait":
+            busy_through = TrainingKernel(self.e)._actor_training_busy_through_db(
+                db, campaign_id, "character", actor_id,
+            )
+            if busy_through is not None and (
+                datetime.fromisoformat(str(busy_through))
+                > datetime.fromisoformat(self._world_time_db(db, campaign_id))
+            ):
+                raise ActionTimeError(
+                    "ACTION_TIME_ACTOR_TRAINING_BUSY",
+                    "A time-bearing action cannot overlap an active teaching session.",
+                )
+
+    def _succession_acknowledgement(self, campaign_id, actor_id, record, intents):
+        """Confirm a completed transfer without returning the predecessor's private receipt."""
+        from .households import HANDOFF
+
+        packet = record["result"]
+        steps = packet.get("steps", [])
+        if (len(intents) != 1 or len(steps) != 1 or record["status"] != "completed"
+                or packet.get("status") != "completed" or not packet.get("public_boundary_enforced")):
+            return None
+        step = steps[0]
+        effect = step.get("result") or {}
+        if (step.get("capability_id") != "player.social.interact" or step.get("status") != "completed"
+                or not isinstance(effect, dict) or effect.get("action") not in HANDOFF):
+            return None
+        heir = effect.get("successor_id")
+        cause = "retired" if effect["action"] == "retire" else "dead"
+        if not heir or effect.get("status") != cause or not effect.get("revision"):
+            return None
+        with self.e._db() as db:
+            confirmed = db.execute(
+                """SELECT 1 FROM player_successions p
+                   JOIN save_slots s ON s.campaign_id=p.campaign_id AND s.active_character_id=p.successor_id
+                   JOIN save_slot_selection sel ON sel.singleton_id=1 AND sel.active_slot_id=s.slot_id
+                   WHERE s.status='active' AND p.campaign_id=? AND p.character_id=? AND p.successor_id=?
+                     AND p.cause=? AND p.revision=?""",
+                (campaign_id, actor_id, heir, cause, effect["revision"]),
+            ).fetchone()
+        if not confirmed:
+            return None
+        return {"turn_id": record["turn_id"], "mode": "execute", "status": "completed",
+                "turn_record_status": "completed", "public_boundary_enforced": True,
+                "idempotent_replay": True, "succession_confirmed": True,
+                "recovery": {"action": "resume"}, "steps": [], "context_packet": {"context": {}}}
+
+    def _public_action_parameters(
+        self,
+        campaign_id: str,
+        actor_kind: str | None,
+        actor_id: str | None,
+        capability_id: str,
+        parameters: Mapping[str, Any],
+    ) -> dict[str, Any]:
+        """Apply non-PBEM public authority, reference, and adapter checks."""
+
+        if actor_kind != "character" or not actor_id:
+            raise ActionContractError(
+                "ACTION_REFERENCE_NOT_AVAILABLE", stage="availability"
+            )
+        if not self._public_save_matches(campaign_id, actor_id):
+            raise ActionContractError(
+                "ACTION_ACTIVE_SAVE_CHARACTER_MISMATCH", stage="authorization"
+            )
+        try:
+            self.e.get_character(campaign_id, actor_id)
+        except KeyError:
+            raise ActionContractError(
+                "ACTION_REFERENCE_NOT_AVAILABLE", stage="availability"
+            ) from None
+
+        # Custody is authoritative world state, not optional PBEM policy.  The
+        # justice domain owns the allowlist and the router applies it before
+        # reference resolution or time quotation can expose another action.
+        from .justice import JusticeKernel
+
+        justice_capability = capability_id
+        if capability_id == "player.justice.interact":
+            justice_capability = f"player.justice.{parameters.get('action', '')}"
+        with self.e._db() as db:
+            from .creature_access import current, permits
+            view = current(db, self.e, campaign_id, actor_id)
+            if view is not None and not permits(view, capability_id, parameters):
+                raise ActionContractError("ACTION_CAPABILITY_UNAVAILABLE", stage="authorization")
+            custody = JusticeKernel(self.e).custody_authorization_db(
+                db,
+                campaign_id,
+                actor_kind="character",
+                actor_id=actor_id,
+                capability=justice_capability,
+            )
+        if not custody["allowed"]:
+            raise ActionContractError(
+                "ACTION_CAPABILITY_UNAVAILABLE", stage="authorization"
+            )
+
+        # Combat locality is an action-availability invariant, not optional
+        # PBEM policy. Reject incompatible public action families before the
+        # time planner quotes their out-of-combat duration. Otherwise a valid
+        # two-hour affordance can be misclassified as a combat-clock action (or
+        # raise from time planning) before the public boundary gets to deny it.
+        # Keep the error actor-safe: callers learn only that the capability is
+        # unavailable in the current authorized state.
+        combat_id = active_combat_id(
+            self.e, campaign_id, "character", actor_id
+        )
+        registered = PUBLIC_ACTION_REGISTRY.get(capability_id)
+        if registered is not None:
+            if combat_id and registered.combat_availability == "unavailable":
+                raise ActionContractError(
+                    "ACTION_CAPABILITY_UNAVAILABLE", stage="availability"
+                )
+            if not combat_id and registered.combat_availability == "combat_only":
+                raise ActionContractError(
+                    "ACTION_CAPABILITY_UNAVAILABLE", stage="availability"
+                )
+        if combat_id and capability_id in {
+            "agency.affordance.execute",
+            "economy.interact",
+            "environment.interact",
+            "npc.dialogue.context",
+            "player.interact",
+        }:
+            raise ActionContractError(
+                "ACTION_CAPABILITY_UNAVAILABLE", stage="availability"
+            )
+
+        resolved = resolve_action_references(
+            self.e,
+            campaign_id,
+            actor_kind=actor_kind,
+            actor_id=actor_id,
+            capability_id=capability_id,
+            parameters=parameters,
+        )
+        effective = dict(resolved.parameters)
+
+        # These are canonical provider adapters, not optional PBEM policy. The
+        # public contract never accepts caller-owned check modifiers or actor
+        # identity, so the server must derive them even when PBEM is disabled.
+        if capability_id == "rules.check":
+            prepared = prepare_player_check(
+                self.e, campaign_id, actor_id, effective
+            )
+            if not prepared.allowed:
+                raise ActionContractError(prepared.code, stage="authorization")
+            effective = dict(prepared.effective_parameters)
+        elif capability_id == "rules.generic":
+            operation = str(effective.get("operation") or "").strip().lower()
+            payload = dict(effective.get("payload") or {})
+            if operation in {
+                "resolve_activity", "move", "rest", "death_save",
+                "get_actor_rules", "list_effects",
+            }:
+                payload["actor_kind"] = "character"
+                payload["actor_id"] = actor_id
+            effective = {"operation": operation, "payload": payload}
+
+        if capability_id == "actor.move":
+            current = str(self.e.get_character(campaign_id, actor_id).get("location") or "")
+            destination = str(effective.get("destination") or "")
+            if not destination or (
+                destination != current
+                and not self.e.route_locations_for_actor(
+                    campaign_id, "character", actor_id, current, destination
+                ).get("reachable")
+            ):
+                raise ActionContractError(
+                    "PBEM_MOVE_ROUTE_UNREACHABLE", stage="feasibility"
+                )
+        return effective
+
+    # Providers commit authoritative, idempotent domain receipts in their own
+    # transactions. These helpers close the remaining gap: normal execution
+    # and recovery both commit simulation time plus a router receipt together,
+    # and deliberately never restart an arbitrary pending provider action.
+    @staticmethod
+    def _recovery_minutes_between(before: str, after: str) -> int | None:
+        """Return a whole non-negative minute delta, or ``None`` if invalid."""
+
+        try:
+            seconds = (
+                datetime.fromisoformat(str(after))
+                - datetime.fromisoformat(str(before))
+            ).total_seconds()
+        except (TypeError, ValueError):
+            return None
+        if seconds < 0 or seconds % 60:
+            return None
+        return int(seconds // 60)
+
+    @staticmethod
+    def _recovery_time_after(before: str, minutes: int) -> str | None:
+        try:
+            return (datetime.fromisoformat(str(before)) + timedelta(minutes=minutes)).isoformat()
+        except (TypeError, ValueError, OverflowError):
+            return None
+
+    def _registered_provider_receipt_exists_db(
+        self,
+        db: sqlite3.Connection,
+        campaign_id: str,
+        turn_id: str,
+        intent_id: str,
+        actor_key: str | None,
+        capability_id: str,
+        action_result: Mapping[str, Any] | None,
+    ) -> bool:
+        """Prove the registered provider committed once, without invoking it.
+
+        The server derives this key; a checkpoint alone is not enough evidence
+        to charge time after a process interruption.  Each currently registered
+        mutating provider already owns one durable, idempotent receipt table.
+        Unknown future providers fail closed until they add an explicit receipt
+        adapter in their registry declaration.
+        """
+
+        if (
+            not isinstance(actor_key, str)
+            or not actor_key.startswith("character:")
+            or not isinstance(action_result, Mapping)
+        ):
+            return False
+        actor_id = actor_key.split(":", 1)[1]
+        if not actor_id:
+            return False
+        provider = PUBLIC_ACTION_REGISTRY.get(capability_id)
+        if (
+            provider is None
+            or provider.time_application != "router"
+            or provider.time_recovery_receipt_exists is None
+        ):
+            return False
+        return bool(provider.time_recovery_receipt_exists(
+            db, campaign_id, actor_id, f"wetp:{turn_id}:{intent_id}", action_result,
+        ))
+
+    def _registered_time_recovery_spec(
+        self,
+        *,
+        campaign_id: str,
+        turn_id: str,
+        actor_key: str | None,
+        packet: Mapping[str, Any],
+    ) -> dict[str, Any] | None:
+        """Decode one *provably registered* interrupted time checkpoint.
+
+        ``None`` means this is a legacy/generic pending record and retains its
+        established fail-closed behavior.  A record which claims to be a
+        registered recovery checkpoint but is malformed raises rather than
+        guessing how much time to apply.
+        """
+
+        checkpoint = packet.get("execution_checkpoint")
+        if not isinstance(checkpoint, Mapping):
+            return None
+        phase = str(checkpoint.get("phase") or "")
+        if phase not in {
+            "action_committed_time_pending",
+            "time_committed_verification_pending",
+        }:
+            return None
+        intent_id = checkpoint.get("intent_id")
+        if not isinstance(intent_id, str) or not intent_id:
+            raise ActionTimeError(
+                "ACTION_TIME_RECOVERY_INCONSISTENT",
+                "A prior registered action has an invalid recovery checkpoint.",
+            )
+        matches = [
+            step for step in (packet.get("steps") or [])
+            if isinstance(step, Mapping) and step.get("intent_id") == intent_id
+        ]
+        if len(matches) != 1:
+            raise ActionTimeError(
+                "ACTION_TIME_RECOVERY_INCONSISTENT",
+                "A prior registered action has an invalid recovery checkpoint.",
+            )
+        step = dict(matches[0])
+        capability_id = str(step.get("capability_id") or "")
+        provider = PUBLIC_ACTION_REGISTRY.get(capability_id)
+        # This branch is intentionally narrow: a generic capability has no
+        # provider receipt contract, so its old fail-closed pending behavior is
+        # preserved rather than inferred from elapsed time.
+        if provider is None or provider.time_application != "router":
+            return None
+        time_entry = step.get("action_time")
+        if not isinstance(time_entry, Mapping):
+            raise ActionTimeError(
+                "ACTION_TIME_RECOVERY_INCONSISTENT",
+                "A prior registered action has an invalid recovery checkpoint.",
+            )
+        action_result = step.get("result")
+        if not isinstance(action_result, Mapping):
+            raise ActionTimeError(
+                "ACTION_TIME_RECOVERY_INCONSISTENT",
+                "A prior registered action has an invalid recovery checkpoint.",
+            )
+        top_action_time = packet.get("action_time")
+        top_entries = (
+            top_action_time.get("entries")
+            if isinstance(top_action_time, Mapping)
+            else None
+        )
+        top_matches = [
+            entry for entry in (top_entries or [])
+            if isinstance(entry, Mapping) and entry.get("intent_id") == intent_id
+        ]
+        if len(top_matches) != 1:
+            raise ActionTimeError(
+                "ACTION_TIME_RECOVERY_INCONSISTENT",
+                "A prior registered action has an invalid recovery checkpoint.",
+            )
+        top_entry = top_matches[0]
+        # The step and top-level ledger are two persisted views of one exact
+        # quote.  Do not recover if a partial write, duplicate, or tampering
+        # makes them disagree about any field that affects the time charge.
+        for field in (
+            "intent_id", "planned_minutes", "automatic", "mode", "basis",
+            "status", "application_state", "world_time_before", "world_time_after",
+        ):
+            if top_entry.get(field) != time_entry.get(field):
+                raise ActionTimeError(
+                    "ACTION_TIME_RECOVERY_INCONSISTENT",
+                    "A prior registered action has an invalid recovery checkpoint.",
+                )
+        expected_checkpoint_state = (
+            ("time_application_unknown_if_interrupted", "unknown_if_interrupted")
+            if phase == "action_committed_time_pending"
+            else ("time_committed_verification_pending", "committed")
+        )
+        if (
+            time_entry.get("status") != expected_checkpoint_state[0]
+            or time_entry.get("application_state") != expected_checkpoint_state[1]
+            or time_entry.get("automatic") is not True
+        ):
+            raise ActionTimeError(
+                "ACTION_TIME_RECOVERY_INCONSISTENT",
+                "A prior registered action has an invalid recovery checkpoint.",
+            )
+        try:
+            planned_minutes = int(time_entry.get("planned_minutes"))
+        except (TypeError, ValueError):
+            planned_minutes = -1
+        if (
+            isinstance(time_entry.get("planned_minutes"), bool)
+            or planned_minutes <= 0
+            or planned_minutes > MAX_PLAYER_TIME_ADVANCE_MINUTES
+        ):
+            raise ActionTimeError(
+                "ACTION_TIME_RECOVERY_INCONSISTENT",
+                "A prior registered action has an invalid recovery checkpoint.",
+            )
+        before = time_entry.get("world_time_before")
+        expected_after = self._recovery_time_after(str(before), planned_minutes)
+        if not isinstance(before, str) or expected_after is None:
+            raise ActionTimeError(
+                "ACTION_TIME_RECOVERY_INCONSISTENT",
+                "A prior registered action has an invalid recovery checkpoint.",
+            )
+        if phase == "time_committed_verification_pending":
+            recorded_after = time_entry.get("world_time_after")
+            if not isinstance(recorded_after, str) or recorded_after != expected_after:
+                raise ActionTimeError(
+                    "ACTION_TIME_RECOVERY_INCONSISTENT",
+                    "A prior registered action has an invalid recovery checkpoint.",
+                )
+        return {
+            "campaign_id": campaign_id,
+            "turn_id": turn_id,
+            "actor_key": actor_key,
+            "packet": dict(packet),
+            "phase": phase,
+            "intent_id": intent_id,
+            "capability_id": capability_id,
+            "step": step,
+            "action_result": dict(action_result),
+            "planned_minutes": planned_minutes,
+            "world_time_before": before,
+            "world_time_after": expected_after,
+        }
+
+    def _registered_time_charge_spec_from_execution(
+        self,
+        *,
+        campaign_id: str,
+        turn_id: str,
+        actor_key: str | None,
+        intent_id: str,
+        capability_id: str,
+        action_result: Mapping[str, Any],
+        planned_minutes: int,
+        world_time_before: str,
+    ) -> dict[str, Any]:
+        """Build the same receipt-backed time spec used by normal execution.
+
+        The caller has already checkpointed the provider mutation.  This helper
+        deliberately accepts no caller-owned duration or result fields.
+        """
+
+        provider = PUBLIC_ACTION_REGISTRY.get(capability_id)
+        expected_after = self._recovery_time_after(world_time_before, planned_minutes)
+        if (
+            provider is None
+            or provider.time_application != "router"
+            or planned_minutes <= 0
+            or expected_after is None
+            or not isinstance(action_result, Mapping)
+        ):
+            raise ActionTimeError(
+                "ACTION_TIME_RECOVERY_INCONSISTENT",
+                "A registered action did not produce a recoverable exact-time checkpoint.",
+            )
+        return {
+            "campaign_id": campaign_id,
+            "turn_id": turn_id,
+            "actor_key": actor_key,
+            "intent_id": intent_id,
+            "capability_id": capability_id,
+            "action_result": dict(action_result),
+            "planned_minutes": int(planned_minutes),
+            "world_time_before": world_time_before,
+            "world_time_after": expected_after,
+        }
+
+    def _finalize_registered_time_recovery(
+        self,
+        spec: Mapping[str, Any],
+        *,
+        world_time_after: str,
+    ) -> None:
+        """Terminally persist a recovered checkpoint without provider replay."""
+
+        campaign_id = str(spec["campaign_id"])
+        turn_id = str(spec["turn_id"])
+        intent_id = str(spec["intent_id"])
+        planned_minutes = int(spec["planned_minutes"])
+        packet = copy.deepcopy(dict(spec["packet"]))
+        before = str(spec["world_time_before"])
+        if self._recovery_minutes_between(before, world_time_after) != planned_minutes:
+            raise ActionTimeError(
+                "ACTION_TIME_RECOVERY_INCONSISTENT",
+                "A prior registered action has an inconsistent world-time recovery state.",
+            )
+        completed_time: dict[str, Any] | None = None
+        for entry in (packet.get("action_time") or {}).get("entries", []):
+            if isinstance(entry, dict) and entry.get("intent_id") == intent_id:
+                entry.update({
+                    "status": "completed",
+                    "application_state": "committed",
+                    "applied_minutes": planned_minutes,
+                    "world_time_before": before,
+                    "world_time_after": world_time_after,
+                })
+                entry.pop("recovery", None)
+                completed_time = dict(entry)
+        if completed_time is None:
+            raise ActionTimeError(
+                "ACTION_TIME_RECOVERY_INCONSISTENT",
+                "A prior registered action has an invalid recovery checkpoint.",
+            )
+        steps = packet.get("steps")
+        if not isinstance(steps, list):
+            raise ActionTimeError(
+                "ACTION_TIME_RECOVERY_INCONSISTENT",
+                "A prior registered action has an invalid recovery checkpoint.",
+            )
+        found = False
+        for entry in steps:
+            if isinstance(entry, dict) and entry.get("intent_id") == intent_id:
+                entry["status"] = "completed"
+                entry["action_time"] = dict(completed_time)
+                entry["recovered_automatic_time_charge"] = True
+                found = True
+        if not found:
+            raise ActionTimeError(
+                "ACTION_TIME_RECOVERY_INCONSISTENT",
+                "A prior registered action has an invalid recovery checkpoint.",
+            )
+        action_time = packet.get("action_time")
+        if isinstance(action_time, dict) and action_time.get("enabled"):
+            entries = [entry for entry in action_time.get("entries", []) if isinstance(entry, Mapping)]
+            action_time["aggregate_current_planned_minutes"] = sum(
+                int(entry.get("planned_minutes", 0)) for entry in entries
+            )
+            action_time["aggregate_applied_minutes"] = sum(
+                int(entry.get("applied_minutes", 0)) for entry in entries
+            )
+            action_time["recovery_required"] = False
+            action_time["recoveries"] = []
+        try:
+            original_intents = self._turn_record(campaign_id, turn_id)["intents"]
+        except (KeyError, TypeError):
+            original_intents = []
+        completed_ids = sorted(
+            str(entry["intent_id"])
+            for entry in steps
+            if isinstance(entry, Mapping) and entry.get("status") == "completed"
+            and isinstance(entry.get("intent_id"), str)
+        )
+        failed_ids = sorted(
+            str(entry["intent_id"])
+            for entry in steps
+            if isinstance(entry, Mapping)
+            and str(entry.get("status") or "").startswith("failed")
+            and isinstance(entry.get("intent_id"), str)
+        )
+        # We must not execute any following intents after an interruption.  A
+        # fully checkpointed one-intent turn is completed; a multi-intent turn
+        # is terminal but transparently partial, never silently resumed.
+        status = (
+            "completed"
+            if len(steps) >= len(original_intents) and not failed_ids
+            else "partial_failed"
+        )
+        revision_after = self._campaign_revision(campaign_id)
+        packet.update({
+            "status": status,
+            "revision_after": revision_after,
+            "revision_delta": revision_after - int(packet.get("revision_before") or revision_after),
+            "completed_intents": completed_ids,
+            "failed_intents": failed_ids,
+            "authoritative": True,
+            "context_phase": "recovery_checkpoint",
+            "context_refresh_required": True,
+            "recovery": {
+                "automatic": True,
+                "provider_reexecuted": False,
+                "time_charge": "applied_once",
+            },
+        })
+        with self.e._write_db() as db:
+            db.execute(
+                """UPDATE we4_turn_records
+                   SET revision_after=?,result_json=?,status=?,updated_at=?
+                   WHERE campaign_id=? AND turn_id=? AND status='pending'""",
+                (
+                    revision_after,
+                    self.e._dumps(packet),
+                    status,
+                    self.e._now(),
+                    campaign_id,
+                    turn_id,
+                ),
+            )
+
+    def _apply_registered_time_charge(self, spec: Mapping[str, Any]) -> str:
+        """Atomically apply one registered checkpoint's exact time charge.
+
+        ``SimulationKernel.advance_db`` and the time-receipt state transition
+        share this transaction.  A process death therefore rolls both back, or
+        commits both; unlike a time-limited lease, no slow simulation can be
+        reclaimed and double-charged by a second process.
+        """
+
+        campaign_id = str(spec["campaign_id"])
+        turn_id = str(spec["turn_id"])
+        intent_id = str(spec["intent_id"])
+        expected_before = str(spec["world_time_before"])
+        expected_after = str(spec["world_time_after"])
+        with self.e._write_db() as db:
+            if not self._registered_provider_receipt_exists_db(
+                db, campaign_id, turn_id, intent_id, spec.get("actor_key"),
+                str(spec["capability_id"]), spec.get("action_result"),
+            ):
+                raise ActionTimeError(
+                    "ACTION_TIME_RECOVERY_INCONSISTENT",
+                    "A prior registered action cannot be safely recovered.",
+                )
+            now = self.e._now()
+            receipt = db.execute(
+                """SELECT * FROM we4_router_time_recovery_receipts
+                   WHERE campaign_id=? AND turn_id=? AND intent_id=?""",
+                (campaign_id, turn_id, intent_id),
+            ).fetchone()
+            if receipt is None:
+                db.execute(
+                    """INSERT INTO we4_router_time_recovery_receipts(
+                           campaign_id,turn_id,intent_id,planned_minutes,
+                           world_time_before,world_time_after,state,
+                           created_at,updated_at)
+                       VALUES(?,?,?,?,?,?, 'pending', ?,?)""",
+                    (
+                        campaign_id, turn_id, intent_id, spec["planned_minutes"],
+                        expected_before, expected_after, now, now,
+                    ),
+                )
+                receipt = db.execute(
+                    """SELECT * FROM we4_router_time_recovery_receipts
+                       WHERE campaign_id=? AND turn_id=? AND intent_id=?""",
+                    (campaign_id, turn_id, intent_id),
+                ).fetchone()
+            if (
+                int(receipt["planned_minutes"]) != int(spec["planned_minutes"])
+                or str(receipt["world_time_before"]) != expected_before
+                or str(receipt["world_time_after"]) != expected_after
+            ):
+                raise ActionTimeError(
+                    "ACTION_TIME_RECOVERY_INCONSISTENT",
+                    "A prior registered action has inconsistent recovery receipt data.",
+                )
+            state = str(receipt["state"])
+            current_time = str(
+                db.execute(
+                    "SELECT world_time FROM campaigns WHERE id=?", (campaign_id,)
+                ).fetchone()["world_time"]
+            )
+            if state == "applied":
+                # A preceding atomic recovery already proved and committed the
+                # charge.  The turn-record finalizer may have crashed afterwards;
+                # an unrelated later clock change must not turn that fact into a
+                # second charge or a false corruption report.
+                return expected_after
+            if state == "charging":
+                # No new code writes this state, but retain fail-closed handling
+                # for an interrupted prerelease build rather than reclaiming a
+                # possibly still-running cross-process simulation.
+                raise ActionTimeError(
+                    "ACTION_TIME_RECOVERY_IN_PROGRESS",
+                    "A prior registered action is being safely recovered.",
+                )
+            if current_time != expected_before:
+                raise ActionTimeError(
+                    "ACTION_TIME_RECOVERY_INCONSISTENT",
+                    "A prior registered action has an inconsistent world-time recovery state.",
+                )
+            # This is the critical atomic pairing: both simulation consequences
+            # and ``state='applied'`` commit or roll back together.
+            SimulationKernel(self.e).advance_db(
+                db,
+                campaign_id,
+                int(spec["planned_minutes"]),
+                reason=f"recovered elapsed time for player intent {intent_id}",
+            )
+            RulesKernel(self.e)._expire_world_time_db(db, campaign_id)
+            applied_time = str(
+                db.execute(
+                    "SELECT world_time FROM campaigns WHERE id=?", (campaign_id,)
+                ).fetchone()["world_time"]
+            )
+            if applied_time != expected_after:
+                raise ActionTimeError(
+                    "ACTION_TIME_RECOVERY_INCONSISTENT",
+                    "A prior registered action has an inconsistent world-time recovery state.",
+                )
+            db.execute(
+                """UPDATE we4_router_time_recovery_receipts
+                   SET state='applied',applied_at=?,updated_at=?
+                   WHERE campaign_id=? AND turn_id=? AND intent_id=? AND state='pending'""",
+                (now, now, campaign_id, turn_id, intent_id),
+            )
+            return applied_time
+
+    def _reconcile_registered_action_times(self, campaign_id: str) -> None:
+        """Finish safe router-time receipts left pending by an interrupted turn.
+
+        This runs before a new resolve request is admitted.  It uses only a
+        prior registered-provider receipt plus an exact checkpoint; it never
+        invokes the provider executor or attempts generic/legacy recovery.
+        """
+
+        with self.e._db() as db:
+            records = [
+                dict(row) for row in db.execute(
+                    """SELECT campaign_id,turn_id,actor_key,result_json
+                       FROM we4_turn_records
+                       WHERE campaign_id=? AND status='pending'
+                       ORDER BY created_at,turn_id""",
+                    (campaign_id,),
+                ).fetchall()
+            ]
+        for record in records:
+            try:
+                packet = self.e._loads(str(record["result_json"] or "{}"))
+            except (TypeError, ValueError, json.JSONDecodeError):
+                # An unclassifiable legacy record cannot be proven to be a
+                # registered action checkpoint, so leave its existing behavior.
+                logger.warning("unreadable pending turn record %s", record["turn_id"])
+                continue
+            if not isinstance(packet, Mapping):
+                continue
+            spec: dict[str, Any] | None = None
+            try:
+                spec = self._registered_time_recovery_spec(
+                    campaign_id=campaign_id,
+                    turn_id=str(record["turn_id"]),
+                    actor_key=record.get("actor_key"),
+                    packet=packet,
+                )
+                if spec is None:
+                    continue
+                self._finalize_registered_time_recovery(
+                    spec,
+                    world_time_after=self._apply_registered_time_charge(spec),
+                )
+            except ActionTimeError as exc:
+                logger.warning(
+                    "registered time recovery rejected campaign=%s turn=%s intent=%s code=%s",
+                    campaign_id,
+                    record["turn_id"],
+                    (spec or {}).get("intent_id"),
+                    exc.code,
+                )
+                raise ActionContractError(
+                    exc.code,
+                    stage="recovery",
+                    intent_id=(str(spec["intent_id"]) if spec is not None else None),
+                ) from exc
+
     def resolve_turn(
         self,
         campaign_id: str,
@@ -2680,82 +4433,335 @@ class TurnRouter:
         raw_player_text: str = "",
         intents: Sequence[dict[str, Any]] = (),
         expected_revision: int | None = None,
+        expected_catalog_hash: str | None = None,
         idempotency_key: str | None = None,
         mode: str = "execute",
+        capability_ids: Sequence[str] | None = None,
         max_context_chars: int = 14_000,
         include_archive: bool = False,
         continue_on_error: bool = False,
         retry_failed: bool = False,
         location_id: str | None = None,
         enforce_pbem: bool = False,
+        pbem_policy_enabled: bool = False,
     ) -> dict[str, Any]:
+        pbem_policy_enabled = bool(enforce_pbem and pbem_policy_enabled)
         mode = str(mode or "execute").lower()
         if mode not in {"execute", "plan", "context_only", "capabilities"}:
             raise ValueError("mode must be execute, plan, context_only, or capabilities")
+        if capability_ids is not None and mode != "capabilities":
+            raise ActionContractError(
+                "ACTION_CAPABILITY_CATALOG_SELECTION_MODE_INVALID",
+                field="capability_ids",
+            )
         self.e._ensure_campaign_exists(campaign_id)
         self.seed_defaults(campaign_id)
         if mode == "capabilities":
+            capabilities = self.list_capabilities(campaign_id)
+            aliases = INTENT_ALIASES
+            if enforce_pbem:
+                with self.e._db() as db:
+                    allowed = available_public_capabilities_db(db, campaign_id)
+                capabilities = [c for c in capabilities if c["capability_id"] in allowed]
+                # Campaign identity is already on the envelope; storage update
+                # timestamps are not action rules. Keep every capability and
+                # its full executable schema within GPT Actions' payload limit.
+                capabilities = [
+                    {key: value for key, value in c.items() if key not in {"campaign_id", "updated_at"}}
+                    for c in capabilities
+                ]
+                available = {c["capability_id"] for c in capabilities}
+                aliases = {
+                    alias: capability for alias, capability in PUBLIC_TURN_ALIAS_TO_CAPABILITY.items()
+                    if capability in available
+                }
+            alias_defaults = {
+                alias: {"action": action}
+                for alias, action in PUBLIC_TURN_ALIAS_TO_ACTION.items()
+                if alias in aliases
+            }
+            # Hash semantic contracts, not per-campaign storage timestamps or
+            # world revision. A hot upgrade must invalidate a client's catalog.
+            contract_fields = (
+                "capability_id", "mode", "provider", "engine_domain", "version",
+                "requires", "writes", "context_tiers", "input_schema", "metadata",
+            )
+            contract = {
+                "capabilities": sorted(
+                    [{k: c[k] for k in contract_fields if k in c} for c in capabilities],
+                    key=lambda c: c["capability_id"],
+                ),
+                "intent_aliases": dict(sorted(aliases.items())),
+                "alias_defaults": dict(sorted(alias_defaults.items())),
+                "pbem_version": PBEM_VERSION if pbem_policy_enabled else None,
+                "action_contract_version": ACTION_CONTRACT_VERSION if enforce_pbem else None,
+            }
+            catalog_hash = hashlib.sha256(
+                json.dumps(contract, sort_keys=True, separators=(",", ":")).encode("utf-8")
+            ).hexdigest()
+
+            selected_ids: set[str] | None = None
+            if capability_ids is not None:
+                if (
+                    isinstance(capability_ids, (str, bytes, bytearray, Mapping))
+                    or not isinstance(capability_ids, Sequence)
+                    or not capability_ids
+                ):
+                    raise ActionContractError(
+                        "ACTION_CAPABILITY_CATALOG_SELECTION_INVALID",
+                        field="capability_ids",
+                    )
+                if len(capability_ids) > CAPABILITY_CATALOG_SELECTION_LIMIT:
+                    raise ActionContractError(
+                        "ACTION_CAPABILITY_CATALOG_SELECTION_LIMIT_EXCEEDED",
+                        field="capability_ids",
+                    )
+                selected_ids = set()
+                for capability_id in capability_ids:
+                    if (
+                        not isinstance(capability_id, str)
+                        or not capability_id
+                        or len(capability_id) > 100
+                        or not re.fullmatch(r"[a-z][a-z0-9_.]{0,99}", capability_id)
+                    ):
+                        raise ActionContractError(
+                            "ACTION_CAPABILITY_CATALOG_SELECTION_INVALID",
+                            field="capability_ids",
+                        )
+                    selected_ids.add(capability_id)
+                available_ids = {capability["capability_id"] for capability in capabilities}
+                if not selected_ids.issubset(available_ids):
+                    raise ActionContractError(
+                        "ACTION_CAPABILITY_UNAVAILABLE",
+                        stage="availability",
+                        field="capability_ids",
+                    )
+
+            returned_capabilities = (
+                [
+                    capability
+                    for capability in capabilities
+                    if capability["capability_id"] in selected_ids
+                ]
+                if selected_ids is not None
+                else capabilities
+            )
             return {
                 "campaign_id": campaign_id,
                 "mode": mode,
-                "capabilities": self.list_capabilities(campaign_id),
-                "intent_aliases": dict(sorted(INTENT_ALIASES.items())),
+                "capabilities": returned_capabilities,
+                "catalog_delivery": "selected" if selected_ids is not None else "full",
+                "intent_aliases": contract["intent_aliases"],
+                "alias_defaults": contract["alias_defaults"],
+                "schema_version": self.e.SCHEMA_VERSION,
+                "action_contract_version": ACTION_CONTRACT_VERSION if enforce_pbem else None,
+                "catalog_scope": "public_player" if enforce_pbem else "trusted_internal",
+                "catalog_hash": catalog_hash,
+                "eligibility": "Available contract surface only; actor, state, locality and resource checks still apply.",
                 "protocol_version": "WETP-1.0",
-                "pbem": {"version": PBEM_VERSION, "enforced": bool(enforce_pbem)},
+                "public_boundary_enforced": bool(enforce_pbem),
+                "action_boundary": {
+                    "version": ACTION_CONTRACT_VERSION,
+                    "enforced": bool(enforce_pbem),
+                    "rejections": [],
+                },
+                "pbem": {
+                    "version": PBEM_VERSION,
+                    "enforced": pbem_policy_enabled,
+                },
             }
 
-        with self.e._turn_lock:
-            self.sync_existing_entities(campaign_id)
-            revision_before = self._campaign_revision(campaign_id)
-            effective_expected = revision_before if expected_revision is None else int(expected_revision)
-            turn_id = self._turn_id(
-                campaign_id, actor_kind, actor_id, effective_expected,
-                raw_player_text, intents, idempotency_key, mode, bool(enforce_pbem),
+        if enforce_pbem:
+            # Validation, planning, execution and the durable receipt must
+            # all observe the same nested caller-owned request.
+            intents = copy.deepcopy(list(intents))
+
+        def current_discovery(result: dict[str, Any]) -> dict[str, Any]:
+            # A receipt freezes outcomes, not the current command menu. Refresh
+            # only this read-only projection, without replaying any action.
+            if enforce_pbem and actor_kind == "character" and actor_id:
+                with self.e._db() as db:
+                    result["action_discovery"] = public_action_discovery_db(db, campaign_id)
+                    from .creature_access import current, permits
+                    if self._public_save_matches_db(db, campaign_id, actor_id):
+                        view = current(db, self.e, campaign_id, actor_id)
+                        if view:
+                            menu = result["action_discovery"]
+                            menu["entries"] = [entry for entry in menu["entries"]
+                                               if permits(view, entry["capability"], entry["parameters"])]
+            return result
+
+        with _shared_turn_lock(self.e), self.e._turn_lock:
+            # Never charge a previous command's outstanding time on a plan,
+            # context read, or an unauthorized actor's request.
+            wrong_save = (
+                enforce_pbem and actor_kind == "character" and actor_id
+                and not self._public_save_matches(campaign_id, actor_id)
             )
-            existing = self._turn_record(campaign_id, turn_id)
-            if existing and idempotency_key:
-                same_request = (
-                    existing.get("actor_key") == (self._entity_key(actor_kind, actor_id) if actor_kind and actor_id else None)
-                    and existing.get("intents") == list(intents)
-                    and str(existing.get("raw_player_text") or "") == str(raw_player_text or "")[:20_000]
-                    and str((existing.get("result") or {}).get("mode") or "") == mode
-                    and bool(((existing.get("result") or {}).get("pbem") or {}).get("enforced")) == bool(enforce_pbem)
+            if wrong_save and (mode != "execute" or not intents):
+                raise ActionContractError(
+                    "ACTION_ACTIVE_SAVE_CHARACTER_MISMATCH", stage="authorization"
                 )
-                if not same_request:
-                    raise ValueError("IDEMPOTENCY_KEY_CONFLICT")
-            if existing and existing["status"] in {"completed", "planned"}:
-                result = dict(existing["result"])
-                result["idempotent_replay"] = True
-                result["turn_record_status"] = existing["status"]
-                return result
-            if existing and existing["status"] in {"failed", "partial_failed"} and not retry_failed:
-                result = dict(existing["result"])
-                result["idempotent_replay"] = True
-                result["retry_blocked"] = True
-                result["turn_record_status"] = existing["status"]
-                return result
-            if existing and existing["status"] == "pending" and idempotency_key:
+            if enforce_pbem and actor_kind == "character" and actor_id and not wrong_save:
+                # Legacy campaigns may have no slot. An unknown character
+                # still cannot recover a clock charge or inspect a receipt.
+                try:
+                    self.e.get_character(campaign_id, actor_id)
+                except KeyError:
+                    raise ActionContractError(
+                        "ACTION_REFERENCE_NOT_AVAILABLE", stage="availability"
+                    ) from None
+
+            def replay(turn_id: str) -> dict[str, Any] | None:
+                existing = self._turn_record(campaign_id, turn_id)
+                if not existing:
+                    return None
                 result = dict(existing.get("result") or {})
-                result.update({
-                    "status": "pending_recovery",
-                    "idempotent_replay": True,
-                    "retry_blocked": True,
-                    "turn_record_status": "pending",
-                    "recovery_required": True,
-                    "recovery": {
+                exact_request = bool(idempotency_key) and (
+                    existing.get("actor_key") == (self._entity_key(actor_kind, actor_id) if actor_kind and actor_id else None)
+                    and self._canonical(existing.get("intents")) == self._canonical(list(intents))
+                    and str(existing.get("raw_player_text") or "") == str(raw_player_text or "")[:20_000]
+                    and str(result.get("mode") or "") == mode
+                    and bool(result.get("public_boundary_enforced", (result.get("pbem") or {}).get("enforced"))) == bool(enforce_pbem)
+                )
+                if enforce_pbem and actor_kind == "character" and actor_id and not self._public_save_matches(campaign_id, actor_id):
+                    if exact_request and mode == "execute":
+                        ack = self._succession_acknowledgement(campaign_id, actor_id, existing, intents)
+                        if ack:
+                            return ack
+                    raise ActionContractError(
+                        "ACTION_ACTIVE_SAVE_CHARACTER_MISMATCH", stage="authorization"
+                    )
+                if idempotency_key and not exact_request:
+                    raise ValueError("IDEMPOTENCY_KEY_CONFLICT")
+                status = existing["status"]
+                if status in {"failed", "partial_failed"}:
+                    # Public retries need a fresh decision and key. A partial
+                    # failure may already include committed commands.
+                    if retry_failed and not enforce_pbem:
+                        return None
+                    result["retry_blocked"] = True
+                if status == "pending":
+                    result["status"] = "pending_recovery"
+                    result["retry_blocked"] = True
+                    result["recovery_required"] = True
+                    result["recovery"] = {
                         "code": "PENDING_TURN_RECONCILIATION_REQUIRED",
                         "automatic_reexecution": False,
                         "reason": "A prior process stopped before the turn ledger reached a terminal state.",
-                    },
-                })
-                return result
+                    }
+                result["idempotent_replay"] = True
+                result["turn_record_status"] = status
+                result["pbem_policy_current"] = {
+                    "version": PBEM_VERSION,
+                    "enabled": pbem_policy_enabled,
+                }
+                return current_discovery(result)
+
+            # A committed execute receipt survives catalog changes. Check its
+            # actor and exact request before applying today's admission rules
+            # or charging time for any unrelated pending command.
+            can_recover = not enforce_pbem or (
+                actor_kind == "character" and actor_id and not wrong_save
+            )
+            keyed_id = None
+            if enforce_pbem and mode == "execute" and idempotency_key:
+                # An explicit key is independent of campaign revision.
+                keyed_id = self._turn_id(
+                    campaign_id, actor_kind, actor_id, 0,
+                    raw_player_text, intents, idempotency_key, mode, True,
+                )
+                prior = replay(keyed_id)
+                if prior is not None:
+                    if prior["turn_record_status"] == "pending" and can_recover:
+                        self._reconcile_registered_action_times(campaign_id)
+                        return replay(keyed_id) or prior
+                    return prior
+
+            if enforce_pbem and expected_catalog_hash is not None:
+                current_catalog = self.resolve_turn(
+                    campaign_id,
+                    mode="capabilities",
+                    enforce_pbem=True,
+                    pbem_policy_enabled=pbem_policy_enabled,
+                )
+                if expected_catalog_hash != current_catalog["catalog_hash"]:
+                    raise ActionContractError(
+                        "ACTION_CONTRACT_STALE", stage="schema",
+                        field="expected_catalog_hash",
+                    )
+            # Schema admission is pure and precedes projection synchronization,
+            # reference resolution, PBEM policy, or gameplay-provider work.
+            prevalidated = (
+                self._normalize_intents(
+                    campaign_id,
+                    intents,
+                    enforce_action_contracts=True,
+                )
+                if enforce_pbem
+                else None
+            )
+            if mode == "execute" and can_recover:
+                self._reconcile_registered_action_times(campaign_id)
+            if not enforce_pbem:
+                self.sync_existing_entities(campaign_id)
+            revision_before = self._campaign_revision(campaign_id)
+            effective_expected = revision_before if expected_revision is None else int(expected_revision)
+            turn_id = keyed_id or self._turn_id(
+                campaign_id, actor_kind, actor_id, effective_expected,
+                raw_player_text, intents, idempotency_key, mode, bool(enforce_pbem),
+            )
+
+            if keyed_id is None:
+                prior = replay(turn_id)
+                if prior is not None:
+                    return prior
+
+            def check_claim(db: "sqlite3.Connection") -> dict[str, Any] | None:
+                # BEGIN IMMEDIATE has acquired the write reservation. An
+                # independent engine may have won during preflight. Never
+                # replace its pending checkpoint or terminal receipt.
+                if db.execute(
+                    "SELECT 1 FROM we4_turn_records WHERE campaign_id=? AND turn_id=?",
+                    (campaign_id, turn_id),
+                ).fetchone():
+                    prior = replay(turn_id)
+                    if prior is not None:
+                        return prior
+                if enforce_pbem and mode in {"plan", "context_only"} and actor_kind == "character" and actor_id:
+                    # A save can change characters without advancing campaign
+                    # revision. Check the prepared read under the receipt lock.
+                    self._check_provider_binding_db(db, campaign_id, actor_id, revision_before)
+                    return None
+                if enforce_pbem and expected_revision is not None and db.execute(
+                    "SELECT revision FROM campaigns WHERE id=?", (campaign_id,)
+                ).fetchone()[0] != effective_expected:
+                    raise ActionContractError(
+                        "ACTION_REVISION_CONFLICT", stage="revision", field="expected_revision"
+                    )
+                return None
+
             if effective_expected != revision_before:
+                if enforce_pbem:
+                    raise ActionContractError(
+                        "ACTION_REVISION_CONFLICT",
+                        stage="revision",
+                        field="expected_revision",
+                    )
                 raise ValueError(
                     f"revision conflict: expected {effective_expected}, current {revision_before}; re-read context before acting"
                 )
 
-            normalized = self._normalize_intents(campaign_id, intents)
-            plan = self.capability_plan(campaign_id, intents)
+            normalized = (
+                prevalidated
+                if prevalidated is not None
+                else self._normalize_intents(campaign_id, intents)
+            )
+            plan = self.capability_plan(
+                campaign_id,
+                intents,
+                enforce_action_contracts=enforce_pbem,
+            )
             context = self.compile_context(
                 campaign_id,
                 actor_kind=actor_kind,
@@ -2766,6 +4772,7 @@ class TurnRouter:
                 max_chars=max_context_chars,
                 include_archive=include_archive,
                 turn_id=turn_id,
+                enforce_action_contracts=enforce_pbem,
             )
             actor_key = context.get("actor_key")
             base_result = {
@@ -2781,20 +4788,54 @@ class TurnRouter:
                 "commit_model": "atomic_per_command; ordered turn stops on first required failure",
                 "commit_model_detail": "action/time partial commits emit a recovery receipt and are never automatically re-executed",
                 "idempotent_replay": False,
+                "public_boundary_enforced": bool(enforce_pbem),
+                "action_boundary": {
+                    "version": ACTION_CONTRACT_VERSION,
+                    "enforced": bool(enforce_pbem),
+                    "rejections": [],
+                },
                 "pbem": {
                     "version": PBEM_VERSION,
-                    "enforced": bool(enforce_pbem),
+                    "enforced": pbem_policy_enabled,
                     "decisions": [],
                     "rejected_intents": [],
                 },
+                "pbem_policy_current": {
+                    "version": PBEM_VERSION,
+                    "enabled": pbem_policy_enabled,
+                },
                 "action_time": {"enabled": False},
             }
+            base_result["quest_projection_freshness"] = (
+                self._quest_freshness_from_context(context)
+            )
+            current_discovery(base_result)
 
-            pbem_policy = PBEMPolicy(self.e) if enforce_pbem else None
-            pbem_effective_parameters: dict[str, dict[str, Any]] = {}
-            pbem_preflight_denied: dict[str, str] = {}
-            if pbem_policy is not None:
+            pbem_policy = PBEMPolicy(self.e) if pbem_policy_enabled else None
+            preflight_effective_parameters: dict[str, dict[str, Any]] = {}
+            preflight_denied: dict[str, str] = {}
+            if enforce_pbem:
                 for intent in normalized:
+                    intent_id = intent["intent_id"]
+                    try:
+                        effective = self._public_action_parameters(
+                            campaign_id,
+                            actor_kind,
+                            actor_id,
+                            intent["capability_id"],
+                            intent["parameters"],
+                        )
+                    except ActionContractError as exc:
+                        preflight_denied[intent_id] = exc.code
+                        base_result["action_boundary"]["rejections"].append({
+                            "intent_id": intent_id,
+                            "capability_id": intent["capability_id"],
+                            "error": exc.public_detail(),
+                        })
+                        continue
+                    preflight_effective_parameters[intent_id] = effective
+                    if pbem_policy is None:
+                        continue
                     decision = pbem_policy.evaluate(
                         campaign_id, actor_kind=actor_kind, actor_id=actor_id,
                         capability_id=intent["capability_id"], parameters=intent["parameters"],
@@ -2803,21 +4844,24 @@ class TurnRouter:
                     base_result["pbem"]["decisions"].append(entry)
                     if not decision.allowed:
                         base_result["pbem"]["rejected_intents"].append(intent["intent_id"])
-                        pbem_preflight_denied[intent["intent_id"]] = decision.code
+                        preflight_denied[intent_id] = decision.code
                     else:
-                        pbem_effective_parameters[intent["intent_id"]] = dict(decision.effective_parameters)
+                        preflight_effective_parameters[intent_id] = dict(
+                            decision.effective_parameters
+                        )
 
-                if actor_kind in {"character", "npc"} and actor_id:
+                if actor_kind == "character" and actor_id and not wrong_save:
                     action_time = plan_action_times(
                         self.e,
                         campaign_id,
                         actor_kind,
                         actor_id,
                         normalized,
-                        effective_parameters=pbem_effective_parameters,
-                        preflight_denied=pbem_preflight_denied,
+                        effective_parameters=preflight_effective_parameters,
+                        preflight_denied=preflight_denied,
                     )
                     action_time["enabled"] = True
+                    action_time["initial_aggregate_planned_minutes"] = action_time["aggregate_planned_minutes"]
                     planned_entries = action_time.pop("entries")
                     action_time["plan_entries"] = planned_entries
                     action_time["entries"] = copy.deepcopy(planned_entries)
@@ -2828,15 +4872,63 @@ class TurnRouter:
                 else:
                     base_result["action_time"] = {
                         "enabled": False,
-                        "reason": "actorless_pbem_read",
+                        "reason": "unauthorized_actor" if wrong_save else "actorless_public_read",
                     }
 
             if mode in {"plan", "context_only"}:
                 status = "planned"
                 if mode == "context_only":
                     base_result["capability_plan"] = []
+                if (
+                    mode == "plan"
+                    and enforce_pbem
+                    and not intents
+                    and actor_kind == "character"
+                    and actor_id
+                ):
+                    from .action_proposals import (
+                        ACTION_PROPOSAL_VERSION,
+                        MAX_PLAYER_TEXT,
+                        propose_actions,
+                    )
+
+                    proposal_text = raw_player_text or ""
+                    if not isinstance(proposal_text, str):
+                        raise TypeError("raw_player_text must be text")
+                    if len(proposal_text) > MAX_PLAYER_TEXT:
+                        base_result["action_proposals"] = {
+                            "version": ACTION_PROPOSAL_VERSION,
+                            "candidates": [],
+                            "discovery_actions": [],
+                            "missing_inputs": [],
+                            "ambiguous_targets": [],
+                            "recommendation": None,
+                            "error": {
+                                "code": "ACTION_PROPOSAL_TEXT_TOO_LONG",
+                                "stage": "boundedness",
+                                "message": (
+                                    "Action suggestions accept at most "
+                                    f"{MAX_PLAYER_TEXT} characters of player text."
+                                ),
+                                "retryable": True,
+                                "recovery": {
+                                    "action": "shorten_player_text_and_replan",
+                                    "max_characters": MAX_PLAYER_TEXT,
+                                },
+                            },
+                        }
+                    else:
+                        base_result["action_proposals"] = propose_actions(
+                            self.e,
+                            campaign_id,
+                            actor_id,
+                            proposal_text,
+                        )
                 base_result.update({"status": status, "steps": [], "revision_after": revision_before})
                 with self.e._write_db() as db:
+                    prior = check_claim(db)
+                    if prior is not None:
+                        return prior
                     now = self.e._now()
                     db.execute(
                         """INSERT INTO we4_turn_records(
@@ -2854,6 +4946,9 @@ class TurnRouter:
                 return base_result
 
             with self.e._write_db() as db:
+                prior = check_claim(db)
+                if prior is not None:
+                    return prior
                 now = self.e._now()
                 db.execute(
                     """INSERT INTO we4_turn_records(
@@ -2922,6 +5017,9 @@ class TurnRouter:
                     step = {
                         "intent_id": intent_id, "capability_id": intent["capability_id"],
                         "status": "skipped_dependency_failed", "blocked_by": blocked_by,
+                        "error": ActionContractError(
+                            "ACTION_DEPENDENCY_FAILED", stage="dependency", intent_id=intent_id,
+                        ).public_detail(),
                         "revision_before": self._campaign_revision(campaign_id),
                         "revision_after": self._campaign_revision(campaign_id),
                     }
@@ -2947,6 +5045,10 @@ class TurnRouter:
                         "requires_success_of": intent["requires_success_of"],
                         "failed_success_dependencies": success_failed,
                         "missing_success_signals": success_missing,
+                        "error": ActionContractError(
+                            "ACTION_DEPENDENCY_SUCCESS_MISSING" if success_missing else "ACTION_DEPENDENCY_UNSATISFIED",
+                            stage="dependency", intent_id=intent_id,
+                        ).public_detail(),
                         "revision_before": self._campaign_revision(campaign_id),
                         "revision_after": self._campaign_revision(campaign_id),
                     }
@@ -2959,8 +5061,57 @@ class TurnRouter:
                         if not continue_on_error: break
                     continue
 
-                effective_parameters = dict(intent["parameters"])
+                try:
+                    effective_parameters = (
+                        self._public_action_parameters(
+                            campaign_id,
+                            actor_kind,
+                            actor_id,
+                            intent["capability_id"],
+                            intent["parameters"],
+                        )
+                        if enforce_pbem
+                        else dict(intent["parameters"])
+                    )
+                except ActionContractError as exc:
+                    step_revision = self._campaign_revision(campaign_id)
+                    if not any(
+                        item.get("intent_id") == intent_id
+                        for item in base_result["action_boundary"]["rejections"]
+                    ):
+                        base_result["action_boundary"]["rejections"].append({
+                            "intent_id": intent_id,
+                            "capability_id": intent["capability_id"],
+                            "error": exc.public_detail(),
+                        })
+                    step = {
+                        "intent_id": intent_id,
+                        "intent_type": intent["intent_type"],
+                        "capability_id": intent["capability_id"],
+                        "mode": intent["manifest"]["mode"],
+                        "status": "rejected_by_action_boundary",
+                        "optional": intent["optional"],
+                        "revision_before": step_revision,
+                        "revision_after": step_revision,
+                        "revision_delta": 0,
+                        "error": exc.public_detail(),
+                    }
+                    if time_entry is not None:
+                        time_entry.update({
+                            "status": "skipped",
+                            "skip_reason": "rejected_by_action_boundary",
+                        })
+                        step["action_time"] = dict(time_entry)
+                    steps.append(step)
+                    step_by_id[intent_id] = step
+                    failed_ids.add(intent_id)
+                    if not intent["optional"]:
+                        failed_required = True
+                        if not continue_on_error:
+                            break
+                    continue
                 pbem_public: dict[str, Any] | None = None
+                successful_fpc = False
                 if pbem_policy is not None:
                     successful_fpc = bool(intent["requires_success_of"]) and all(
                         bool(((step_by_id.get(ref, {}).get("pbem") or {}).get("audit") or {}).get("fpc"))
@@ -2968,7 +5119,7 @@ class TurnRouter:
                     )
                     decision = pbem_policy.evaluate(
                         campaign_id, actor_kind=actor_kind, actor_id=actor_id,
-                        capability_id=intent["capability_id"], parameters=effective_parameters,
+                        capability_id=intent["capability_id"], parameters=intent["parameters"],
                         successful_prerequisite=successful_fpc,
                     )
                     pbem_public = decision.public()
@@ -2981,7 +5132,7 @@ class TurnRouter:
                             "status": "rejected_by_pbem", "optional": intent["optional"],
                             "revision_before": step_revision, "revision_after": step_revision,
                             "revision_delta": 0, "pbem": pbem_public,
-                            "error": {"code": decision.code, "retryable": False},
+                            "error": pbem_public.get("error") or {"code": decision.code, "retryable": False},
                         }
                         if time_entry is not None:
                             time_entry.update({"status": "skipped", "skip_reason": "rejected_by_pbem"})
@@ -2993,6 +5144,9 @@ class TurnRouter:
                         continue
                     effective_parameters = decision.effective_parameters
 
+                # Keep the public resolution separate from private replay keys
+                # and executor-only metadata added below.
+                admitted = copy.deepcopy(effective_parameters) if enforce_pbem else None
                 if intent["capability_id"] == "environment.interact":
                     effective_parameters = dict(effective_parameters)
                     effective_parameters.setdefault("_intent_type", intent["intent_type"])
@@ -3004,11 +5158,44 @@ class TurnRouter:
                     effective_parameters.pop("transaction_key", None)
                     effective_parameters.pop("idempotency_key", None)
                     effective_parameters["_server_transaction_key"] = f"wetp:{turn_id}:{intent_id}"
+                elif intent["capability_id"] == "world.advance":
+                    effective_parameters = dict(effective_parameters)
+                    effective_parameters.pop("_server_activity_execution_key", None)
+                    effective_parameters["_server_activity_execution_key"] = (
+                        f"wetp:{turn_id}:{intent_id}"
+                    )
+                elif intent["capability_id"] in ({"agency.affordance.execute", "equipment.interact", "player.interact"} | {provider.capability_id for provider in PUBLIC_ACTION_REGISTRY}):
+                    effective_parameters = dict(effective_parameters)
+                    effective_parameters.pop("_server_execution_key", None)
+                    effective_parameters["_server_execution_key"] = (
+                        f"wetp:{turn_id}:{intent_id}"
+                    )
                 step_revision_before = self._campaign_revision(campaign_id)
                 world_time_before = str(self.e.get_campaign(campaign_id)["world_time"])
                 action_completed = False
                 action_result: Any = None
                 try:
+                    # An earlier action can make a previously unavailable target
+                    # local. Authorization has now succeeded; derive its time
+                    # from current state instead of executing a zero-cost denial.
+                    if time_entry is not None and time_entry.get("mode") == "policy_denied":
+                        refreshed = plan_action_times(
+                            self.e, campaign_id, actor_kind, actor_id, [intent],
+                            effective_parameters={intent_id: effective_parameters},
+                        )["entries"][0]
+                        other_minutes = sum(
+                            int(entry.get("planned_minutes", 0))
+                            if entry.get("status") == "planned"
+                            else int(entry.get("applied_minutes", 0))
+                            for entry in time_by_id.values() if entry is not time_entry
+                        )
+                        if other_minutes + int(refreshed["planned_minutes"]) > MAX_PLAYER_TIME_ADVANCE_MINUTES:
+                            raise ActionTimeError(
+                                "ACTION_TIME_TURN_TOTAL_OUT_OF_RANGE",
+                                "The newly available action exceeds the turn duration limit.",
+                            )
+                        time_entry.update(refreshed)
+                        time_entry["replanned_after_authorization"] = True
                     if time_entry is not None and time_entry.get("route"):
                         actual_location = str(self.e.get_actor(campaign_id, actor_kind, actor_id).get("location") or "")
                         expected_location = str(time_entry["route"].get("from") or "")
@@ -3018,6 +5205,8 @@ class TurnRouter:
                                 campaign_id,
                                 time_entry,
                                 actual_location,
+                                actor_kind=actor_kind,
+                                actor_id=actor_id,
                             )
                             other_minutes = sum(
                                 int(entry.get("applied_minutes", 0))
@@ -3033,15 +5222,40 @@ class TurnRouter:
                                 )
                             time_entry.update(replanned)
 
-                    action_result = self._execute_capability(
-                        campaign_id, actor_kind, actor_id, intent["capability_id"], effective_parameters
+                    planned_minutes = (
+                        int(time_entry.get("planned_minutes", 0))
+                        if time_entry is not None
+                        else 0
                     )
+                    capability_applies_automatic_time = bool(
+                        time_entry is not None
+                        and time_entry.get("automatic")
+                        and intent["capability_id"] == "actor.move"
+                    )
+                    # Direct engine writes can race a turn even under the
+                    # shared turn lock. Check again inside the provider's own
+                    # write reservation, before it changes any gameplay state.
+                    guard = self.e._guard_provider_writes(
+                        campaign_id, actor_id, steps[-1]["revision_after"] if steps else revision_before,
+                        partial(
+                            self._refresh_public_step_db, campaign_id=campaign_id, actor_id=actor_id,
+                            intent=intent, admitted=admitted, pbem_policy=pbem_policy,
+                            successful_fpc=successful_fpc, planned_minutes=planned_minutes,
+                            planned_route=(time_entry or {}).get("route"),
+                        ),
+                    ) if enforce_pbem else nullcontext()
+                    with guard:
+                        action_result = self._execute_capability(
+                            campaign_id, actor_kind, actor_id, intent["capability_id"], effective_parameters,
+                            enforce_pbem=enforce_pbem,
+                            automatic_minutes=(planned_minutes if capability_applies_automatic_time else 0),
+                            automatic_reason=f"elapsed time for player intent {intent_id}",
+                        )
                     action_completed = True
                     world_time_after_action = str(self.e.get_campaign(campaign_id)["world_time"])
 
                     if time_entry is not None:
-                        planned_minutes = int(time_entry.get("planned_minutes", 0))
-                        if bool(time_entry.get("automatic")):
+                        if bool(time_entry.get("automatic")) and not capability_applies_automatic_time:
                             if world_time_after_action != world_time_before:
                                 raise ActionTimeError(
                                     "ACTION_TIME_DOUBLE_COUNT_GUARD",
@@ -3073,13 +5287,39 @@ class TurnRouter:
                                     ],
                                     checkpoint_intent_id=intent_id,
                                 )
-                                self.e.advance_world(
-                                    campaign_id,
-                                    planned_minutes,
-                                    reason=f"elapsed time for player intent {intent_id}",
-                                    simulate=True,
+                                registered_provider = PUBLIC_ACTION_REGISTRY.get(
+                                    intent["capability_id"]
                                 )
-                                world_time_after_charge = str(self.e.get_campaign(campaign_id)["world_time"])
+                                if (
+                                    registered_provider is not None
+                                    and registered_provider.time_application == "router"
+                                ):
+                                    # Normal execution and crash recovery share
+                                    # the same atomic simulation+receipt path.
+                                    # The provider has already committed its own
+                                    # idempotent receipt; this never reruns it.
+                                    world_time_after_charge = self._apply_registered_time_charge(
+                                        self._registered_time_charge_spec_from_execution(
+                                            campaign_id=campaign_id,
+                                            turn_id=turn_id,
+                                            actor_key=actor_key,
+                                            intent_id=intent_id,
+                                            capability_id=intent["capability_id"],
+                                            action_result=action_result,
+                                            planned_minutes=planned_minutes,
+                                            world_time_before=world_time_before,
+                                        )
+                                    )
+                                else:
+                                    self.e.advance_world(
+                                        campaign_id,
+                                        planned_minutes,
+                                        reason=f"elapsed time for player intent {intent_id}",
+                                        simulate=True,
+                                    )
+                                    world_time_after_charge = str(
+                                        self.e.get_campaign(campaign_id)["world_time"]
+                                    )
                                 charge_seconds = (
                                     datetime.fromisoformat(world_time_after_charge)
                                     - datetime.fromisoformat(world_time_before)
@@ -3121,17 +5361,50 @@ class TurnRouter:
                                 "World time did not resolve to a non-negative whole-minute duration.",
                             )
                         applied_minutes = int(elapsed_seconds // 60)
-                        if applied_minutes != planned_minutes:
+                        activity = (
+                            action_result.get("activity")
+                            if isinstance(action_result, Mapping)
+                            and isinstance(action_result.get("activity"), Mapping)
+                            else None
+                        )
+                        interrupted_wait = (
+                            (time_entry.get("mode") == "explicit_wait" or (
+                                intent["capability_id"] == "institutions.interact"
+                                and effective_parameters.get("action") in {"work_shift", "accept_work_terms", "resume_work_shift"}
+                            ) or (
+                                intent["capability_id"] == "player.housing.interact"
+                                and effective_parameters.get("action") == "work"
+                            ) or (
+                                intent["capability_id"] == "player.construction.interact"
+                                and effective_parameters.get("action") == "work"
+                            ))
+                            and activity is not None
+                            and activity.get("status") == "interrupted"
+                            and 0 <= applied_minutes < planned_minutes
+                            and int(activity.get("remaining_minutes", -1))
+                            == planned_minutes - applied_minutes
+                        )
+                        if applied_minutes != planned_minutes and not interrupted_wait:
                             raise ActionTimeError(
                                 "ACTION_TIME_LEDGER_MISMATCH",
                                 "The committed world-time delta did not match the prevalidated duration.",
                             )
                         time_entry.update({
-                            "status": "applied" if applied_minutes else "observed_no_time",
+                            "status": (
+                                "interrupted" if interrupted_wait
+                                else "applied" if applied_minutes
+                                else "observed_no_time"
+                            ),
                             "applied_minutes": applied_minutes,
                             "world_time_before": world_time_before,
                             "world_time_after": world_time_after,
                         })
+                        if activity is not None:
+                            time_entry.update({
+                                "activity_id": activity.get("id"),
+                                "remaining_minutes": activity.get("remaining_minutes"),
+                                "activity_status": activity.get("status"),
+                            })
 
                     step_revision_after = self._campaign_revision(campaign_id)
                     step = {
@@ -3151,6 +5424,11 @@ class TurnRouter:
                     )
                 except Exception as exc:
                     step_revision_after = self._campaign_revision(campaign_id)
+                    if not action_completed and isinstance(exc, ActionContractError) and exc.stage == "revision":
+                        # A competing writer's revision and time are not a
+                        # partial commit by this rejected step.
+                        step_revision_before = step_revision_after
+                        world_time_before = str(self.e.get_campaign(campaign_id)["world_time"])
                     if time_entry is not None:
                         world_time_after = str(self.e.get_campaign(campaign_id)["world_time"])
                         elapsed_seconds = (
@@ -3223,6 +5501,12 @@ class TurnRouter:
                 if entry.get("status") == "planned":
                     entry.update({"status": "skipped", "skip_reason": "turn_stopped_before_execution"})
             if action_time_packet.get("enabled"):
+                # The original aggregate and digest describe plan_entries.
+                # Execution may replan; expose that ledger total separately.
+                action_time_packet["aggregate_current_planned_minutes"] = sum(
+                    int(entry.get("planned_minutes", 0))
+                    for entry in action_time_packet.get("entries", [])
+                )
                 action_time_packet["aggregate_applied_minutes"] = sum(
                     int(entry.get("applied_minutes", 0))
                     for entry in action_time_packet.get("entries", [])
@@ -3259,16 +5543,34 @@ class TurnRouter:
             self.sync_existing_entities(campaign_id)
             mutating_turn = any(intent["manifest"]["mode"] in MUTATING_MODES for intent in normalized)
             if mutating_turn:
-                post_context = self.compile_context(
-                    campaign_id, actor_kind=actor_kind, actor_id=actor_id, location_id=location_id,
-                    intents=intents, capability_ids=[x["capability_id"] for x in normalized],
-                    max_chars=max_context_chars, include_archive=include_archive, turn_id=turn_id,
-                )
+                try:
+                    post_context = self.compile_context(
+                        campaign_id, actor_kind=actor_kind, actor_id=actor_id, location_id=location_id,
+                        intents=intents, capability_ids=[x["capability_id"] for x in normalized],
+                        max_chars=max_context_chars, include_archive=include_archive, turn_id=turn_id,
+                        enforce_action_contracts=enforce_pbem,
+                    )
+                except ActionContractError as exc:
+                    if not enforce_pbem or exc.code not in {"ACTION_CAPABILITY_UNAVAILABLE", "CONTEXT_BUDGET_UNSAT"}:
+                        raise
+                    # Preserve the receipt even if the committed scene no
+                    # longer fits. Never present pre-commit state as current.
+                    if exc.code == "CONTEXT_BUDGET_UNSAT":
+                        result_packet["context_refresh_required"] = True
+                    post_context = {"actor_key": actor_key, "context": {}, "digest": self._digest({})}
                 result_packet["context_packet"] = post_context
+                result_packet["quest_projection_freshness"] = (
+                    self._quest_freshness_from_context(post_context)
+                )
                 result_packet["context_phase"] = "post_commit"
             else:
                 result_packet["context_phase"] = "read_snapshot"
             with self.e._write_db() as db:
+                if (enforce_pbem and actor_kind == "character" and actor_id
+                        and not self._public_save_matches_db(db, campaign_id, actor_id)):
+                    result_packet["context_packet"] = {
+                        "actor_key": actor_key, "context": {}, "digest": self._digest({}),
+                    }
                 db.execute(
                     "UPDATE we4_turn_records SET revision_after=?,context_digest=?,result_json=?,status=?,updated_at=? WHERE campaign_id=? AND turn_id=?",
                     (

@@ -2,10 +2,13 @@ from __future__ import annotations
 
 import hashlib
 import math
+import re
 import sqlite3
 from datetime import datetime, timezone
 from typing import Any, Callable, TYPE_CHECKING
 
+from .action_errors import ActionContractError
+from .public_visibility import is_publicly_visible, public_visibility_sql
 from .rules import RulesKernel
 from .world_systems import WorldSystemsKernel
 
@@ -402,39 +405,93 @@ class EnvironmentKernel:
             rev = self.e._next_revision(db, campaign_id); self.e._insert_event(db, campaign_id, rev, "environment_effect_cleared", reason, region=target_row["location_id"], payload={"effect_type": effect_type, "target_key": target_row["target_key"], "remaining_intensity": intensity})
         return {"campaign_id": campaign_id, "effect_type": effect_type, "target_key": target_row["target_key"], "intensity": intensity, "active": active}
 
-    def _source_strength_db(self, db: sqlite3.Connection, campaign_id: str, actor_kind: str | None, actor_id: str | None, source: dict[str, Any] | None) -> tuple[float, str]:
-        source = dict(source or {})
-        kind = str(source.get("kind") or source.get("type") or "").lower()
-        if kind == "environment":
-            key = str(source.get("target_key") or "")
-            row = db.execute("SELECT intensity FROM environment_effects WHERE campaign_id=? AND target_key=? AND effect_type='fire' AND active=1", (campaign_id, key)).fetchone()
-            if not row: raise ValueError("environment ignition source is not actively burning")
-            return float(row["intensity"]), key
-        if kind == "event":
-            event_id = int(source.get("event_id", 0)); row = db.execute("SELECT * FROM events WHERE campaign_id=? AND id=?", (campaign_id, event_id)).fetchone()
-            if not row: raise ValueError("source event does not exist")
-            payload = self.e._loads(row["payload_json"] or "{}"); text = f"{row['event_type']} {row['summary']} {payload}".lower()
-            if not any(token in text for token in ("fire", "flame", "heat", "lightning")): raise ValueError("source event does not establish an ignition source")
-            return 0.8, f"event:{event_id}"
-        if kind == "item":
-            if not actor_kind or not actor_id: raise ValueError("item source requires a turn actor")
-            item_id = str(source.get("item_id") or source.get("id") or "")
-            if not item_id: raise ValueError("item source requires item_id")
-            owned = db.execute("SELECT qty FROM inventories WHERE campaign_id=? AND owner_kind=? AND owner_id=? AND item_id=? AND qty>0", (campaign_id, actor_kind, actor_id, item_id)).fetchone()
-            label = item_id
-            idef = db.execute("SELECT name,tags_json,metadata_json FROM item_defs WHERE campaign_id=? AND id=?", (campaign_id, item_id)).fetchone()
-            if not owned and actor_kind == "character":
-                actor = self.e._get_actor_db(db, campaign_id, actor_kind, actor_id); inv = actor.get("inventory") or []
-                owned = any((str(x).lower() == item_id.lower()) or (isinstance(x, dict) and str(x.get("id", "")).lower() == item_id.lower()) for x in inv)
-            if not owned: raise ValueError("actor does not possess the ignition item")
-            tags: list[str] = []
-            if idef:
-                label = str(idef["name"] or item_id); tags = [str(x).lower() for x in self.e._loads(idef["tags_json"] or "[]")]
-            text = f"{item_id} {label} {' '.join(tags)}".lower()
-            if not any(token in text for token in ("torch", "lantern", "tinder", "match", "flame", "fire", "ignition", "burning")):
-                raise ValueError("item is not established as an ignition source")
-            return 0.72, f"item:{actor_kind}:{actor_id}:{item_id}"
-        raise ValueError("ignite requires a validated item, environment, or event source")
+    @staticmethod
+    def _visible_state(state):
+        return (is_publicly_visible(state) and state.get("private") is not True
+                and state.get("active") is not False)
+
+    def _public_item_source_db(self, db, campaign_id, actor_id, item_id):
+        """A legacy inventory alias must never outrank a canonical stack."""
+        item = db.execute(
+            "SELECT name,tags_json,metadata_json FROM item_defs WHERE campaign_id=? AND id=?",
+            (campaign_id, item_id),
+        ).fetchone()
+        stack = db.execute(
+            "SELECT qty,metadata_json FROM inventories WHERE campaign_id=? AND owner_kind='character' "
+            "AND owner_id=? AND item_id=?", (campaign_id, actor_id, item_id),
+        ).fetchone()
+        if item and not self._visible_state(self.e._loads(item["metadata_json"])):
+            raise PermissionError("PUBLIC_ENVIRONMENT_SOURCE_NOT_OWNED")
+        if stack is not None:
+            owned = stack["qty"] > 0 and self._visible_state(self.e._loads(stack["metadata_json"]))
+        else:
+            inventory = self.e._get_actor_db(db, campaign_id, "character", actor_id).get("inventory") or []
+            owned = any(
+                entry == item_id or (
+                    isinstance(entry, dict) and (entry.get("item_id") or entry.get("id")) == item_id
+                    and self._visible_state(entry) and self._visible_state(entry.get("metadata", {}))
+                ) for entry in inventory
+            )
+        if not owned:
+            raise PermissionError("PUBLIC_ENVIRONMENT_SOURCE_NOT_OWNED")
+        tags = self.e._loads(item["tags_json"]) if item else []
+        description = " ".join([item_id, item["name"] if item else "", *map(str, tags)])
+        return set(re.findall(r"[a-z]+", description.lower()))
+
+    def _public_effect_source_db(self, db, campaign_id, actor_id, location, key, effect_type):
+        """Validate the original locator too. Bound effects can outlive a scene or actor move."""
+        row = db.execute(
+            """SELECT t.*,e.state_json AS effect_state,e.intensity
+               FROM environment_targets t JOIN environment_effects e
+                 ON t.campaign_id=e.campaign_id AND t.target_key=e.target_key
+               WHERE t.campaign_id=? AND t.target_key=? AND t.location_id=? AND t.active=1
+                 AND e.effect_type=? AND e.active=1 AND e.intensity>0""",
+            (campaign_id, key, location, effect_type),
+        ).fetchone()
+        if row is None or not self._visible_state(self.e._loads(row["effect_state"])):
+            raise PermissionError("PUBLIC_ENVIRONMENT_SOURCE_NOT_LOCAL")
+        kind = row["target_type"]
+        props = self.e._loads(row["properties_json"])
+        if kind == "tile":
+            target = {field: row[field] for field in ("map_id", "x", "y", "z")}
+        elif kind == "location":
+            target = {"id": row["target_id"]}
+        elif kind == "scene_feature":
+            target = {"scene_id": props["scene_id"], "id": props["feature_id"]}
+        elif kind == "actor":
+            target = {"actor_kind": props["actor_kind"], "actor_id": props["actor_id"]}
+        else:
+            raise PermissionError("PUBLIC_ENVIRONMENT_SOURCE_NOT_LOCAL")
+        resolved = self._validate_public_target_db(db, campaign_id, actor_id, location, dict(target, type=kind))
+        if resolved != key:
+            raise PermissionError("PUBLIC_ENVIRONMENT_SOURCE_NOT_LOCAL")
+        return float(row["intensity"])
+
+    def _public_ignition_event_db(self, db, campaign_id, actor_id, location, event_id):
+        # A summary or payload string may be the player's reason for a failed
+        # action. Only public, local, typed evidence can establish ignition.
+        row = db.execute(
+            """SELECT event_type,payload_json FROM events WHERE campaign_id=? AND id=?
+               AND region=? AND scope_type='WORLD' AND sensitivity='PUBLIC'""",
+            (campaign_id, event_id, location),
+        ).fetchone()
+        if row is None:
+            raise PermissionError("PUBLIC_ENVIRONMENT_SOURCE_NOT_LOCAL")
+        event = row["event_type"].lower()
+        payload = self.e._loads(row["payload_json"])
+        if not isinstance(payload, dict):
+            raise PermissionError("PUBLIC_ENVIRONMENT_SOURCE_NOT_LOCAL")
+        if event == "environment_lightning_strike":
+            self._public_effect_source_db(db, campaign_id, actor_id, location, payload.get("target_key"), "electricity")
+        elif event in {"environment_ignited", "environment_effect_applied", "environment_effect_spread"}:
+            effect = "fire" if event == "environment_ignited" else payload.get("effect_type")
+            if effect not in {"fire", "heat"}:
+                raise PermissionError("PUBLIC_ENVIRONMENT_SOURCE_NOT_LOCAL")
+            key = payload.get("to") if event == "environment_effect_spread" else payload.get("target_key")
+            self._public_effect_source_db(db, campaign_id, actor_id, location, key, effect)
+        elif event not in {"lightning", "lightning_strike",
+                           "fire", "fire_started", "wildfire", "heat", "flame"}:
+            raise PermissionError("PUBLIC_ENVIRONMENT_SOURCE_NOT_LOCAL")
 
     @staticmethod
     def _public_target_spec(target: dict[str, Any]) -> dict[str, Any]:
@@ -454,6 +511,13 @@ class EnvironmentKernel:
         clean = {key: value for key, value in raw.items() if key in allowed[ttype] and value is not None}
         clean["type"] = ttype
         clean.pop("target_type", None)
+        if ttype == "actor":
+            clean.setdefault("actor_kind", "character")
+            clean.setdefault("actor_id", clean.get("id") or clean.get("target_id"))
+        elif ttype in {"location", "scene_feature"}:
+            clean.setdefault("id", clean.get("target_id"))
+        elif ttype == "tile":
+            clean.setdefault("z", 0)
         return clean
 
     def _assert_public_locality_db(self, db: sqlite3.Connection, campaign_id: str, actor_kind: str | None, actor_id: str | None, target_row: sqlite3.Row) -> dict[str, Any]:
@@ -465,62 +529,75 @@ class EnvironmentKernel:
             raise PermissionError("PUBLIC_ENVIRONMENT_TARGET_NOT_LOCAL")
         return actor
 
+    def _validate_public_target_db(self, db, campaign_id, actor_id, location, target):
+        from .action_references import validate_environment_target_db
+
+        validate_environment_target_db(self.e, db, campaign_id, actor_id, location, target)
+        kind = target["type"]
+        if kind == "tile":
+            key = self._target_key(kind, "", target["map_id"], target["x"], target["y"], target.get("z", 0))
+        elif kind == "scene_feature":
+            key = self._target_key(kind, f"{target['scene_id']}:{target['id']}")
+        elif kind == "actor":
+            key = self._target_key(kind, f"{target['actor_kind']}:{target['actor_id']}")
+        else:
+            key = self._target_key(kind, target["id"])
+        row = db.execute(
+            "SELECT active,state_json FROM environment_targets WHERE campaign_id=? AND target_key=?",
+            (campaign_id, key),
+        ).fetchone()
+        if row is not None and (not row["active"] or not self._visible_state(self.e._loads(row["state_json"]))):
+            raise PermissionError("PUBLIC_ENVIRONMENT_TARGET_NOT_LOCAL")
+        return key
+
+    def validate_public_references_db(self, db, campaign_id, actor_id, action, target, source, method):
+        """Repeat source and target admission inside the actual mutation transaction."""
+        try:
+            actor = self.e._get_actor_db(db, campaign_id, "character", actor_id)
+            location = actor["location"]
+            if not isinstance(location, str) or not location:
+                raise PermissionError("PUBLIC_ENVIRONMENT_TARGET_NOT_LOCAL")
+            key = self._validate_public_target_db(db, campaign_id, actor_id, location, target)
+            if action == "inspect":
+                return None
+            # A concealed fire cannot be probed, overwritten or suppressed by guessing its tile.
+            fire = db.execute(
+                "SELECT state_json FROM environment_effects WHERE campaign_id=? AND target_key=? "
+                "AND effect_type='fire' AND active=1", (campaign_id, key),
+            ).fetchone()
+            if fire and not self._visible_state(self.e._loads(fire["state_json"])):
+                raise PermissionError("PUBLIC_ENVIRONMENT_TARGET_NOT_LOCAL")
+            return self._validate_public_source_db(
+                db, campaign_id, actor_id, location, source,
+                purpose="ignite" if action == "ignite" else "extinguish",
+                method="water" if action == "douse" else method,
+            )
+        except (KeyError, PermissionError, TypeError, ValueError):
+            raise ActionContractError("ACTION_REFERENCE_NOT_AVAILABLE", stage="availability") from None
+
     def _validate_public_source_db(self, db: sqlite3.Connection, campaign_id: str, actor_id: str, actor_location: str, source: dict[str, Any] | None, *, purpose: str, method: str | None = None) -> tuple[float, str]:
         spec = dict(source or {})
         kind = str(spec.get("kind") or spec.get("type") or "").strip().lower()
-        if purpose == "ignite":
-            if kind == "environment":
-                key = str(spec.get("target_key") or "")
-                row = db.execute(
-                    """SELECT e.intensity,t.location_id FROM environment_effects e
-                       JOIN environment_targets t ON t.campaign_id=e.campaign_id AND t.target_key=e.target_key
-                       WHERE e.campaign_id=? AND e.target_key=? AND e.effect_type='fire' AND e.active=1""",
-                    (campaign_id, key),
-                ).fetchone()
-                if not row or str(row["location_id"] or "") != actor_location:
-                    raise PermissionError("PUBLIC_ENVIRONMENT_SOURCE_NOT_LOCAL")
-            elif kind == "event":
-                event_id = int(spec.get("event_id", 0))
-                row = db.execute("SELECT region FROM events WHERE campaign_id=? AND id=?", (campaign_id, event_id)).fetchone()
-                if not row or str(row["region"] or "") != actor_location:
-                    raise PermissionError("PUBLIC_ENVIRONMENT_SOURCE_NOT_LOCAL")
-            strength, source_key = self._source_strength_db(db, campaign_id, "character", actor_id, spec)
-            return self._unit(strength), source_key
-
-        method_token = str(method or "").strip().lower()
         if kind == "environment":
             key = str(spec.get("target_key") or "")
-            row = db.execute(
-                """SELECT e.intensity,t.location_id FROM environment_effects e
-                   JOIN environment_targets t ON t.campaign_id=e.campaign_id AND t.target_key=e.target_key
-                   WHERE e.campaign_id=? AND e.target_key=? AND e.effect_type='water' AND e.active=1""",
-                (campaign_id, key),
-            ).fetchone()
-            if not row or str(row["location_id"] or "") != actor_location:
-                raise PermissionError("PUBLIC_ENVIRONMENT_SOURCE_NOT_LOCAL")
-            return min(0.65, max(0.15, float(row["intensity"]))), key
-        if kind != "item":
-            raise PermissionError("PUBLIC_ENVIRONMENT_EXTINGUISHING_SOURCE_REQUIRED")
-        item_id = str(spec.get("item_id") or spec.get("id") or "")
-        if not item_id:
-            raise PermissionError("PUBLIC_ENVIRONMENT_EXTINGUISHING_SOURCE_REQUIRED")
-        owned = db.execute(
-            "SELECT qty FROM inventories WHERE campaign_id=? AND owner_kind='character' AND owner_id=? AND item_id=? AND qty>0",
-            (campaign_id, actor_id, item_id),
-        ).fetchone()
-        actor = self.e._get_actor_db(db, campaign_id, "character", actor_id)
-        if not owned:
-            owned = any(
-                str(item).lower() == item_id.lower()
-                or (isinstance(item, dict) and str(item.get("id", "")).lower() == item_id.lower())
-                for item in (actor.get("inventory") or [])
+            strength = self._public_effect_source_db(
+                db, campaign_id, actor_id, actor_location, key, "fire" if purpose == "ignite" else "water",
             )
-        if not owned:
+            return (self._unit(strength) if purpose == "ignite" else min(0.65, max(0.15, strength))), key
+        if kind == "event" and purpose == "ignite":
+            event_id = int(spec.get("event_id", 0))
+            self._public_ignition_event_db(db, campaign_id, actor_id, actor_location, event_id)
+            return 0.8, f"event:{event_id}"
+        item_id = str(spec.get("item_id") or spec.get("id") or "")
+        if kind != "item" or not item_id:
             raise PermissionError("PUBLIC_ENVIRONMENT_SOURCE_NOT_OWNED")
-        idef = db.execute("SELECT name,tags_json FROM item_defs WHERE campaign_id=? AND id=?", (campaign_id, item_id)).fetchone()
-        label = str(idef["name"] if idef else item_id)
-        tags = [str(value).lower() for value in self.e._loads(idef["tags_json"] or "[]")] if idef else []
-        text = f"{item_id} {label} {' '.join(tags)}".lower()
+        text = self._public_item_source_db(db, campaign_id, actor_id, item_id)
+        if purpose == "ignite":
+            if text.isdisjoint({"torch", "torches", "lantern", "tinder", "tinderbox", "match", "matches",
+                                "matchbox", "flame", "fire", "firestarter", "ignition", "burning"}):
+                raise ValueError("item is not established as an ignition source")
+            return 0.72, f"item:character:{actor_id}:{item_id}"
+        method_token = str(method or "").strip().lower()
         water_tokens = ("water", "bucket", "waterskin", "flask", "extinguish")
         smother_tokens = ("blanket", "cloak", "sand", "smother", "extinguish")
         if method_token in {"water", "douse"}:
@@ -536,23 +613,33 @@ class EnvironmentKernel:
         if action not in {"ignite", "extinguish", "douse", "inspect"}: raise ValueError("public environment interaction must be ignite, extinguish, douse, or inspect")
         public_target = self._public_target_spec(target)
         with self.e._write_db() as db:
+            if actor_kind != "character" or not actor_id:
+                raise PermissionError("PUBLIC_ENVIRONMENT_CHARACTER_REQUIRED")
+            validated = self.validate_public_references_db(
+                db, campaign_id, actor_id, action, public_target, source, method,
+            )
             if action == "inspect":
                 db.execute("SAVEPOINT public_environment_inspect")
                 try:
                     target_row = self._bind_target_db(db, campaign_id, public_target)
                     self._assert_public_locality_db(db, campaign_id, actor_kind, actor_id, target_row)
                     result = self._snapshot_target_db(db, campaign_id, target_row["target_key"])
+                    result["effects"] = [
+                        effect for effect in result["effects"] if self._visible_state(effect["state"])
+                    ]
+                    for effect in result["effects"]:
+                        # Historical provenance may identify an unseen source.
+                        effect.pop("source_key", None)
                 finally:
                     db.execute("ROLLBACK TO public_environment_inspect")
                     db.execute("RELEASE public_environment_inspect")
                 return result
             target_row = self._bind_target_db(db, campaign_id, public_target)
-            actor = self._assert_public_locality_db(db, campaign_id, actor_kind, actor_id, target_row)
-            actor_location = str(actor.get("location") or "")
+            self._assert_public_locality_db(db, campaign_id, actor_kind, actor_id, target_row)
             rev = self.e._next_revision(db, campaign_id)
             world_time = db.execute("SELECT world_time FROM campaigns WHERE id=?", (campaign_id,)).fetchone()["world_time"]
             if action == "ignite":
-                source_strength, source_key = self._validate_public_source_db(db, campaign_id, str(actor_id), actor_location, source, purpose="ignite")
+                source_strength, source_key = validated
                 mat = db.execute("SELECT * FROM environment_materials WHERE campaign_id=? AND id=?", (campaign_id, target_row["material_id"])).fetchone()
                 props = self.e._loads(target_row["properties_json"] or "{}"); wetness = self._unit(props.get("wetness", 0)); flammability = float(mat["flammability"])
                 score = source_strength * flammability * (1.0 - 0.88 * wetness)
@@ -565,10 +652,7 @@ class EnvironmentKernel:
                 else:
                     self.e._insert_event(db, campaign_id, rev, "environment_ignition_failed", reason, region=target_row["location_id"], actor_id=actor_id, payload={"target_key": target_row["target_key"], "ignition_score": round(score, 6), "wetness": wetness, "flammability": flammability})
                 return {"campaign_id": campaign_id, "action": action, "success": success, "target_key": target_row["target_key"], "ignition_score": round(score, 6), "revision": rev}
-            reduction, source_key = self._validate_public_source_db(
-                db, campaign_id, str(actor_id), actor_location, source,
-                purpose="extinguish", method="water" if action == "douse" else method,
-            )
+            reduction, source_key = validated
             props = self.e._loads(target_row["properties_json"] or "{}")
             if action == "douse" or str(method or "").lower() == "water":
                 props["wetness"] = min(1.0, float(props.get("wetness", 0)) + reduction * 0.5)
@@ -585,11 +669,7 @@ class EnvironmentKernel:
     # weather / season
     # ------------------------------------------------------------------
 
-    def season_for_time_db(self, db: sqlite3.Connection, campaign_id: str, when: datetime, *, scope_type: str | None = None, scope_id: str | None = None, fallback: str = "summer") -> str:
-        row = None
-        if scope_type and scope_id:
-            row = db.execute("SELECT season,state_json FROM regional_climate WHERE campaign_id=? AND scope_type=? AND scope_id=?", (campaign_id, scope_type, scope_id)).fetchone()
-        state = self.e._loads(row["state_json"] or "{}") if row else {}
+    def _season_from_climate_row(self, row: sqlite3.Row | None, state: dict[str, Any], when: datetime, fallback: str) -> str:
         if row and state.get("auto_season") is False: return str(row["season"] or fallback).lower()
         mapping = state.get("season_months")
         if isinstance(mapping, dict):
@@ -602,27 +682,54 @@ class EnvironmentKernel:
         if when.month in (9, 10, 11): return "autumn"
         return "winter"
 
+    def season_for_time_db(self, db: sqlite3.Connection, campaign_id: str, when: datetime, *, scope_type: str | None = None, scope_id: str | None = None, fallback: str = "summer") -> str:
+        row = None
+        if scope_type and scope_id:
+            row = db.execute("SELECT season,state_json FROM regional_climate WHERE campaign_id=? AND scope_type=? AND scope_id=?", (campaign_id, scope_type, scope_id)).fetchone()
+        state = self.e._loads(row["state_json"] or "{}") if row else {}
+        return self._season_from_climate_row(row, state, when, fallback)
+
     def _seed(self, db: sqlite3.Connection, campaign_id: str) -> int:
         row = db.execute("SELECT seed FROM sim_config WHERE campaign_id=?", (campaign_id,)).fetchone()
         if row: return int(row["seed"])
         return int.from_bytes(hashlib.sha256(("world-engine-sim:" + campaign_id).encode()).digest()[:8], "big") & ((1 << 63) - 1)
 
-    def _rand_keyed(self, db: sqlite3.Connection, campaign_id: str, namespace: str, key: str) -> float:
-        digest = hashlib.sha256(f"{self._seed(db,campaign_id)}:{namespace}:{key}".encode()).digest()
+    def _rand_keyed(self, db: sqlite3.Connection, campaign_id: str, namespace: str, key: str, step_context: dict[str, Any] | None = None) -> float:
+        if step_context is None:
+            seed = self._seed(db, campaign_id)
+        else:
+            cache_key = f"campaign_seed:{campaign_id}"
+            if cache_key not in step_context:
+                step_context[cache_key] = self._seed(db, campaign_id)
+            seed = int(step_context[cache_key])
+        digest = hashlib.sha256(f"{seed}:{namespace}:{key}".encode()).digest()
         return int.from_bytes(digest[:8], "big") / float(1 << 64)
 
-    def _weighted_pick(self, db: sqlite3.Connection, campaign_id: str, namespace: str, key: str, weights: dict[str, float]) -> str:
+    def _weighted_pick(self, db: sqlite3.Connection, campaign_id: str, namespace: str, key: str, weights: dict[str, float], step_context: dict[str, Any] | None = None) -> str:
         items = [(str(k), max(0.0, float(v))) for k, v in weights.items() if float(v) > 0]
         if not items: return "clear"
-        total = sum(v for _, v in items); r = self._rand_keyed(db, campaign_id, namespace, key) * total; acc = 0.0
+        total = sum(v for _, v in items); r = self._rand_keyed(db, campaign_id, namespace, key, step_context) * total; acc = 0.0
         for name, weight in sorted(items):
             acc += weight
             if r <= acc: return name
         return sorted(items)[-1][0]
 
-    def _weather_for_scope_db(self, db: sqlite3.Connection, campaign_id: str, climate_row: sqlite3.Row, when: datetime) -> dict[str, Any]:
+    def _weather_for_scope_db(
+        self,
+        db: sqlite3.Connection,
+        campaign_id: str,
+        climate_row: sqlite3.Row,
+        when: datetime,
+        *,
+        state: dict[str, Any] | None = None,
+        season: str | None = None,
+        previous_condition: str | None = None,
+        previous_loaded: bool = False,
+        step_context: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
         scope_type, scope_id = climate_row["scope_type"], climate_row["scope_id"]; climate = str(climate_row["climate"] or "temperate").lower()
-        state = self.e._loads(climate_row["state_json"] or "{}"); season = self.season_for_time_db(db, campaign_id, when, scope_type=scope_type, scope_id=scope_id, fallback=str(climate_row["season"] or "summer"))
+        state = self.e._loads(climate_row["state_json"] or "{}") if state is None else state
+        season = season or self.season_for_time_db(db, campaign_id, when, scope_type=scope_type, scope_id=scope_id, fallback=str(climate_row["season"] or "summer"))
         custom = self.e._loads(climate_row["weather_weights_json"] or "{}")
         weights = dict(custom or CLIMATE_WEIGHTS.get(climate, CLIMATE_WEIGHTS["temperate"]))
         # Seasonal plausibility without dense meteorology.
@@ -637,31 +744,47 @@ class EnvironmentKernel:
             if not custom and "heatwave" not in weights: weights["heatwave"] = 0.25
             if "snow" in weights: weights["snow"] *= 0.05
             if "heatwave" in weights: weights["heatwave"] *= 1.7
-        previous = db.execute("SELECT condition FROM environment_weather WHERE campaign_id=? AND scope_type=? AND scope_id=?", (campaign_id, scope_type, scope_id)).fetchone()
-        if previous: weights[str(previous["condition"])] = weights.get(str(previous["condition"]), 0.0) + max(1.0, sum(weights.values()) * 0.18)
-        bucket = when.replace(minute=0, second=0, microsecond=0); condition = self._weighted_pick(db, campaign_id, f"weather:{scope_type}:{scope_id}", bucket.isoformat(), weights)
+        if not previous_loaded:
+            previous = db.execute("SELECT condition FROM environment_weather WHERE campaign_id=? AND scope_type=? AND scope_id=?", (campaign_id, scope_type, scope_id)).fetchone()
+            previous_condition = str(previous["condition"]) if previous else None
+        if previous_condition is not None: weights[str(previous_condition)] = weights.get(str(previous_condition), 0.0) + max(1.0, sum(weights.values()) * 0.18)
+        bucket = when.replace(minute=0, second=0, microsecond=0); condition = self._weighted_pick(db, campaign_id, f"weather:{scope_type}:{scope_id}", bucket.isoformat(), weights, step_context)
         if condition not in WEATHER_META: condition = "clear"
         precip, precip_intensity, wind_speed, humidity, visibility = WEATHER_META[condition]
         base = BASE_TEMPERATURE.get(climate, 12.0) + SEASON_TEMP.get(season, 0.0) + WEATHER_TEMP.get(condition, 0.0)
-        jitter = (self._rand_keyed(db, campaign_id, f"weather-temp:{scope_type}:{scope_id}", bucket.isoformat()) - 0.5) * 5.0
-        wind_jitter = 0.7 + self._rand_keyed(db, campaign_id, f"weather-wind:{scope_type}:{scope_id}", bucket.isoformat()) * 0.7
-        wind_index = int(self._rand_keyed(db, campaign_id, f"weather-dir:{scope_type}:{scope_id}", bucket.isoformat()) * len(WIND_DIRS)) % len(WIND_DIRS)
+        jitter = (self._rand_keyed(db, campaign_id, f"weather-temp:{scope_type}:{scope_id}", bucket.isoformat(), step_context) - 0.5) * 5.0
+        wind_jitter = 0.7 + self._rand_keyed(db, campaign_id, f"weather-wind:{scope_type}:{scope_id}", bucket.isoformat(), step_context) * 0.7
+        wind_index = int(self._rand_keyed(db, campaign_id, f"weather-dir:{scope_type}:{scope_id}", bucket.isoformat(), step_context) * len(WIND_DIRS)) % len(WIND_DIRS)
         severity = max(precip_intensity, min(1.0, wind_speed * wind_jitter / 60.0), 1.0 - visibility)
         return {"scope_type": scope_type, "scope_id": scope_id, "climate": climate, "season": season, "condition": condition, "precipitation": precip, "precipitation_intensity": precip_intensity, "temperature_c": round(base + jitter, 2), "wind_speed": round(wind_speed * wind_jitter, 2), "wind_direction": WIND_DIRS[wind_index], "humidity": humidity, "visibility": visibility, "severity": round(severity, 4), "state": state}
 
-    def _update_weather_db(self, db: sqlite3.Connection, campaign_id: str, when: datetime, emit: Callable[..., None] | None) -> int:
+    def _update_weather_db(self, db: sqlite3.Connection, campaign_id: str, when: datetime, emit: Callable[..., None] | None, step_context: dict[str, Any] | None = None) -> int:
         # Weather transitions at absolute 6-hour boundaries. Explicit regional
         # climate rows opt locations/regions into automatic local weather.
         if when.minute or when.second or when.hour % 6: return 0
         changed = 0
-        rows = db.execute("SELECT * FROM regional_climate WHERE campaign_id=? ORDER BY scope_type,scope_id", (campaign_id,)).fetchall()
+        rows = db.execute(
+            """SELECT climate.*, weather.condition AS previous_condition
+               FROM regional_climate AS climate
+               LEFT JOIN environment_weather AS weather
+                 ON weather.campaign_id=climate.campaign_id
+                AND weather.scope_type=climate.scope_type
+                AND weather.scope_id=climate.scope_id
+               WHERE climate.campaign_id=?
+               ORDER BY climate.scope_type,climate.scope_id""",
+            (campaign_id,),
+        ).fetchall()
         for row in rows:
             state = self.e._loads(row["state_json"] or "{}"); auto_weather = state.get("auto_weather", True)
-            season = self.season_for_time_db(db, campaign_id, when, scope_type=row["scope_type"], scope_id=row["scope_id"], fallback=str(row["season"] or "summer"))
+            season = self._season_from_climate_row(row, state, when, str(row["season"] or "summer"))
             if season != str(row["season"]): db.execute("UPDATE regional_climate SET season=?,updated_at=? WHERE campaign_id=? AND scope_type=? AND scope_id=?", (season, self.e._now(), campaign_id, row["scope_type"], row["scope_id"]))
             if not auto_weather: continue
-            wx = self._weather_for_scope_db(db, campaign_id, row, when)
-            old = db.execute("SELECT condition FROM environment_weather WHERE campaign_id=? AND scope_type=? AND scope_id=?", (campaign_id, row["scope_type"], row["scope_id"])).fetchone()
+            old_condition = row["previous_condition"]
+            wx = self._weather_for_scope_db(
+                db, campaign_id, row, when, state=state, season=season,
+                previous_condition=str(old_condition) if old_condition is not None else None,
+                previous_loaded=True, step_context=step_context,
+            )
             db.execute(
                 """INSERT INTO environment_weather(campaign_id,scope_type,scope_id,condition,precipitation,precipitation_intensity,temperature_c,wind_speed,wind_direction,humidity,visibility,severity,generated_world_time,state_json,updated_at)
                    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
@@ -671,7 +794,7 @@ class EnvironmentKernel:
                    generated_world_time=excluded.generated_world_time,state_json=excluded.state_json,updated_at=excluded.updated_at""",
                 (campaign_id, row["scope_type"], row["scope_id"], wx["condition"], wx["precipitation"], wx["precipitation_intensity"], wx["temperature_c"], wx["wind_speed"], wx["wind_direction"], wx["humidity"], wx["visibility"], wx["severity"], when.isoformat(), self.e._dumps({"climate": wx["climate"], "season": wx["season"]}), self.e._now()),
             )
-            if not old or old["condition"] != wx["condition"]:
+            if old_condition is None or old_condition != wx["condition"]:
                 changed += 1
                 if emit: emit("weather_changed", f"Weather changed to {wx['condition']}", {k: wx[k] for k in ("scope_type","scope_id","condition","precipitation","precipitation_intensity","temperature_c","wind_speed","wind_direction","humidity","visibility","severity","season")}, wx["scope_id"] if wx["scope_type"] == "location" else None, when)
         return changed
@@ -688,7 +811,7 @@ class EnvironmentKernel:
             for tier in range(1, 6): db.execute("INSERT OR IGNORE INTO environment_disaster_counters(campaign_id,scope_id,tier,last_event_ordinal,updated_at) VALUES(?,?,?,?,?)", (campaign_id, scope_id, tier, ordinal, self.e._now()))
         return {"campaign_id": campaign_id, "scope_id": scope_id, "enabled": bool(enabled), "profile": profile or {}}
 
-    def _disaster_step_db(self, db: sqlite3.Connection, campaign_id: str, when: datetime, emit: Callable[..., None] | None) -> int:
+    def _disaster_step_db(self, db: sqlite3.Connection, campaign_id: str, when: datetime, emit: Callable[..., None] | None, *, revision: int | None = None, step_context: dict[str, Any] | None = None) -> int:
         if when.hour != 0 or when.minute or when.second: return 0
         ordinal = when.date().toordinal(); count = 0
         rows = db.execute("SELECT * FROM environment_disaster_config WHERE campaign_id=? AND enabled=1 ORDER BY scope_id", (campaign_id,)).fetchall()
@@ -698,7 +821,7 @@ class EnvironmentKernel:
             for tier in range(1, 6):
                 counter = db.execute("SELECT last_event_ordinal FROM environment_disaster_counters WHERE campaign_id=? AND scope_id=? AND tier=?", (campaign_id, cfg["scope_id"], tier)).fetchone()
                 last = int(counter["last_event_ordinal"]) if counter else int(cfg["activated_ordinal"]); d = max(1, ordinal - last); tmax = int((profile.get("max_days") or {}).get(str(tier), DISASTER_MAX_DAYS[tier])); p = 1.0 if d >= tmax else min(1.0, 1.0 / max(1, tmax - d))
-                u = self._rand_keyed(db, campaign_id, f"disaster:{cfg['scope_id']}:{tier}", str(ordinal))
+                u = self._rand_keyed(db, campaign_id, f"disaster:{cfg['scope_id']}:{tier}", str(ordinal), step_context)
                 if u < p: triggered.append((tier, p))
             db.execute("UPDATE environment_disaster_config SET last_checked_ordinal=?,updated_at=? WHERE campaign_id=? AND scope_id=?", (ordinal, self.e._now(), campaign_id, cfg["scope_id"]))
             if not triggered: continue
@@ -721,9 +844,9 @@ class EnvironmentKernel:
                            ORDER BY st.map_id,st.z,st.y,st.x LIMIT 64""",
                         (campaign_id, scope_id),
                     ).fetchall():
-                        if self._rand_keyed(db,campaign_id,f"earthquake:{scope_id}:{tier}",f"{ordinal}:{tile['map_id']}:{tile['x']}:{tile['y']}:{tile['z']}") < min(0.65,0.10*tier):
-                            WorldSystemsKernel(self.e)._damage_tile_db(db,campaign_id,tile["map_id"],tile["x"],tile["y"],tile["z"],float(tier)*2.0,reason="earthquake damage",revision=None,emit_event=False)
-            if emit: emit("environment_disaster", f"Tier {tier} environmental disaster: {dtype}", {"tier":tier,"disaster_type":dtype,"probability":probability,"scope_id":scope_id,"ordinal":ordinal}, scope_id if location_exists else None, when)
+                        if self._rand_keyed(db,campaign_id,f"earthquake:{scope_id}:{tier}",f"{ordinal}:{tile['map_id']}:{tile['x']}:{tile['y']}:{tile['z']}",step_context) < min(0.65,0.10*tier):
+                            WorldSystemsKernel(self.e)._damage_tile_db(db,campaign_id,tile["map_id"],tile["x"],tile["y"],tile["z"],float(tier)*2.0,reason="earthquake damage",revision=revision,emit_event=False,world_time=when)
+            if emit: emit("environment_disaster", f"Tier {tier} environmental disaster: {dtype}", {"tier":tier,"disaster_type":dtype,"probability":probability,"scope_id":scope_id,"ordinal":ordinal,"interrupts_activity":True}, scope_id if location_exists else None, when)
             count += 1
         return count
 
@@ -790,7 +913,7 @@ class EnvironmentKernel:
         RulesKernel(self.e)._apply_damage_db(db,campaign_id,str(kind),str(aid),[{"type":damage_type,"raw":raw,"source":"environment"}],revision=revision,source_name=f"environmental {effect_type}",allow_concentration=True)
         return raw
 
-    def _process_effect_db(self, db: sqlite3.Connection, campaign_id: str, revision: int, effect: sqlite3.Row, when: datetime, is_hour_boundary: bool, emit: Callable[..., None] | None) -> dict[str,int]:
+    def _process_effect_db(self, db: sqlite3.Connection, campaign_id: str, revision: int, effect: sqlite3.Row, when: datetime, is_hour_boundary: bool, emit: Callable[..., None] | None, step_context: dict[str, Any] | None = None) -> dict[str,int]:
         target=db.execute("SELECT * FROM environment_targets WHERE campaign_id=? AND target_key=? AND active=1",(campaign_id,effect["target_key"])).fetchone()
         if not target: db.execute("UPDATE environment_effects SET active=0,updated_at=? WHERE campaign_id=? AND id=?",(self.e._now(),campaign_id,effect["id"])); return {"effects":0,"spread":0,"damage":0}
         if target["target_type"] == "actor":
@@ -816,15 +939,15 @@ class EnvironmentKernel:
             if target["target_type"]=="tile" and target["map_id"]:
                 dmg=intensity*(2.0+8.0*(1.0-float(mat["hardness"])))*dt
                 if dmg>0.01:
-                    result=WorldSystemsKernel(self.e)._damage_tile_db(db,campaign_id,target["map_id"],target["x"],target["y"],target["z"],dmg,reason="environmental fire damage",revision=revision,emit_event=False); damage+=1
-                    if result["newly_destroyed"] and emit: emit("environment_structure_destroyed","Fire destroyed terrain",{"target_key":target["target_key"],"map_id":target["map_id"],"x":target["x"],"y":target["y"],"z":target["z"]},target["location_id"],when)
+                    result=WorldSystemsKernel(self.e)._damage_tile_db(db,campaign_id,target["map_id"],target["x"],target["y"],target["z"],dmg,reason="environmental fire damage",revision=revision,emit_event=False,world_time=when); damage+=1
+                    if result["newly_destroyed"] and emit: emit("environment_structure_destroyed","Fire destroyed terrain",{"target_key":target["target_key"],"map_id":target["map_id"],"x":target["x"],"y":target["y"],"z":target["z"],"interrupts_activity":True},target["location_id"],when)
             damage += 1 if self._actor_exposure_db(db,campaign_id,revision,target,"fire",intensity,dt)>0 else 0
             if fuel<=0.001 or intensity<=0.01: active=False; intensity=0.0
             if is_hour_boundary and intensity>0.08:
                 for nb in self._neighbors_db(db,campaign_id,target):
                     nbmat=db.execute("SELECT * FROM environment_materials WHERE campaign_id=? AND id=?",(campaign_id,nb["material_id"])).fetchone(); nbp=self.e._loads(nb["properties_json"] or "{}"); chance=intensity*float(nbmat["flammability"])*(1.0-self._unit(nbp.get("wetness",0)))*0.38
                     if weather: chance*=self._wind_bias(weather["wind_direction"],target,nb)*(1.0+min(0.8,float(weather["wind_speed"])/80.0))
-                    if self._rand_keyed(db,campaign_id,"environment-fire-spread",f"{when.isoformat()}:{target['target_key']}:{nb['target_key']}")<min(0.95,chance):
+                    if self._rand_keyed(db,campaign_id,"environment-fire-spread",f"{when.isoformat()}:{target['target_key']}:{nb['target_key']}",step_context)<min(0.95,chance):
                         self._apply_effect_db(db,campaign_id,"fire",nb,intensity=max(0.08,intensity*0.32),source_key=effect["id"],state={"spread_from":target["target_key"]},world_time=when.isoformat()); spread+=1
                         if emit: emit("environment_effect_spread","Fire spread",{"effect_type":"fire","from":target["target_key"],"to":nb["target_key"]},nb["location_id"],when)
         elif et in {"smoke","gas"}:
@@ -846,7 +969,7 @@ class EnvironmentKernel:
                 for nb in self._neighbors_db(db,campaign_id,target):
                     chance=min(0.92,intensity*(0.42 if et=="smoke" else 0.30));
                     if weather: chance*=self._wind_bias(weather["wind_direction"],target,nb)
-                    if self._rand_keyed(db,campaign_id,f"environment-{et}-spread",f"{when.isoformat()}:{target['target_key']}:{nb['target_key']}")<chance:
+                    if self._rand_keyed(db,campaign_id,f"environment-{et}-spread",f"{when.isoformat()}:{target['target_key']}:{nb['target_key']}",step_context)<chance:
                         self._apply_effect_db(db,campaign_id,et,nb,intensity=intensity*0.45,amount=amount*0.15,source_key=effect["id"],world_time=when.isoformat()); spread+=1
             if intensity<=0.02: active=False; intensity=0.0
         elif et=="water":
@@ -854,7 +977,7 @@ class EnvironmentKernel:
             if is_hour_boundary and float(props["water_level"])>0.18:
                 for nb in self._neighbors_db(db,campaign_id,target):
                     if int(nb["z"] or 0)>int(target["z"] or 0): continue
-                    if self._rand_keyed(db,campaign_id,"environment-water-spread",f"{when.isoformat()}:{target['target_key']}:{nb['target_key']}")<min(0.9,0.30+float(props["water_level"])*0.35):
+                    if self._rand_keyed(db,campaign_id,"environment-water-spread",f"{when.isoformat()}:{target['target_key']}:{nb['target_key']}",step_context)<min(0.9,0.30+float(props["water_level"])*0.35):
                         self._apply_effect_db(db,campaign_id,"water",nb,intensity=intensity*0.55,amount=max(0.05,amount*0.20),source_key=effect["id"],world_time=when.isoformat()); spread+=1
             if intensity<=0.02 and amount<=0.02 and float(props.get("water_level",0))<=0.02: active=False; intensity=0.0
         elif et in {"heat","cold"}:
@@ -865,7 +988,7 @@ class EnvironmentKernel:
                 db.execute("UPDATE resource_nodes SET qty=MAX(0,qty-regen_per_day*?*?),updated_at=? WHERE campaign_id=? AND location_id=?",(intensity,dt/24.0,self.e._now(),campaign_id,target["location_id"]))
             if is_hour_boundary and when.hour==0 and intensity>0.18:
                 for nb in self._neighbors_db(db,campaign_id,target):
-                    if self._rand_keyed(db,campaign_id,f"environment-{et}-spread",f"{when.date().isoformat()}:{target['target_key']}:{nb['target_key']}")<intensity*0.16:
+                    if self._rand_keyed(db,campaign_id,f"environment-{et}-spread",f"{when.date().isoformat()}:{target['target_key']}:{nb['target_key']}",step_context)<intensity*0.16:
                         self._apply_effect_db(db,campaign_id,et,nb,intensity=intensity*0.28,source_key=effect["id"],world_time=when.isoformat()); spread+=1
             damage += 1 if self._actor_exposure_db(db,campaign_id,revision,target,et,intensity,dt)>0 else 0
         elif et=="disease":
@@ -890,17 +1013,17 @@ class EnvironmentKernel:
                         when,
                         cadence_seconds=24 * 60 * 60,
                     ):
-                        if self._rand_keyed(db,campaign_id,"environment-disease-exposure",f"{when.date().isoformat()}:{target['target_key']}:{kind}:{actor['id']}") < intensity*0.32:
+                        if self._rand_keyed(db,campaign_id,"environment-disease-exposure",f"{when.date().isoformat()}:{target['target_key']}:{kind}:{actor['id']}",step_context) < intensity*0.32:
                             at=self._bind_target_db(db,campaign_id,{"type":"actor","actor_kind":kind,"actor_id":actor["id"]});self._apply_effect_db(db,campaign_id,"disease",at,intensity=max(0.06,intensity*0.45),source_key=effect["id"],world_time=when.isoformat());spread+=1
         elif et=="electricity":
             damage += 1 if self._actor_exposure_db(db,campaign_id,revision,target,"electricity",intensity,dt)>0 else 0
             if target["target_type"]=="tile" and is_hour_boundary and intensity>0.08:
                 for nb in self._neighbors_db(db,campaign_id,target):
                     nbmat=db.execute("SELECT conductivity FROM environment_materials WHERE campaign_id=? AND id=?",(campaign_id,nb["material_id"])).fetchone();chance=intensity*float(nbmat["conductivity"])*0.65
-                    if self._rand_keyed(db,campaign_id,"environment-electricity-spread",f"{when.isoformat()}:{target['target_key']}:{nb['target_key']}")<chance:
+                    if self._rand_keyed(db,campaign_id,"environment-electricity-spread",f"{when.isoformat()}:{target['target_key']}:{nb['target_key']}",step_context)<chance:
                         self._apply_effect_db(db,campaign_id,"electricity",nb,intensity=intensity*0.45,source_key=effect["id"],world_time=when.isoformat());spread+=1
             if target["target_type"]=="tile":
-                if float(mat["flammability"])>0 and self._rand_keyed(db,campaign_id,"environment-electricity-ignite",f"{when.isoformat()}:{target['target_key']}") < intensity*float(mat["flammability"])*(1.0-wet)*0.22:
+                if float(mat["flammability"])>0 and self._rand_keyed(db,campaign_id,"environment-electricity-ignite",f"{when.isoformat()}:{target['target_key']}",step_context) < intensity*float(mat["flammability"])*(1.0-wet)*0.22:
                     self._apply_effect_db(db,campaign_id,"fire",target,intensity=max(0.10,intensity*0.30),source_key=effect["id"],world_time=when.isoformat());spread+=1
             intensity=max(0.0,intensity-0.75*dt);active=intensity>0.02
         elif et=="explosion":
@@ -922,13 +1045,13 @@ class EnvironmentKernel:
                 if victim["target_type"]=="tile" and victim["map_id"]:
                     tr=db.execute("SELECT terrain_hp FROM spatial_tiles WHERE campaign_id=? AND map_id=? AND x=? AND y=? AND z=?",(campaign_id,victim["map_id"],victim["x"],victim["y"],victim["z"])).fetchone()
                     if tr and tr["terrain_hp"] is not None:
-                        WorldSystemsKernel(self.e)._damage_tile_db(db,campaign_id,victim["map_id"],victim["x"],victim["y"],victim["z"],power*14.0,reason="environmental explosion",revision=revision,emit_event=False);damage+=1
+                        WorldSystemsKernel(self.e)._damage_tile_db(db,campaign_id,victim["map_id"],victim["x"],victim["y"],victim["z"],power*14.0,reason="environmental explosion",revision=revision,emit_event=False,world_time=when);damage+=1
                     vm=db.execute("SELECT flammability FROM environment_materials WHERE campaign_id=? AND id=?",(campaign_id,victim["material_id"])).fetchone(); vp=self.e._loads(victim["properties_json"] or "{}")
-                    if vm and float(vm["flammability"])>0 and self._rand_keyed(db,campaign_id,"environment-explosion-ignite",f"{when.isoformat()}:{effect['id']}:{victim['target_key']}") < power*float(vm["flammability"])*(1.0-self._unit(vp.get("wetness",0)))*0.65:
+                    if vm and float(vm["flammability"])>0 and self._rand_keyed(db,campaign_id,"environment-explosion-ignite",f"{when.isoformat()}:{effect['id']}:{victim['target_key']}",step_context) < power*float(vm["flammability"])*(1.0-self._unit(vp.get("wetness",0)))*0.65:
                         self._apply_effect_db(db,campaign_id,"fire",victim,intensity=max(0.12,power*0.55),source_key=effect["id"],world_time=when.isoformat());spread+=1
                 damage += 1 if self._actor_exposure_db(db,campaign_id,revision,victim,"explosion",power,max(dt,0.25))>0 else 0
             intensity=0.0; active=False
-            if emit: emit("environment_explosion","Environmental explosion resolved",{"target_key":target["target_key"],"radius":radius,"affected":len(targets)},target["location_id"],when)
+            if emit: emit("environment_explosion","Environmental explosion resolved",{"target_key":target["target_key"],"radius":radius,"affected":len(targets),"interrupts_activity":True},target["location_id"],when)
         elif et=="drought":
             props["wetness"]=max(0.0,wet-intensity*0.08*dt); props["humidity"]=min(float(props.get("humidity",0.5)),max(0.05,0.35-intensity*0.2)); intensity=max(0.0,min(1.0,intensity+0.001*dt))
             if target["location_id"]:
@@ -936,7 +1059,7 @@ class EnvironmentKernel:
         elif et=="corrosion":
             intensity=max(0.0,intensity-0.01*dt)
             if target["target_type"]=="tile" and target["map_id"] and float(mat["hardness"])<0.98:
-                WorldSystemsKernel(self.e)._damage_tile_db(db,campaign_id,target["map_id"],target["x"],target["y"],target["z"],intensity*(1.1-float(mat["hardness"]))*2.0*dt,reason="environmental corrosion",revision=revision,emit_event=False); damage+=1
+                WorldSystemsKernel(self.e)._damage_tile_db(db,campaign_id,target["map_id"],target["x"],target["y"],target["z"],intensity*(1.1-float(mat["hardness"]))*2.0*dt,reason="environmental corrosion",revision=revision,emit_event=False,world_time=when); damage+=1
             active=intensity>0.02
         elif et=="snow": props["snow_depth"]=max(0.0,float(props.get("snow_depth",0))+amount*0.03*dt); intensity=max(0.0,intensity-0.01*dt); active=intensity>0.01
         elif et=="ice": props["icy"]=True; props["temperature_c"]=min(float(props.get("temperature_c",0)),0.0); intensity=max(0.0,intensity-0.015*dt); active=intensity>0.02
@@ -1101,7 +1224,7 @@ class EnvironmentKernel:
                     if not existed: added+=1
         return added, [selected[key] for key in sorted(selected)]
 
-    def _weather_targets_db(self, db: sqlite3.Connection, campaign_id: str, revision: int, when: datetime, emit: Callable[..., None] | None) -> int:
+    def _weather_targets_db(self, db: sqlite3.Connection, campaign_id: str, revision: int, when: datetime, emit: Callable[..., None] | None, step_context: dict[str, Any] | None = None) -> int:
         self._sync_actor_target_state_db(db, campaign_id)
         changed, actor_targets = self._ensure_weather_actor_targets_db(db,campaign_id,when)
         # Ambient weather is a per-target phase, independent of effect count.
@@ -1143,7 +1266,7 @@ class EnvironmentKernel:
                     raw=self._actor_exposure_db(db,campaign_id,revision,target,kind,exposure,1.0)
                     if raw>0 and emit: emit("environment_exposure",f"Environmental {kind} exposure",{"target_key":target["target_key"],"effect_type":kind,"intensity":round(exposure,6),"raw_damage":raw,"temperature_c":wt},target["location_id"],when)
                 if str(weather["condition"])=="storm" and float(weather["severity"])>0.55:
-                    u=self._rand_keyed(db,campaign_id,"weather-lightning",f"{when.isoformat()}:{target['target_key']}")
+                    u=self._rand_keyed(db,campaign_id,"weather-lightning",f"{when.isoformat()}:{target['target_key']}",step_context)
                     if u < min(0.08,float(weather["severity"])*0.035):
                         self._apply_effect_db(db,campaign_id,"electricity",target,intensity=max(0.35,float(weather["severity"])),source_key="weather:lightning",world_time=when.isoformat())
                         if emit: emit("environment_lightning_strike","Lightning struck an exposed actor",{"target_key":target["target_key"],"severity":float(weather["severity"])},target["location_id"],when)
@@ -1186,15 +1309,16 @@ class EnvironmentKernel:
     def step_db(self, db: sqlite3.Connection, campaign_id: str, revision: int, when: datetime, *, emit: Callable[..., None] | None = None) -> dict[str,int]:
         when = when if when.tzinfo else when.replace(tzinfo=timezone.utc); is_hour_boundary=(when.minute==0 and when.second==0)
         tally={"weather":0,"effects":0,"spread":0,"damage":0,"weather_targets":0,"disasters":0,"societal":0}
-        tally["weather"] += self._update_weather_db(db,campaign_id,when,emit)
+        step_context: dict[str, Any] = {}
+        tally["weather"] += self._update_weather_db(db,campaign_id,when,emit,step_context)
         self._deferred_effects=[]
         try:
-            if is_hour_boundary: tally["weather_targets"] += self._weather_targets_db(db,campaign_id,revision,when,emit)
+            if is_hour_boundary: tally["weather_targets"] += self._weather_targets_db(db,campaign_id,revision,when,emit,step_context)
             effects=db.execute("SELECT id FROM environment_effects WHERE campaign_id=? AND active=1 ORDER BY effect_type,id",(campaign_id,)).fetchall()
             for effect_ref in effects:
                 effect=db.execute("SELECT * FROM environment_effects WHERE campaign_id=? AND id=? AND active=1",(campaign_id,effect_ref["id"])).fetchone()
                 if not effect: continue
-                result=self._process_effect_db(db,campaign_id,revision,effect,when,is_hour_boundary,emit)
+                result=self._process_effect_db(db,campaign_id,revision,effect,when,is_hour_boundary,emit,step_context)
                 for key in ("effects","spread","damage"): tally[key]+=int(result[key])
         finally:
             pending=self._deferred_effects
@@ -1204,7 +1328,7 @@ class EnvironmentKernel:
         for application in pending:
             target=db.execute("SELECT * FROM environment_targets WHERE campaign_id=? AND target_key=? AND active=1",(campaign_id,application.pop("target_key"))).fetchone()
             if target: self._apply_effect_db(db,target_row=target,**application)
-        tally["disasters"] += self._disaster_step_db(db,campaign_id,when,emit)
+        tally["disasters"] += self._disaster_step_db(db,campaign_id,when,emit,revision=revision,step_context=step_context)
         tally["societal"] += self._daily_societal_consequences_db(db,campaign_id,when,emit)
         self._sync_world_state_db(db,campaign_id)
         return tally
@@ -1270,11 +1394,16 @@ class EnvironmentKernel:
             visible_effects = [
                 dict(row)
                 for row in db.execute(
-                    """SELECT e.effect_type,MAX(e.intensity) AS intensity,COUNT(*) AS target_count
+                    f"""SELECT e.effect_type,MAX(e.intensity) AS intensity,COUNT(*) AS target_count
                        FROM environment_effects e
                        JOIN environment_targets t ON t.campaign_id=e.campaign_id AND t.target_key=e.target_key
                        WHERE e.campaign_id=? AND e.active=1 AND t.active=1
                          AND t.target_type='location' AND t.location_id=?
+                         AND {public_visibility_sql('t.state_json')} AND {public_visibility_sql('e.state_json')}
+                         AND json_type(t.state_json,'$.private') IS NOT 'true'
+                         AND json_type(e.state_json,'$.private') IS NOT 'true'
+                         AND json_type(t.state_json,'$.active') IS NOT 'false'
+                         AND json_type(e.state_json,'$.active') IS NOT 'false'
                        GROUP BY e.effect_type ORDER BY e.effect_type""",
                     (campaign_id, location_id),
                 ).fetchall()

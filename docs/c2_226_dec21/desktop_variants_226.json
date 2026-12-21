@@ -1,0 +1,173 @@
+{
+  "source_sha256": "27101b3ce49cf82e49c641fb6f7a95b374d5bbebec8470270efd227137a0fa26",
+  "scope": "Typed parameters from same test function, ordinary bridge and local approval. No menu access inferred.",
+  "requested": 23,
+  "unresolved": [],
+  "observations": [
+    {
+      "operation": "combat.start",
+      "test": "tests/test_c1_legacy_paths.py::test_duel_response_and_controlled_withdrawal",
+      "stage": "completed",
+      "capture_sha256": "bde60b29cc84e091af514884f9d5758e2a8ec646de65b8a6ba602c0dc8cc22ad",
+      "typed_parameters": true
+    },
+    {
+      "operation": "economy.interact:barter",
+      "test": "tests/test_public_market_barter.py::test_public_barter_reopens_replays_and_projects_no_market_private_state",
+      "stage": "completed",
+      "capture_sha256": "4dabbfc97f12539347fa9fd1335b9beb424df6a89ca33cc3f2bad0d0ef8992bd",
+      "typed_parameters": true
+    },
+    {
+      "operation": "environment.interact:extinguish",
+      "test": "tests/test_c12_outdoor_operations.py::test_public_environment_uses_owned_items_and_persists_the_effect",
+      "stage": "completed",
+      "capture_sha256": "9568c1b33ca111fd4c5fcce7f2bf491ca1cf76a27ed729ddc09ab5047922ae5d",
+      "selected_existing_slot": true,
+      "typed_parameters": true
+    },
+    {
+      "operation": "npc.dialogue.context",
+      "test": "tests/test_c1_legacy_paths.py::test_cue_dialogue_and_server_owned_roll",
+      "stage": "completed",
+      "capture_sha256": "64859c492b2d08dccb854e9ffb2e3ac2228269cfa899641ccf7d5fabaf9239bb",
+      "typed_parameters": true
+    },
+    {
+      "operation": "player.business.interact:post_vacancy",
+      "test": "tests/test_c12_business_operations.py::test_production_and_vacancy_receipts_follow_owned_producer",
+      "stage": "completed",
+      "capture_sha256": "68ed249434c49a9c1f39be006e1fba737b98da5d3192e5665fb417f9e0ea07d1",
+      "typed_parameters": true
+    },
+    {
+      "operation": "player.organization_civic.interact:donate_item",
+      "test": "tests/test_checklist_civic_cascades.py::test_public_association_donations_feed_autonomous_capacity_migration_and_development",
+      "stage": "completed",
+      "capture_sha256": "c4c448fc804d5a6e79d876130599beb98596f40d69f42583ea4d02d52b02c066",
+      "typed_parameters": true
+    },
+    {
+      "operation": "player.organization_civic.interact:donate_money",
+      "test": "tests/test_checklist_civic_cascades.py::test_public_association_donations_feed_autonomous_capacity_migration_and_development",
+      "stage": "completed",
+      "capture_sha256": "d27114358c0d2fa9266fb27a44d0b21a866dee96e407a3c39e133dd0a930d3b8",
+      "typed_parameters": true
+    },
+    {
+      "operation": "player.organizations.interact:contribute_item",
+      "test": "tests/test_checklist_civic_cascades.py::test_public_association_donations_feed_autonomous_capacity_migration_and_development",
+      "stage": "completed",
+      "capture_sha256": "5cd1943868eb92052e56685826bd6cea7f90d5e35acb09d458d5587ab362c281",
+      "typed_parameters": true
+    },
+    {
+      "operation": "player.organizations.interact:contribute_money",
+      "test": "tests/test_checklist_civic_cascades.py::test_public_association_donations_feed_autonomous_capacity_migration_and_development",
+      "stage": "completed",
+      "capture_sha256": "0c8e23b6988e95f4b629782ad264ccdbf3da54a8cc9d8fdb8c366345e087d5d7",
+      "typed_parameters": true
+    },
+    {
+      "operation": "player.organizations.interact:create_role",
+      "test": "tests/test_checklist_civic_cascades.py::test_public_association_donations_feed_autonomous_capacity_migration_and_development",
+      "stage": "completed",
+      "capture_sha256": "02b3236f258dbcb6786b7abf067f752b5312a9746976217c89fb1c0403c0949e",
+      "typed_parameters": true
+    },
+    {
+      "operation": "player.organizations.interact:form",
+      "test": "tests/test_checklist_civic_cascades.py::test_public_association_donations_feed_autonomous_capacity_migration_and_development",
+      "stage": "completed",
+      "capture_sha256": "21860d6cd01d243b6e0c8557017361b7293a2282fcee31d96a8da3f9ef193825",
+      "typed_parameters": true
+    },
+    {
+      "operation": "player.organizations.interact:grant_money",
+      "test": "tests/test_c12_group_operations.py::test_member_labor_and_grants_balance_after_reopening",
+      "stage": "completed",
+      "capture_sha256": "21dda0588791ffbf2cd2c626acaec94fa4de8568e9fcdcf37f88737d5e72f84e",
+      "typed_parameters": true
+    },
+    {
+      "operation": "player.organizations.interact:set_resource_policy",
+      "test": "tests/test_checklist_civic_cascades.py::test_public_association_donations_feed_autonomous_capacity_migration_and_development",
+      "stage": "completed",
+      "capture_sha256": "454e211b500f8b21cb3dcda398414c328a36554cc2e37be85b8e9e23c309d555",
+      "typed_parameters": true
+    },
+    {
+      "operation": "player.organizations.interact:set_rules",
+      "test": "tests/test_player_organizations.py::test_public_role_rules_and_step_down_preserve_members_and_authority",
+      "stage": "completed",
+      "capture_sha256": "5a59da6284d65f2ca1a2313a87d795fdc31472844ba522118af1c05114dbdd93",
+      "typed_parameters": true
+    },
+    {
+      "operation": "player.possessions.interact:dispatch",
+      "test": "tests/test_player_shipping.py::test_shipping_loss_is_terminal_idempotent_and_does_not_create_title",
+      "stage": "completed",
+      "capture_sha256": "8ead97ee5b0cf459eaa0981b26b027e57471279d40f3163c29b3c62cf8e77c28",
+      "typed_parameters": true
+    },
+    {
+      "operation": "player.possessions.interact:gift",
+      "test": "tests/test_property_223.py::test_stolen_quantity_is_not_owned_or_giftable",
+      "stage": "completed",
+      "capture_sha256": "6ba6c9f8e2da7e7c7ff48906efb5dace20f7b61d4729cc5db611fda07fc4d2f0",
+      "typed_parameters": true
+    },
+    {
+      "operation": "player.possessions.interact:lend",
+      "test": "tests/test_property_223.py::test_lending_partial_recovery_conserves_title_and_stock",
+      "stage": "completed",
+      "capture_sha256": "cae9c049dfa360f8055a3817830662959a94feb718859737369d82063f793572",
+      "typed_parameters": true
+    },
+    {
+      "operation": "player.possessions.interact:reclaim",
+      "test": "tests/test_property_223.py::test_lending_partial_recovery_conserves_title_and_stock",
+      "stage": "completed",
+      "capture_sha256": "698bc4165fc0b522b66bc87f100d91054b3c149782f693de711a34ceaba97b25",
+      "typed_parameters": true
+    },
+    {
+      "operation": "player.possessions.interact:store",
+      "test": "tests/test_property_223.py::test_shared_retrieval_keeps_remaining_title",
+      "stage": "completed",
+      "capture_sha256": "56131033c102482824d68f33473058b8442bee940727ca326422b20f1e5f9d96",
+      "typed_parameters": true
+    },
+    {
+      "operation": "player.wilderness.interact:forage",
+      "test": "tests/test_c1_engine_safety.py::test_lone_patch_has_one_winner_and_stable_failure_after_reopen",
+      "stage": "completed",
+      "capture_sha256": "cae22f43598f4282183421394954fa6cd06f669215c892535b9067ca795087c1",
+      "selected_existing_slot": true,
+      "typed_parameters": true
+    },
+    {
+      "operation": "rules.check:skill",
+      "test": "tests/test_c12_rules_operations.py::test_skill_and_fpc_derive_modifier_and_difficulty_on_the_public_turn",
+      "stage": "completed",
+      "capture_sha256": "7b2f683939a20383bba3faba83ab15b061de5ee266aca05a9a3cffd9a5364d30",
+      "selected_existing_slot": true,
+      "typed_parameters": true
+    },
+    {
+      "operation": "rules.generic:move",
+      "test": "tests/test_c12_rules_operations.py::test_tactical_move_spends_the_controlled_actors_saved_movement_once",
+      "stage": "completed",
+      "capture_sha256": "1e75bca89747847cffba0e49136b268bb3f5eadd8fa8d70b2871453cd2f2972b",
+      "selected_existing_slot": true,
+      "typed_parameters": true
+    },
+    {
+      "operation": "visual.cue:event_choice",
+      "test": "tests/test_c12_visual_routes.py::test_visual_triggers_hide_scene_features_and_stacks",
+      "stage": "completed",
+      "capture_sha256": "8e90ae72c6a1895c0514a179eea9e81f4b219bc6ac0a894b04a406e597f73bb9",
+      "typed_parameters": true
+    }
+  ]
+}

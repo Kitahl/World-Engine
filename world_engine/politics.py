@@ -9,6 +9,11 @@ from collections.abc import Callable, Iterable
 from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Any
 
+from .political_succession import (
+    POLITICAL_SUCCESSION_SCHEMA,
+    PoliticalSuccessionKernel,
+)
+
 if TYPE_CHECKING:
     from .engine import WorldEngine
 
@@ -419,6 +424,8 @@ CREATE TABLE IF NOT EXISTS politics_daily_steps (
     FOREIGN KEY(campaign_id) REFERENCES campaigns(id) ON DELETE CASCADE
 );
 """
+
+POLITICS_SCHEMA += POLITICAL_SUCCESSION_SCHEMA
 
 
 _ID_RE = re.compile(r"^[A-Za-z0-9_.:-]{1,100}$")
@@ -2024,6 +2031,21 @@ class PoliticsKernel:
         location_id = self._id(location_id, "location_id")
         source_cohort_id = self._id(source_cohort_id, "source_cohort_id")
         manpower = self._number(manpower, "manpower", positive=True)
+        supply_qty = self._number(supply_qty, "supply_qty")
+        meta = dict(metadata or {})
+        _json_guard(meta, "metadata")
+        if meta:
+            from .warfare_logistics import LOGISTICS_KEY, WarfareLogisticsKernel
+
+            if LOGISTICS_KEY in meta:
+                state = meta[LOGISTICS_KEY]
+                if (not isinstance(state, dict) or set(state) != {"terms", "equipped"}
+                        or state["equipped"] is not False):
+                    raise ValueError("a new force cannot start paid or equipped")
+                terms = WarfareLogisticsKernel(self.e).profile_db(
+                    db, campaign_id, state["terms"], supply_item_id, supply_qty,
+                )
+                meta[LOGISTICS_KEY] = {"terms": terms, "equipped": False}
         self._faction_db(db, campaign_id, faction_id)
         self._location_db(db, campaign_id, location_id)
         cohort = db.execute(
@@ -2072,7 +2094,6 @@ class PoliticsKernel:
                 when=when,
             )
             self.consume_commitment_db(db, campaign_id, str(commitment["id"]))
-        supply_qty = self._number(supply_qty, "supply_qty")
         if supply_qty > 0:
             if not supply_item_id:
                 raise ValueError("supply_qty requires supply_item_id")
@@ -2091,8 +2112,6 @@ class PoliticsKernel:
                 when=when,
             )
             self.consume_commitment_db(db, campaign_id, str(commitment["id"]))
-        meta = dict(metadata or {})
-        _json_guard(meta, "metadata")
         db.execute(
             """INSERT INTO politics_forces(
                    campaign_id,id,faction_id,name,force_type,location_id,source_cohort_id,
@@ -2303,6 +2322,11 @@ class PoliticsKernel:
             revision=revision,
             when=when,
             expires_world_time=next_boundary.isoformat(),
+            metadata={
+                "origin_location_id": str(force["location_id"]),
+                "destination_location_id": destination_location_id,
+                "travel_hours": float(route["travel_hours"]),
+            },
         )
         db.execute(
             """UPDATE politics_forces SET location_id=?,status='deployed',
@@ -2531,6 +2555,9 @@ class PoliticsKernel:
         defender_faction_id = self._id(defender_faction_id, "defender_faction_id")
         if attacker_faction_id == defender_faction_id:
             raise ValueError("war factions must differ")
+        from .civic_policy import CivicPolicyKernel
+        if CivicPolicyKernel.active_alliance_db(db, campaign_id, attacker_faction_id, defender_faction_id, when):
+            raise ValueError("active alliance prevents declaration of war")
         self._faction_db(db, campaign_id, attacker_faction_id)
         self._faction_db(db, campaign_id, defender_faction_id)
         casus_belli_kind = str(casus_belli_kind).lower()
@@ -2878,6 +2905,11 @@ class PoliticsKernel:
 
     def has_activity_db(self, db: sqlite3.Connection, campaign_id: str) -> bool:
         self.seed_defaults_db(db, campaign_id)
+        if db.execute(
+            """SELECT 1 FROM political_succession_pending
+               WHERE campaign_id=? LIMIT 1""", (campaign_id,)
+        ).fetchone():
+            return True
         config = db.execute(
             "SELECT enabled FROM politics_config WHERE campaign_id=?", (campaign_id,)
         ).fetchone()
@@ -2935,7 +2967,15 @@ class PoliticsKernel:
             "treaties_completed": 0,
             "strategy_candidates": 0,
             "commitments_expired": 0,
+            "projects_blocked_resources": 0,
+            "succession_roles_reconciled": 0,
+            "succession_actors_deferred": 0,
         }
+        succession = PoliticalSuccessionKernel(self.e).drain_pending_db(
+            db, campaign_id, revision=revision, world_time=when.isoformat(),
+        )
+        tally["succession_roles_reconciled"] = int(succession["processed"])
+        tally["succession_actors_deferred"] = int(succession["deferred"])
         if bool(config["enabled"]):
             expired_commitments = db.execute(
                 """SELECT id FROM politics_commitments WHERE campaign_id=?
@@ -3004,6 +3044,19 @@ class PoliticsKernel:
                 elapsed_days = max(0, int((when - last).total_seconds() // 86400))
                 if elapsed_days <= 0:
                     continue
+                preflight = self.e._politics_project_progress_preflight_db(db, campaign_id, project, when)
+                if project["project_kind"] == "construction.v1":
+                    from .civic_decisions import release_invalid_civic_project_db
+                    if release_invalid_civic_project_db(self.e, db, campaign_id, project, revision, when, preflight):
+                        tally["projects_blocked_resources"] += 1
+                        continue
+                if not preflight.get("allowed", False):
+                    db.execute(
+                        "UPDATE politics_projects SET last_step_world_time=?,revision=?,updated_at=? WHERE campaign_id=? AND id=?",
+                        (when.isoformat(), revision, self.e._now(), campaign_id, project["id"]),
+                    )
+                    tally["projects_blocked_resources"] += 1
+                    continue
                 labor = db.execute(
                     """SELECT COALESCE(SUM(amount-consumed-released),0) n
                        FROM politics_commitments WHERE campaign_id=? AND purpose_kind='project'
@@ -3020,6 +3073,18 @@ class PoliticsKernel:
                     else "active"
                 )
                 completed_time = when.isoformat() if status == "completed" else None
+                if status == "completed":
+                    # Progress is durable inside this same transaction before
+                    # materialization checks it; any completion failure rolls
+                    # it back with the map, service, and escrow mutations.
+                    db.execute("UPDATE politics_projects SET progress=? WHERE campaign_id=? AND id=?", (progress, campaign_id, project["id"]))
+                    project = db.execute("SELECT * FROM politics_projects WHERE campaign_id=? AND id=?", (campaign_id, project["id"])).fetchone()
+                    completion = self.e._politics_project_completion_db(db, campaign_id, project, revision, when)
+                    if "project_metadata" in completion:
+                        db.execute(
+                            "UPDATE politics_projects SET metadata_json=? WHERE campaign_id=? AND id=?",
+                            (self.e._dumps(completion["project_metadata"]), campaign_id, project["id"]),
+                        )
                 db.execute(
                     """UPDATE politics_projects SET progress=?,status=?,completed_world_time=?,
                        last_step_world_time=?,revision=?,updated_at=? WHERE campaign_id=? AND id=?""",
@@ -3067,6 +3132,11 @@ class PoliticsKernel:
                     (revision, self.e._now(), campaign_id, treaty["id"]),
                 )
                 tally["treaties_completed"] += 1
+            from .warfare_logistics import WarfareLogisticsKernel
+
+            deserted = WarfareLogisticsKernel(self.e).step_db(db, campaign_id, revision, when, emit)
+            if deserted:
+                tally["forces_deserted"] = deserted
             if bool(config["daily_strategy_enabled"]):
                 candidate = db.execute(
                     """SELECT COUNT(*) n FROM (
@@ -3423,6 +3493,8 @@ class PoliticsKernel:
         if operation == "release_commitment":
             return self.release_commitment_db(db, campaign_id, **p)
         if operation == "create_project":
+            if str(p.get("project_kind", "")) == "construction.v1" or "construction" in (p.get("metadata") or {}):
+                raise ValueError("construction projects require the validated construction authoring adapter")
             return self.create_project_db(
                 db, campaign_id, revision=revision, when=when, **p
             )

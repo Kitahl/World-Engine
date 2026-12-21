@@ -137,6 +137,17 @@ class EconomyV470Tests(unittest.TestCase):
                 "transaction_key": "CALLER_MUST_NOT_CONTROL_THIS",
             },
         }]
+        from world_engine.action_errors import ActionContractError
+        with self.assertRaises(ActionContractError) as rejected:
+            self.e.resolve_turn(
+                "c", actor_kind="character", actor_id="hero", intents=intents,
+                idempotency_key="market-forged", enforce_pbem=True,
+            )
+        self.assertEqual("schema", rejected.exception.stage)
+        with self.e._db() as db:
+            self.assertEqual(0, db.execute("SELECT COUNT(*) FROM economy_transactions WHERE campaign_id='c'").fetchone()[0])
+        del intents[0]["parameters"]["actor_id"]
+        del intents[0]["parameters"]["transaction_key"]
         result = self.e.resolve_turn(
             "c",
             actor_kind="character",
@@ -433,12 +444,21 @@ class EconomyV470Tests(unittest.TestCase):
             dest_market_id="dest", item_id="grain", reorder_point=20,
             reorder_qty=1, source_reserve=0, route_id="road", settle=False,
         )
-        with self.e._write_db() as db:
-            db.execute("PRAGMA ignore_check_constraints=ON")
-            db.execute(
+        # Engine-owned writes must retain their integrity guard even when a
+        # corruption test needs to inject an otherwise impossible legacy row.
+        with self.assertRaisesRegex(sqlite3.DatabaseError, "not authorized"):
+            with self.e._write_db() as db:
+                db.execute("PRAGMA ignore_check_constraints=ON")
+        raw_db = sqlite3.connect(self.e.db_path)
+        try:
+            raw_db.execute("PRAGMA ignore_check_constraints=ON")
+            raw_db.execute(
                 "UPDATE economy_routes SET risk=? WHERE campaign_id='c' AND id='road'",
                 (float("inf"),),
             )
+            raw_db.commit()
+        finally:
+            raw_db.close()
         with self.assertRaisesRegex(ValueError, "finite"):
             self._step(datetime(1492, 7, 1, 1, tzinfo=timezone.utc))
 

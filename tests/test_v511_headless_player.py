@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-import json
 import hashlib
+import json
 import os
 import shutil
 import subprocess
@@ -15,6 +15,11 @@ import pytest
 
 from scripts import headless_player_v511 as player
 from world_engine import WorldEngine
+from world_engine.action_contracts import ACTION_CONTRACT_VERSION, action_input_schema
+from world_engine.public_turn_contract import (
+    PUBLIC_TURN_ALIAS_TO_ACTION,
+    PUBLIC_TURN_ALIAS_TO_CAPABILITY,
+)
 
 
 @pytest.fixture(scope="module")
@@ -304,53 +309,214 @@ def test_observe_is_closed_bounded_and_actor_revision_coherent(session: Path) ->
         assert marker not in encoded
 
 
-def test_observe_advertises_and_enforces_player_time_advance_bounds(session: Path) -> None:
+def test_observe_advertises_shared_contract_and_enforces_time_bounds_without_mutation(
+    session: Path,
+) -> None:
     observed = player.player_observe(session)
-    constraint = observed["allowed_intents"]["constraints"]["advance_time"]
+    allowed_intents = observed["allowed_intents"]
+    assert allowed_intents["action_contract_version"] == ACTION_CONTRACT_VERSION
+    assert allowed_intents["contract"]["version"] == ACTION_CONTRACT_VERSION
+    assert allowed_intents["types"] == {
+        alias: PUBLIC_TURN_ALIAS_TO_CAPABILITY[alias]
+        for alias in sorted(allowed_intents["time_policy"]["baselines"])
+    }
+    assert allowed_intents["alias_defaults"] == {
+        alias: {"action": PUBLIC_TURN_ALIAS_TO_ACTION[alias]}
+        for alias in sorted(PUBLIC_TURN_ALIAS_TO_ACTION)
+        if alias in allowed_intents["types"]
+    }
+    for capability_id, schema in allowed_intents["input_schemas"].items():
+        assert schema == action_input_schema(capability_id)
+
+    constraint = allowed_intents["constraints"]["advance_time"]
     assert constraint == {
         "required_parameters": ["minutes"],
         "minutes": {"type": "integer", "minimum": 0, "maximum": 1440},
         "server_forced": {"simulate": True},
-        "ignored_player_overrides": ["weather", "season", "simulate"],
+        "forbidden_player_overrides": ["weather", "season", "simulate"],
     }
 
     before = observed["observation"]
     revision = int(before["campaign"]["revision"])
-    denied = player.player_act(
-        session,
-        text="I try to wait for a full year.",
-        intents=[{"type": "advance_time", "parameters": {"minutes": 365 * 1440}}],
-        expected_revision=revision,
-        idempotency_key="headless-year-denied",
-    )
-    assert denied["turn"]["status"] == "failed"
-    assert denied["turn"]["pbem"]["decisions"][0]["code"] == "PBEM_TIME_ADVANCE_OUT_OF_RANGE"
-    assert denied["observation"]["campaign"]["revision"] == revision
-    assert denied["observation"]["campaign"]["world_time"] == before["campaign"]["world_time"]
+    engine = _engine(session)
+    with engine._db() as db:
+        database_before = list(db.iterdump())
+    with pytest.raises(player.PlayerError) as denied:
+        player.player_act(
+            session,
+            text="I try to wait for a full year.",
+            intents=[{"type": "advance_time", "parameters": {"minutes": 365 * 1440}}],
+            expected_revision=revision,
+            idempotency_key="headless-year-denied",
+        )
+    assert denied.value.code == "ACTION_SCHEMA_INVALID"
+    assert denied.value.detail == {
+        "code": "ACTION_SCHEMA_INVALID",
+        "stage": "schema",
+        "retryable": False,
+        "field": "minutes",
+        "intent_id": "intent_1",
+        "recovery": {"action": "correct_request_from_current_contract"},
+    }
+    with engine._db() as db:
+        assert list(db.iterdump()) == database_before
+
+    for forbidden in ("weather", "season", "simulate"):
+        with pytest.raises(player.PlayerError) as override:
+            player.player_act(
+                session,
+                text="I try to override simulation authority.",
+                intents=[{
+                    "type": "advance_time",
+                    "parameters": {"minutes": 1, forbidden: False},
+                }],
+                expected_revision=revision,
+                idempotency_key=f"headless-forged-{forbidden}",
+            )
+        assert override.value.code == "ACTION_SCHEMA_INVALID"
+        assert override.value.detail["stage"] == "schema"
+        with engine._db() as db:
+            assert list(db.iterdump()) == database_before
 
     allowed = player.player_act(
         session,
         text="I make camp until tomorrow.",
-        intents=[
-            {
-                "type": "advance_time",
-                "parameters": {
-                    "minutes": 1440,
-                    "simulate": False,
-                    "weather": "player-forged",
-                    "season": "player-forged",
-                },
-            }
-        ],
+        intents=[{"type": "advance_time", "parameters": {"minutes": 1440}}],
         expected_revision=revision,
         idempotency_key="headless-day-allowed",
     )
-    assert allowed["turn"]["status"] == "completed"
-    assert allowed["turn"]["pbem"]["decisions"][0]["code"] == "PBEM_TIME_ADVANCE_ALLOWED"
+    turn = allowed["turn"]
+    assert turn["status"] == "completed"
+    assert turn["public_boundary_enforced"] is True
+    assert turn["action_boundary"] == {
+        "version": ACTION_CONTRACT_VERSION,
+        "enforced": True,
+    }
+    assert turn["pbem"]["enforced"] is False
+    assert turn["pbem"]["decisions"] == []
+    assert turn["steps"][0]["action_time"]["planned_minutes"] == 1440
+    assert turn["steps"][0]["action_time"]["applied_minutes"] == 1440
     assert allowed["observation"]["campaign"]["revision"] > revision
 
 
-def test_act_uses_raw_text_normalized_intent_pbem_and_exact_replay(session: Path) -> None:
+def test_buy_alias_keeps_server_action_default_and_executes_real_local_market(
+    session: Path,
+) -> None:
+    observed = player.player_observe(session)["observation"]
+    location_id = str(observed["player"]["location_id"])
+    engine = _engine(session)
+    engine.save_item_def("headless", "headless-bread", "Headless Bread", base_price=5)
+    engine.economy_dispatch(
+        "save_market",
+        "headless",
+        {"market_id": "headless-shop", "location_id": location_id, "name": "Headless Shop"},
+    )
+    engine.economy_dispatch(
+        "set_market_item",
+        "headless",
+        {"market_id": "headless-shop", "item_id": "headless-bread", "target_stock": 3},
+    )
+    engine.set_inventory_item("headless", "location", location_id, "headless-bread", 3)
+    character_id = str(_metadata(session)["character_id"])
+    with engine._write_db() as db:
+        db.execute(
+            """INSERT INTO owner_balances(
+                   campaign_id,owner_kind,owner_id,currency_key,amount,updated_at)
+               VALUES('headless','character',?,'gp',100,?)
+               ON CONFLICT(campaign_id,owner_kind,owner_id,currency_key)
+               DO UPDATE SET amount=excluded.amount,updated_at=excluded.updated_at""",
+            (character_id, engine._now()),
+        )
+
+    request = {
+        "intent_id": "buy-bread",
+        "type": "buy",
+        "parameters": {"market_id": "headless-shop", "item_id": "headless-bread", "qty": 1.0},
+    }
+    normalized = player._normalize_intent(request, 1)
+    assert normalized["capability"] == "economy.interact"
+    assert "action" not in normalized["parameters"]
+    routed = player._engine_intent(normalized)
+    assert routed["type"] == "buy"
+    assert "capability" not in routed
+
+    revision = int(engine.get_campaign("headless")["revision"])
+    acted = player.player_act(
+        session,
+        text="I buy one loaf.",
+        intents=[request],
+        expected_revision=revision,
+        idempotency_key="headless-buy-alias",
+    )
+    assert acted["turn"]["status"] == "completed"
+    assert acted["normalized_intents"][0]["capability"] == "economy.interact"
+    step = acted["turn"]["steps"][0]
+    assert step["capability_id"] == "economy.interact"
+    assert acted["turn"]["public_boundary_enforced"] is True
+    assert acted["turn"]["action_boundary"] == {
+        "version": ACTION_CONTRACT_VERSION,
+        "enforced": True,
+    }
+    assert acted["turn"]["pbem"]["enforced"] is False
+    assert acted["turn"]["pbem"]["decisions"] == []
+    with _engine(session)._db() as db:
+        transaction = db.execute(
+            "SELECT actor_kind,actor_id FROM economy_transactions "
+            "WHERE campaign_id='headless'"
+        ).fetchone()
+    assert (transaction["actor_kind"], transaction["actor_id"]) == (
+        "character",
+        character_id,
+    )
+
+
+def test_alias_conflict_and_unknown_parameters_use_safe_contract_error() -> None:
+    with pytest.raises(player.PlayerError) as conflict:
+        player._normalize_intent(
+            {
+                "intent_id": "conflicting-buy",
+                "type": "buy",
+                "parameters": {
+                    "action": "sell",
+                    "market_id": "shop",
+                    "item_id": "bread",
+                },
+            },
+            1,
+        )
+    assert player._error_response(conflict.value, "act") == {
+        "ok": False,
+        "command": "act",
+        "error": {
+            "code": "ACTION_SCHEMA_INVALID",
+            "message": "Intent parameters do not match the current public action contract.",
+            "retryable": False,
+            "stage": "schema",
+            "field": "action",
+            "intent_id": "conflicting-buy",
+            "recovery": {"action": "correct_request_from_current_contract"},
+        },
+    }
+
+    with pytest.raises(player.PlayerError) as override:
+        player._normalize_intent(
+            {
+                "type": "buy",
+                "parameters": {
+                    "market_id": "private-shop",
+                    "item_id": "bread",
+                    "actor_id": "forged-actor",
+                },
+            },
+            1,
+        )
+    assert override.value.code == "ACTION_SCHEMA_INVALID"
+    assert override.value.detail["field"].endswith("actor_id")
+    assert "private-shop" not in player._canonical(
+        player._error_response(override.value, "act")
+    )
+
+def test_act_uses_raw_text_public_boundary_and_exact_replay(session: Path) -> None:
     before = player.player_observe(session)["observation"]
     destination = _destination(before)
     revision = before["campaign"]["revision"]
@@ -363,8 +529,13 @@ def test_act_uses_raw_text_normalized_intent_pbem_and_exact_replay(session: Path
         expected_revision=revision,
         idempotency_key="headless-move-1",
     )
-    assert first["turn"]["pbem"]["enforced"] is True
-    assert first["turn"]["pbem"]["decisions"][0]["decision"] == "allow"
+    assert first["turn"]["public_boundary_enforced"] is True
+    assert first["turn"]["action_boundary"] == {
+        "version": ACTION_CONTRACT_VERSION,
+        "enforced": True,
+    }
+    assert first["turn"]["pbem"]["enforced"] is False
+    assert first["turn"]["pbem"]["decisions"] == []
     assert first["turn"]["status"] == "completed"
     assert first["observation"]["player"]["location_id"] == destination
     assert first["observation"]["campaign"]["revision"] > revision
@@ -388,7 +559,8 @@ def test_act_uses_raw_text_normalized_intent_pbem_and_exact_replay(session: Path
         ).fetchone()
     assert row["raw_player_text"] == raw_text
     stored = json.loads(row["intents_json"])
-    assert stored[0]["capability"] == "actor.move"
+    assert stored[0]["type"] == "move"
+    assert "capability" not in stored[0]
     assert stored[0]["parameters"] == {"destination": destination}
     for marker in _private_markers(session):
         assert marker not in _encoded(first)
@@ -442,7 +614,9 @@ def test_stale_revision_and_idempotency_conflict_do_not_mutate(session: Path) ->
             expected_revision=max(0, current - 1),
             idempotency_key="stale-turn",
         )
-    assert stale.value.code == "REVISION_CONFLICT"
+    assert stale.value.code == "ACTION_REVISION_CONFLICT"
+    assert stale.value.detail["stage"] == "revision"
+    assert stale.value.detail["retryable"] is True
     assert _engine(session).get_campaign(_metadata(session)["campaign_id"])["revision"] == current
 
     first = player.player_act(
@@ -503,7 +677,13 @@ def test_real_separate_process_observe_act_and_replay(session: Path) -> None:
     )
     first_process, first = run(*args)
     assert first_process.returncode == 0, first
-    assert first["turn"]["pbem"]["enforced"] is True
+    assert first["turn"]["public_boundary_enforced"] is True
+    assert first["turn"]["action_boundary"] == {
+        "version": ACTION_CONTRACT_VERSION,
+        "enforced": True,
+    }
+    assert first["turn"]["pbem"]["enforced"] is False
+    assert first["turn"]["pbem"]["decisions"] == []
     assert first["observation"]["player"]["location_id"] == destination
     replay_process, replay = run(*args)
     assert replay_process.returncode == 0, replay

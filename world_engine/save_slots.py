@@ -432,8 +432,9 @@ class SaveSlotKernel:
             )
         db.execute(
             """UPDATE save_slots
-               SET active_character_id=?,updated_at=? WHERE slot_id=?""",
-            (character_id, now, slot_id),
+               SET active_character_id=?,updated_at=? WHERE slot_id=?
+               AND (active_character_id IS NULL OR active_character_id<>?)""",
+            (character_id, now, slot_id, character_id),
         )
 
     def bind_character(self, slot_id: str, character_id: str) -> dict[str, Any]:
@@ -454,6 +455,20 @@ class SaveSlotKernel:
                 (now, now, slot_id),
             )
             return self._summary_db(db, self._slot_row_db(db, slot_id))
+
+    def record_public_play(self, campaign_id: str, character_id: str) -> None:
+        """Touch only the matching active save after a committed public action.
+
+        This does not select a save, create one, change its character, or advance
+        campaign time. Callers must exclude reads, denied actions and replays.
+        """
+        now = self._now()
+        with self.engine._write_db() as db:
+            db.execute(
+                """UPDATE save_slots SET last_played_at=?,updated_at=?
+                   WHERE campaign_id=? AND active_character_id=? AND status='active'""",
+                (now, now, campaign_id, character_id),
+            )
 
     def resume_metadata(
         self, slot_id: str | None = None, *, touch: bool = True

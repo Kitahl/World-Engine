@@ -8,6 +8,9 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
+import conftest
 from world_engine import WorldEngine
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -86,3 +89,36 @@ def test_openapi_export_binds_app_to_disposable_state_before_import() -> None:
     import_index = source.index("from app import app")
     assert temp_index < import_index
     assert 'os.environ["WORLD_ENGINE_DB"]' in source[temp_index:import_index]
+
+
+@pytest.mark.parametrize(
+    ("command", "label"),
+    [
+        (["C:/isolated/tools/cloudflared-2026.exe", "tunnel", "--url", "http://127.0.0.1:8000"], "cloudflared"),
+        (["ngrok.exe", "http", "8000"], "ngrok"),
+    ],
+)
+def test_pytest_external_tunnel_guard_recognizes_only_safe_labels(
+    command: list[str], label: str
+) -> None:
+    assert conftest._external_tunnel_executable(command) == label
+    assert "127.0.0.1" not in label
+    assert "isolated" not in label
+
+
+def test_pytest_external_tunnel_guard_allows_non_tunnel_children() -> None:
+    assert conftest._external_tunnel_executable([sys.executable, "-c", "print('ok')"]) is None
+    assert conftest._external_tunnel_executable(["cloudflared.exe", "version"]) is None
+
+
+def test_pytest_external_tunnel_guard_blocks_before_process_creation() -> None:
+    with pytest.raises(RuntimeError, match="pytest blocked a real external tunnel launch \\(cloudflared\\)"):
+        subprocess.Popen(
+            [
+                "C:/does-not-exist/cloudflared.exe",
+                "tunnel",
+                "--url",
+                "http://127.0.0.1:8000",
+                "--no-autoupdate",
+            ]
+        )

@@ -87,10 +87,15 @@ def main() -> int:
             missing_object_properties = object_schema_paths_missing_properties(schema)
             if missing_object_properties:
                 raise RuntimeError(f"OpenAI-incompatible object schemas remain: {missing_object_properties[:10]}")
-            (root / "openapi_actions.json").write_text(
-                json.dumps(schema, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
-            )
-            print(root / "openapi_actions.json")
+            # Both shipped templates describe the same executable contract.
+            # Live endpoint setup supplies its own URL/fingerprint in the
+            # private data directory; never retain a stale canary host or an
+            # older contract in the permanent template after a source export.
+            encoded = json.dumps(schema, indent=2, ensure_ascii=False) + "\n"
+            for name in ("openapi_actions.json", "openapi_actions_PERMANENT.json"):
+                destination = root / name
+                destination.write_text(encoded, encoding="utf-8")
+                print(destination)
         finally:
             if old_data is None:
                 os.environ.pop("WORLD_ENGINE_DATA_DIR", None)

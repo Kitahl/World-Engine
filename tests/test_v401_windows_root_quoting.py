@@ -41,7 +41,7 @@ class V401WindowsRootQuotingTests(unittest.TestCase):
                  patch.object(startup, "register_current_install"), \
                  patch.object(startup, "start_backend", return_value={"status": "STARTED"}) as backend, \
                  patch.object(startup, "ensure_endpoint", return_value=endpoint_result), \
-                 patch.object(startup, "install_combined_user_startup", return_value={"status": "INSTALLED"}), \
+                 patch.object(startup, "remove_combined_user_startup", return_value={"status": "DISABLED"}), \
                  patch.object(startup, "start_supervisor_process", return_value={"status": "STARTED"}), \
                  patch.object(startup, "verify_endpoint", return_value={"health_ok": True, "protected_auth_ok": True}), \
                  patch.object(startup, "clipboard_write", return_value=True), \

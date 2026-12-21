@@ -100,7 +100,7 @@ class LocalFirstStartupTests(unittest.TestCase):
                 )
             )
         stack.enter_context(patch.object(startup, "load_permanent_config", return_value={}))
-        stack.enter_context(patch.object(startup, "install_combined_user_startup", return_value={"status": "INSTALLED"}))
+        stack.enter_context(patch.object(startup, "remove_combined_user_startup", return_value={"status": "DISABLED"}))
         stack.enter_context(patch.object(startup, "start_supervisor_process", return_value={"status": "STARTED"}))
         stack.enter_context(patch.object(startup, "reveal_file", return_value=True))
         return backend, ui, endpoint

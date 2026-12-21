@@ -1,0 +1,7 @@
+PASTE THE PARAGRAPHS BELOW INTO ASTRA LIGHT WITH THE CURRENT WORLD ENGINE WORKSPACE OPEN.
+
+Implement the luminous ASCII Map view for World Engine in one run. Start in work/World-Engine under we-a, or the current repository root if already there. Read docs/visual/ASTRA_LIGHT.md in full and view docs/visual/RIVERHAVEN_ASCII.png. That PNG is the chosen reference. Use docs/visual/ART_DIRECTION.json and run .venv\Scripts\python.exe -I -S -B scripts\visual_preflight.py. Follow the spec through implementation, verification and packaging. Do not stop at a plan. Keep existing uncommitted work, Story controls, offline play and the current simulation authoritative.
+
+Use Repository Librarian against this HEAD and inspect current local files for the newer desktop code. Use FOIL and Science Guide to challenge the weakest assumption with an actual counterexample. If available, assign Luna a bounded path/manifest check, Terra a visual comparison of real captures, and Sol isolated integration tests in separate test files. Keep architecture, UI integration and the final evidence review with Astra. Avoid duplicate edits. Continue locally if any helper is unavailable.
+
+Use disposable saves only. Do not touch live services, secrets, GPT settings or personal campaigns. Create the build_visual_client.py runner specified in the brief. Show actual window captures and prove a real journey, a second action, save/reopen and stale-click rejection. Report blocked gates and candidate ZIP paths accurately. Do not publish.

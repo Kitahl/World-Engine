@@ -7,11 +7,11 @@ from pathlib import Path
 
 from fastapi.testclient import TestClient
 
+from music_player import PlayerApi
 from world_engine import WorldEngine
+from world_engine.music import MusicResolver
 from world_engine.openapi_compat import mark_actions_non_consequential
 from world_engine.turn_policy import image_directive, select_reasoning_profile
-from world_engine.music import MusicResolver
-from music_player import PlayerApi
 
 
 class V392AutomationTests(unittest.TestCase):
@@ -38,8 +38,10 @@ class V392AutomationTests(unittest.TestCase):
     def test_image_directive_is_mandatory_when_cue_says_generate(self):
         d = image_directive({"should_generate": True, "prompt": "scene", "scene_key": "s"})
         self.assertTrue(d["required"])
-        self.assertEqual("before_narration", d["order"])
-        self.assertIn("MANDATORY", d["instruction"])
+        self.assertEqual("after_player_text", d["order"])
+        self.assertTrue(d["final_text_required"])
+        self.assertTrue(d["text_before_generation_required"])
+        self.assertIn("FIRST display the complete authorized story", d["instruction"])
 
     def test_setting_neutral_image_prompt(self):
         with tempfile.TemporaryDirectory() as td:
@@ -107,7 +109,7 @@ class V392AutomationTests(unittest.TestCase):
                 body = res.json()
                 self.assertTrue(body["_turn_directives"]["image"]["required"])
                 self.assertEqual("scene:intro", body["_turn_directives"]["image"]["cue"]["scene_key"])
-                self.assertEqual("5.5.2", body["_engine_receipt"]["engine_version"])
+                self.assertEqual("5.7.0", body["_engine_receipt"]["engine_version"])
         finally:
             api.engine = old_engine
             if old_key is None:
@@ -152,6 +154,8 @@ class V392AutomationTests(unittest.TestCase):
                 api.engine = WorldEngine(Path(td) / "api.sqlite3")
                 api.engine.ensure_campaign("c")
                 api.engine.upsert_location("c", "l", "L", region="r")
+                api.engine.upsert_character("c", "hero", "Hero", location="l")
+                api.engine.ensure_save_slot_for_campaign("c", active_character_id="hero")
                 client = TestClient(api.app)
                 headers = {"Authorization": "Bearer test-secret-0123456789-abcdef", "X-World-Engine-Operator-Key": "operator-secret-9876543210-abcdef"}
                 res = client.post("/api/visual/cue", headers=headers, json={

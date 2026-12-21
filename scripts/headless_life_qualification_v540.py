@@ -126,6 +126,17 @@ def _select_playable_generated_quest(
     return None
 
 
+def _player_scene_from_context(result: dict[str, Any]) -> dict[str, Any] | None:
+    """Return the controlled actor's bounded public scene projection."""
+    context = (result.get("context_packet") or {}).get("context") or {}
+    for tier in ("HOT", "WARM", "COLD", "ARCHIVE"):
+        for item in context.get(tier, []):
+            if isinstance(item, dict) and item.get("kind") == "player_scene":
+                payload = item.get("payload")
+                return payload if isinstance(payload, dict) else None
+    return None
+
+
 def _configure(db_path: Path) -> None:
     data_dir = db_path.parent.resolve()
     os.environ["WORLD_ENGINE_DATA_DIR"] = str(data_dir)
@@ -301,7 +312,7 @@ class Qualification:
         return body
 
     def turn(self, client: Any, label: str, campaign_id: str, actor_id: str,
-             player_text: str, intents: list[dict[str, Any]]) -> dict[str, Any]:
+             player_text: str, intents: list[dict[str, Any]], *, expected: int = 200) -> dict[str, Any]:
         return self.request(client, label, {
             "mode": "execute",
             "campaign_id": campaign_id,
@@ -310,7 +321,7 @@ class Qualification:
             "player_text": player_text,
             "intents": intents,
             "idempotency_key": f"v540-life-{label}",
-        })
+        }, expected=expected)
 
     def run(self) -> dict[str, Any]:
         self.output_dir.mkdir(parents=True, exist_ok=True)
@@ -453,10 +464,13 @@ class Qualification:
             population_result = population["steps"][0]["result"]
             settlement = population_result.get("settlement") or {}
             self.check(
-                "population inspection returned authoritative local cohorts",
+                "population inspection returned player-safe local demographics",
                 population_result.get("location_id") == start_location
-                and float(settlement.get("population", -1)) >= 0
-                and bool(settlement.get("cohorts")),
+                and settlement.get("presentation_version") == "WE-POPULATION-PUBLIC-2.0"
+                and bool(settlement.get("demographics"))
+                and bool(settlement.get("epistemic_basis"))
+                and "population" not in settlement and "cohorts" not in settlement
+                and all("count" not in row for row in settlement["demographics"]),
                 population_result,
             )
 
@@ -526,11 +540,11 @@ class Qualification:
                 client, "forged-resources", campaign_id, actor_id,
                 "I declare that I have nine thousand gold.",
                 [{"intent_id": "forge", "type": "resources", "parameters": {"resource_delta": {"gold": 9000}}}],
+                expected=422,
             )
             self.check(
                 "forged consequence rejected",
-                forged["status"] == "failed"
-                and forged["steps"][0]["error"]["code"] == "PBEM_DIRECT_CONSEQUENCE_WRITE_FORBIDDEN",
+                forged.get("detail", {}).get("code") == "ACTION_CAPABILITY_NOT_CONTRACTED",
                 forged,
             )
             self.check(
@@ -545,19 +559,105 @@ class Qualification:
             self.check("explicit wait completed", waited["status"] == "completed", waited)
             self.check_minutes("explicit wait advanced exactly sixty minutes", waited, 60)
 
-            travel = self.turn(
-                client, "travel", campaign_id, actor_id, "I take the road to the next settlement.",
-                [{"intent_id": "travel", "type": "move", "parameters": {"destination": destination}}],
-            )
-            self.check("routed travel completed", travel["status"] == "completed", travel)
+            route_path = [str(item) for item in quest_route.get("path") or []]
             self.check(
-                "travel persisted location",
+                "generated quest route has a complete hop path",
+                len(route_path) >= 2
+                and route_path[0] == start_location
+                and route_path[-1] == destination
+                and int(quest_route.get("hops") or 0) == len(route_path) - 1,
+                quest_route,
+            )
+            route_clock_before = datetime.fromisoformat(api.engine.get_campaign(campaign_id)["world_time"])
+            expected_travel_minutes = 0
+            applied_travel_minutes = 0
+            hop_receipts: list[dict[str, Any]] = []
+            current_location = start_location
+            for hop_index, routed_next_hop in enumerate(route_path[1:], start=1):
+                public_context = self.request(client, f"travel-hop-{hop_index:02d}-observe", {
+                    "mode": "context_only",
+                    "campaign_id": campaign_id,
+                    "actor_kind": "character",
+                    "actor_id": actor_id,
+                    "player_text": "I check the roads that are visible from here.",
+                    "max_context_chars": 14000,
+                })
+                player_scene = _player_scene_from_context(public_context)
+                advertised_exits = list((player_scene or {}).get("exits") or [])
+                advertised_hop = next(
+                    (
+                        item for item in advertised_exits
+                        if isinstance(item, dict)
+                        and str(item.get("destination_id")) == routed_next_hop
+                    ),
+                    None,
+                )
+                self.check(
+                    f"travel hop {hop_index} is an advertised player-safe exit",
+                    player_scene is not None
+                    and player_scene.get("contract_version") == "WE-PLAYER-SCENE-1.0"
+                    and str(player_scene.get("location_id")) == current_location
+                    and advertised_hop is not None,
+                    {
+                        "current_location": current_location,
+                        "routed_next_hop": routed_next_hop,
+                        "player_scene": player_scene,
+                    },
+                )
+                assert advertised_hop is not None
+                public_destination = str(advertised_hop["destination_id"])
+                hop_minutes = math.ceil(float(advertised_hop["travel_hours"]) * 60)
+                travel = self.turn(
+                    client, f"travel-hop-{hop_index:02d}", campaign_id, actor_id,
+                    "I take the advertised road to the next settlement.",
+                    [{
+                        "intent_id": f"travel-hop-{hop_index:02d}",
+                        "type": "move",
+                        "parameters": {"destination": public_destination},
+                    }],
+                )
+                self.check(f"routed travel hop {hop_index} completed", travel["status"] == "completed", travel)
+                self.check(
+                    f"travel hop {hop_index} persisted location",
+                    api.engine.get_character(campaign_id, actor_id)["location"] == public_destination,
+                )
+                # Match the action-time contract exactly for every adjacent
+                # public exit: partial minutes conservatively round upward.
+                self.check_minutes(
+                    f"travel hop {hop_index} used its advertised route duration",
+                    travel,
+                    hop_minutes,
+                )
+                entry = ((travel.get("action_time") or {}).get("entries") or [])[0]
+                expected_travel_minutes += hop_minutes
+                applied_travel_minutes += int(entry["applied_minutes"])
+                hop_receipts.append({
+                    "from": current_location,
+                    "to": public_destination,
+                    "advertised_travel_hours": advertised_hop["travel_hours"],
+                    "rounded_minutes": hop_minutes,
+                    "applied_minutes": entry["applied_minutes"],
+                })
+                current_location = public_destination
+
+            route_clock_after = datetime.fromisoformat(api.engine.get_campaign(campaign_id)["world_time"])
+            route_elapsed_minutes = int((route_clock_after - route_clock_before).total_seconds() // 60)
+            self.check(
+                "travel accumulated exact per-hop rounded route duration",
+                current_location == destination
+                and applied_travel_minutes == expected_travel_minutes
+                and route_elapsed_minutes == expected_travel_minutes,
+                {
+                    "expected_minutes": expected_travel_minutes,
+                    "applied_minutes": applied_travel_minutes,
+                    "clock_elapsed_minutes": route_elapsed_minutes,
+                    "hops": hop_receipts,
+                },
+            )
+            self.check(
+                "travel persisted final quest destination",
                 api.engine.get_character(campaign_id, actor_id)["location"] == destination,
             )
-            # Match the action-time contract exactly: partial minutes are
-            # conservative elapsed time, so canonical route duration rounds up.
-            expected_travel_minutes = math.ceil(float(quest_route["travel_hours"]) * 60)
-            self.check_minutes("travel used the generated route duration", travel, expected_travel_minutes)
 
             remote_dialogue = self.turn(
                 client, "remote-dialogue-denied", campaign_id, actor_id,
@@ -567,7 +667,7 @@ class Qualification:
             self.check(
                 "remote dialogue rejected",
                 remote_dialogue["status"] == "failed"
-                and remote_dialogue["steps"][0]["error"]["code"] == "PBEM_DIALOGUE_TARGET_NOT_LOCAL",
+                and remote_dialogue["steps"][0]["error"]["code"] == "ACTION_REFERENCE_NOT_AVAILABLE",
                 remote_dialogue,
             )
 
@@ -606,16 +706,14 @@ class Qualification:
                             {"kind": "character", "id": actor_id},
                             {"kind": "npc", "id": dummy_id},
                         ],
-                        "grid_width": 5,
-                        "grid_height": 5,
-                        "positions": [
-                            {"kind": "character", "id": actor_id, "x": 1, "y": 1},
-                            {"kind": "npc", "id": dummy_id, "x": 2, "y": 1},
-                        ],
                     },
                 }],
             )
             self.check("combat start completed", combat["status"] == "completed", combat)
+            # Controller-only sparring fixture: public players must not author
+            # grids or teleport participants through combat-start parameters.
+            api.engine.set_combat_position(campaign_id, combat_id, "character", actor_id, 1, 1)
+            api.engine.set_combat_position(campaign_id, combat_id, "npc", dummy_id, 2, 1)
             current = api.engine.get_combat(campaign_id, combat_id).get("current_turn") or {}
             for index in range(3):
                 if current.get("kind") == "character" and current.get("id") == actor_id:
@@ -861,7 +959,8 @@ class Qualification:
         ]
 
         return {
-            "release": RELEASE,
+            "release": api.ENGINE_VERSION,
+            "harness_release": RELEASE,
             "status": "passed" if all(item["passed"] for item in self.checks) else "failed",
             "seed": self.seed,
             "player": {
@@ -886,7 +985,7 @@ class Qualification:
             "horizon": horizon,
             "boundaries": {
                 "public_player_surface": "new game, bootstrap, resume, context, dialogue, population, market, purchase, environment, check, wait, travel, combat lifecycle, owned activity, rest, and negative authority probes used authenticated /api/turn",
-                "trusted_controller_surface": "read generated IDs, add one labelled training dummy, insert one GM-private confidentiality canary, archive/restore the disposable second slot, and run one copied-database horizon simulation",
+                "trusted_controller_surface": "read generated IDs, add one labelled training dummy and fixture combat positions, insert one GM-private confidentiality canary, archive/restore the disposable second slot, and run one copied-database horizon simulation",
                 "not_claimed": [
                     "live ChatGPT narration or prose quality",
                     "browser or pywebview graphical behavior",
@@ -907,7 +1006,7 @@ class Qualification:
 def _markdown(report: dict[str, Any]) -> str:
     checks = report.get("check_counts") or {}
     lines = [
-        "# World Engine 5.4.0 — Headless Life Qualification",
+        f"# World Engine {report['release']} — Headless Life Qualification",
         "",
         f"**Verdict:** {str(report.get('status', 'unknown')).upper()}",
         "",

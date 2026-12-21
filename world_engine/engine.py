@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Callable, Mapping
 import hashlib
 import json
 import math
@@ -16,6 +17,8 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Iterable, Sequence
 
+from .action_errors import ActionContractError
+from .activities import ActivityKernel
 from .agency import AgencyKernel, prepare_agency_schema_db
 from .authoring import AUTHORING_SCHEMA, AuthoringKernel
 from .companion import (
@@ -26,8 +29,13 @@ from .companion import (
     validate_public_text,
 )
 from .economy import ECONOMY_SCHEMA, EconomyKernel, migrate_economy_schema_db
+from .crop_lifecycle import CROP_LIFECYCLE_SCHEMA
 from .environment import ENVIRONMENT_SCHEMA, EnvironmentKernel
 from .incidents import INCIDENT_SCHEMA, IncidentKernel
+from .institutions import InstitutionKernel
+from .justice import JusticeKernel
+from .life_calendar import age_at
+from .mechanism_event_policy import resolve_event_policy
 from .mechanisms import (
     MECHANISM_SCHEMA,
     MechanismKernel,
@@ -36,12 +44,22 @@ from .mechanisms import (
 )
 from .narrative import NARRATIVE_SCHEMA, NarrativeKernel
 from .npc_life import NPC_LIFE_SCHEMA, NpcLifeKernel
+from .organizations import OrganizationKernel
 from .politics import PoliticsKernel
 from .population import POPULATION_SCHEMA, PopulationKernel
+from .player_survival import PlayerSurvivalKernel
 from .procedural import ProceduralWorldGenerator
+from .public_infrastructure import public_local_infrastructure_db
+from .public_institutions import PublicInstitutionKernel
+from .public_visibility import is_publicly_visible, public_location, public_road, public_visibility_sql
 from .quests import QUEST_SCHEMA, QuestRuntimeKernel
 from .rules import RULES_SCHEMA, RulesKernel
 from .save_slots import SaveSlotKernel, install_save_slot_schema_db
+from .sqlite_guard import AuditedConnection, begin_protected_transaction, end_protected_transaction
+from .sqlite_runtime import configure_journal
+from .training import TrainingKernel
+from .civilization import CivilizationKernel
+from .civilization_development import CivilizationDevelopmentKernel
 from .simulation import SIM_SCHEMA, SimulationKernel, record_relationship_event
 from .spatial import (
     SPATIAL_SCHEMA_STAGE,
@@ -115,6 +133,8 @@ _DICE_RE = re.compile(r"^\s*(?:(\d{1,3})d(\d{1,5})|(-?\d+))\s*([+-]\s*\d+)?\s*$"
 _ENTITY_KINDS = {"character", "npc"}
 _PUBLICATION_CANDIDATE_VERSION = "WEPUB-1.0"
 _PRESENTATION_VERSION = "WEP-1.0"
+_IMAGE_CUE_VERSION = "WE-IMAGE-CUE-1.1"
+_IMAGE_ENGINE_VERSION = "5.7.0"
 _PUBLICATION_CANDIDATE_KEYS = frozenset(
     {
         "candidate_version",
@@ -180,6 +200,15 @@ class DiceResult:
         }
 
 
+@dataclass
+class _ProviderBinding:
+    campaign_id: str
+    actor_id: str
+    revision: int
+    refresh: Callable[[sqlite3.Connection], None]
+    checked: bool = False
+
+
 class WorldEngine:
     """Persistent game/world kernel for a ChatGPT-hosted World Engine.
 
@@ -197,9 +226,16 @@ class WorldEngine:
     # Stages 21..24 converge the event/incident spine, politics, agency, and
     # executable quest runtime. Stage 25 adds user-facing save-slot lifecycle
     # metadata without duplicating authoritative campaign state. Stage 26 adds
-    # authoritative, multi-scale spatial/cartographic state. Additive schemas are always installed, so a
+    # authoritative, multi-scale spatial/cartographic state. Stage 27 adds
+    # elapsed employment reservations, organizations, and optional exact birth
+    # dates. Stage 28 adds opt-in civilization policies and decision receipts.
+    # Stage 29 adds autonomous item management; stage 30 adds bounded,
+    # owner-backed item production strategy policies. Stage 31 completes the
+    # canonical interior coverage/migration for physical structures. Justice is an additive
+    # internal schema and deliberately does not claim the shared user_version.
+    # Additive schemas are always installed, so a
     # partially upgraded database cannot skip a domain merely due to user_version.
-    SCHEMA_VERSION = 26
+    SCHEMA_VERSION = 32
 
     def __init__(self, db_path: str | Path, rng: random.Random | None = None):
         self.db_path = Path(db_path)
@@ -210,17 +246,24 @@ class WorldEngine:
         # Unified turns are serialized within one process. Individual mutations
         # remain protected by BEGIN IMMEDIATE in SQLite.
         self._turn_lock = threading.RLock()
+        self._provider_scope = threading.local()
         with _database_init_lock(self.db_path):
             self._init_db()
 
     @contextmanager
     def _db(self):
-        conn = sqlite3.connect(self.db_path, timeout=30)
+        # The public resolvers read through the engine. During commit-time
+        # validation they must share the provider's reserved snapshot without
+        # committing or closing the provider's transaction.
+        validation_db = getattr(self._provider_scope, "validation_db", None)
+        if validation_db is not None:
+            yield validation_db
+            return
+        conn = sqlite3.connect(self.db_path, timeout=30, factory=AuditedConnection)
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA foreign_keys = ON")
-        conn.execute("PRAGMA journal_mode = WAL")
-        conn.execute("PRAGMA synchronous = NORMAL")
         try:
+            configure_journal(conn)
             yield conn
             conn.commit()
         except Exception:
@@ -228,6 +271,25 @@ class WorldEngine:
             raise
         finally:
             conn.close()
+
+    @contextmanager
+    def _guard_provider_writes(
+        self, campaign_id: str, actor_id: str, revision: int,
+        refresh: Callable[[sqlite3.Connection], None],
+    ):
+        """Bind this thread's provider transactions to the admitted player step."""
+        previous = getattr(self._provider_scope, "binding", None)
+        binding = _ProviderBinding(campaign_id, actor_id, revision, refresh)
+        self._provider_scope.binding = binding
+        try:
+            yield
+            if not binding.checked:
+                # Read-only executors never enter a provider write. Check
+                # access before accepting their result into a public receipt.
+                with self._write_db():
+                    pass
+        finally:
+            self._provider_scope.binding = previous
 
     @contextmanager
     def _write_db(self):
@@ -238,18 +300,40 @@ class WorldEngine:
         GPT/HTTP calls from reading the same old value and silently overwriting
         each other.
         """
-        conn = sqlite3.connect(self.db_path, timeout=30, isolation_level=None)
+        if getattr(self._provider_scope, "validation_db", None) is not None:
+            raise RuntimeError("public reference validation must be read-only")
+        conn = sqlite3.connect(self.db_path, timeout=30, isolation_level=None, factory=AuditedConnection)
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA foreign_keys = ON")
         conn.execute("PRAGMA busy_timeout = 30000")
         try:
+            configure_journal(conn)
             conn.execute("BEGIN IMMEDIATE")
+            begin_protected_transaction(conn)
+            binding = getattr(self._provider_scope, "binding", None)
+            if binding:
+                TurnRouter._check_provider_binding_db(
+                    conn, binding.campaign_id, binding.actor_id, binding.revision
+                )
+                self._provider_scope.validation_db = conn
+                try:
+                    binding.refresh(conn)
+                finally:
+                    self._provider_scope.validation_db = None
             yield conn
+            if binding:
+                # A provider can use more than one transaction. Only carry
+                # forward a revision observed while we still hold the write lock.
+                revision = conn.execute("SELECT revision FROM campaigns WHERE id=?", (binding.campaign_id,)).fetchone()[0]
             conn.commit()
+            if binding:
+                binding.revision = revision
+                binding.checked = True
         except Exception:
             conn.rollback()
             raise
         finally:
+            end_protected_transaction(conn)
             conn.close()
 
     @staticmethod
@@ -574,12 +658,29 @@ class WorldEngine:
                     FOREIGN KEY(campaign_id) REFERENCES campaigns(id) ON DELETE CASCADE
                 );
 
+                CREATE INDEX IF NOT EXISTS idx_events_campaign_id
+                    ON events(campaign_id, id);
                 CREATE INDEX IF NOT EXISTS idx_characters_location
                     ON characters(campaign_id, location);
                 CREATE INDEX IF NOT EXISTS idx_npcs_location
                     ON npcs(campaign_id, location);
                 CREATE INDEX IF NOT EXISTS idx_image_generations_campaign
                     ON image_generations(campaign_id, created_at DESC);
+                CREATE TABLE IF NOT EXISTS pending_image_cues (
+                    cue_id TEXT PRIMARY KEY,
+                    campaign_id TEXT NOT NULL,
+                    actor_id TEXT NOT NULL,
+                    source_revision INTEGER NOT NULL,
+                    location_id TEXT,
+                    cue_json TEXT NOT NULL,
+                    cue_token TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    expires_at TEXT NOT NULL,
+                    consumed_at TEXT,
+                    FOREIGN KEY(campaign_id) REFERENCES campaigns(id) ON DELETE CASCADE
+                );
+                CREATE INDEX IF NOT EXISTS idx_pending_image_cues_current
+                    ON pending_image_cues(campaign_id,actor_id,source_revision,location_id,created_at DESC);
                 CREATE INDEX IF NOT EXISTS idx_visual_profiles_campaign
                     ON visual_profiles(campaign_id, entity_kind, entity_id);
                 CREATE INDEX IF NOT EXISTS idx_visual_states_campaign
@@ -591,10 +692,17 @@ class WorldEngine:
                 """
             )
             self._execute_script_db(db, SIM_SCHEMA)
+            PlayerSurvivalKernel(self).install_schema_db(db)
+            lifecycle_columns = {str(row["name"]) for row in db.execute("PRAGMA table_info(npc_lifecycle)")}
+            if "birth_date" not in lifecycle_columns:
+                db.execute("ALTER TABLE npc_lifecycle ADD COLUMN birth_date TEXT")
             self._execute_script_db(db, LAYER_SCHEMA)
             self._execute_script_db(db, AUTHORING_SCHEMA)
             self._execute_script_db(db, RULES_SCHEMA)
             self._execute_script_db(db, NPC_LIFE_SCHEMA)
+            NpcLifeKernel(self).install_schema_db(db)
+            OrganizationKernel(self).install_schema_db(db)
+            ActivityKernel(self).install_schema_db(db)
             self._execute_script_db(db, WORLD_SYSTEMS_SCHEMA)
             self._execute_script_db(db, ENVIRONMENT_SCHEMA)
             prepare_mechanism_schema_db(db)
@@ -602,12 +710,71 @@ class WorldEngine:
             verify_mechanism_schema_db(db)
             migrate_economy_schema_db(db)
             self._execute_script_db(db, ECONOMY_SCHEMA)
+            self._execute_script_db(db, CROP_LIFECYCLE_SCHEMA)
+            from .wildlife_ecology import WILDLIFE_ECOLOGY_SCHEMA
+            self._execute_script_db(db, WILDLIFE_ECOLOGY_SCHEMA)
+            from .creature_policy import CREATURE_SCHEMA
+            self._execute_script_db(db, CREATURE_SCHEMA)
+            from .animal_husbandry import ANIMAL_HUSBANDRY_SCHEMA
+            self._execute_script_db(db, ANIMAL_HUSBANDRY_SCHEMA)
             self._execute_script_db(db, POPULATION_SCHEMA)
             self._execute_script_db(db, INCIDENT_SCHEMA)
             PoliticsKernel(self).install_schema_db(db)
+            JusticeKernel(self).install_schema_db(db)
             prepare_agency_schema_db(db)
             self._execute_script_db(db, QUEST_SCHEMA)
+            InstitutionKernel(self).install_schema_db(db)
+            TrainingKernel(self).install_schema_db(db)
+            CivilizationKernel(self).install_schema_db(db)
+            CivilizationDevelopmentKernel(self).install_schema_db(db)
+            from .item_policies import prepare_item_policy_schema_db
+            from .equipment import EquipmentKernel
+            from .item_logistics import ItemLogisticsKernel
+            from .item_maintenance_policies import ItemMaintenancePolicyKernel
+            from .item_strategy import ItemStrategyKernel
+            prepare_item_policy_schema_db(db)
+            EquipmentKernel(self).install_schema_db(db)
+            ItemLogisticsKernel(self).install_schema_db(db)
+            ItemMaintenancePolicyKernel(self).install_schema_db(db)
+            ItemStrategyKernel(self).install_schema_db(db)
+            PublicInstitutionKernel.install_schema_db(db)
+            from .player_jobs import PlayerJobKernel
+            PlayerJobKernel(self).install_schema_db(db)
+            from .personal_finance import install_finance_db
+            install_finance_db(db)
+            from .player_wilderness import PlayerWildernessKernel
+            PlayerWildernessKernel(self).install_schema_db(db)
+            from .navigation import install_db as install_navigation_db
+            install_navigation_db(db)
+            from .player_discovery import PlayerDiscoveryKernel
+            PlayerDiscoveryKernel(self).install_schema_db(db)
+            from .player_housing import PlayerHousingKernel
+            PlayerHousingKernel(self).install_schema_db(db)
+            from .player_construction import PlayerConstructionKernel
+            PlayerConstructionKernel(self).install_schema_db(db)
+            from .player_possessions import PlayerPossessionKernel
+            PlayerPossessionKernel(self).install_schema_db(db)
+            from .player_organizations import PlayerOrganizationKernel
+            PlayerOrganizationKernel(self).install_schema_db(db)
+            from .player_organization_civics import PlayerOrganizationCivicKernel
+            PlayerOrganizationCivicKernel(self).install_schema_db(db)
+            from .player_organization_warfare import PlayerOrganizationWarfareKernel
+            PlayerOrganizationWarfareKernel.install_schema_db(db)
+            from .organization_offices import OrganizationOfficeKernel
+            OrganizationOfficeKernel.install_schema_db(db)
+            from .player_advancement import PlayerAdvancementKernel
+            PlayerAdvancementKernel.install_schema_db(db)
+            from .player_social import PlayerSocialKernel
+            PlayerSocialKernel(self).install_schema_db(db)
+            from .player_companions import PlayerCompanionKernel
+            PlayerCompanionKernel.install_schema_db(db)
+            from .player_farming import FARMING_SCHEMA
+            self._execute_script_db(db, FARMING_SCHEMA)
             self._execute_script_db(db, TURN_ROUTER_SCHEMA)
+            transfer_columns = {str(row["name"]) for row in db.execute("PRAGMA table_info(we4_information_transfers)")}
+            for column in ("request_digest", "result_json"):
+                if column not in transfer_columns:
+                    db.execute(f"ALTER TABLE we4_information_transfers ADD COLUMN {column} TEXT")
             self._execute_script_db(db, NARRATIVE_SCHEMA)
             install_companion_schema_db(db, int(datetime.now(timezone.utc).timestamp()))
             install_save_slot_schema_db(db)
@@ -934,6 +1101,66 @@ class WorldEngine:
                     ),
                 ),
             )
+            db.execute(
+                """INSERT INTO we42_schema_features(feature_id,feature_version,applied_at,details_json)
+                   VALUES('emergent_life_foundations','WE-LIVING-1.0',?,?)
+                   ON CONFLICT(feature_id) DO UPDATE SET feature_version=excluded.feature_version,
+                   applied_at=excluded.applied_at,details_json=excluded.details_json""",
+                (now, self._dumps({"schema_stage": 27, "funded_elapsed_employment": True,
+                                  "organization_memberships_roles": True, "birth_dates": "explicit_only",
+                                  "cohort_embedding": "explicit_residual_conversion"})),
+            )
+            db.execute(
+                """INSERT INTO we42_schema_features(feature_id,feature_version,applied_at,details_json)
+                   VALUES('autonomous_civilization','WECIV-1.0',?,?)
+                   ON CONFLICT(feature_id) DO UPDATE SET feature_version=excluded.feature_version,
+                   applied_at=excluded.applied_at,details_json=excluded.details_json""",
+                (now, self._dumps({"schema_stage": 28, "operator_authored_policies": True,
+                                  "durable_decision_receipts": True,
+                                  "existing_domain_resource_authority": True})),
+            )
+            db.execute(
+                """INSERT INTO we42_schema_features(feature_id,feature_version,applied_at,details_json)
+                   VALUES('autonomous_item_management','WE-ITEM-1.0',?,?)
+                   ON CONFLICT(feature_id) DO UPDATE SET feature_version=excluded.feature_version,
+                   applied_at=excluded.applied_at,details_json=excluded.details_json""",
+                (now, self._dumps({"schema_stage": 29, "canonical_inventory": "inventories",
+                                  "recurring_npc_policies": True, "explicit_actor_profiles": True,
+                                  "existing_save_activation": "opt_in",
+                                  "service_maintenance_world_clock": True})),
+            )
+            db.execute(
+                """INSERT INTO we42_schema_features(feature_id,feature_version,applied_at,details_json)
+                   VALUES('autonomous_item_strategy','WE-ITEM-STRATEGY-1.0',?,?)
+                   ON CONFLICT(feature_id) DO UPDATE SET feature_version=excluded.feature_version,
+                   applied_at=excluded.applied_at,details_json=excluded.details_json""",
+                (now, self._dumps({"schema_stage": 30,
+                                  "owner_backed_production": "economy_producers",
+                                  "bounded_stock_target_policies": True,
+                                  "existing_save_activation": "opt_in",
+                                  "producer_rate_changes": "effective_time_cas"})),
+            )
+            db.execute(
+                """INSERT INTO we42_schema_features(feature_id,feature_version,applied_at,details_json)
+                   VALUES('canonical_structure_interiors','WECONSTRUCT-INTERIOR-1.0',?,?)
+                   ON CONFLICT(feature_id) DO UPDATE SET feature_version=excluded.feature_version,
+                   applied_at=excluded.applied_at,details_json=excluded.details_json""",
+                (
+                    now,
+                    self._dumps(
+                        {
+                            "schema_stage": 31,
+                            "canonical_child_locations": True,
+                            "registered_service_buildings": True,
+                            "legacy_receipts": "sidecar_preserved",
+                            "non_enterable_infrastructure_excluded": True,
+                        }
+                    ),
+                ),
+            )
+            from .construction import ConstructionKernel
+
+            ConstructionKernel(self).backfill_structure_interiors_db(db)
             db.execute(f"PRAGMA user_version = {self.SCHEMA_VERSION}")
 
     def _default_visual_preferences(self) -> dict[str, Any]:
@@ -1423,21 +1650,47 @@ class WorldEngine:
         with self._db() as db:
             return self._get_character_db(db, campaign_id, character_id)
 
-    def _actor_ledger_db(self, db: sqlite3.Connection, campaign_id: str, actor_kind: str, actor_id: str) -> dict[str, Any]:
-        inventory=[]
-        for row in db.execute("SELECT item_id,qty,metadata_json FROM inventories WHERE campaign_id=? AND owner_kind=? AND owner_id=? AND qty>0 ORDER BY item_id",(campaign_id,actor_kind,actor_id)).fetchall():
-            item=dict(row); item["metadata"]=self._loads(item.pop("metadata_json")); inventory.append(item)
+    def _actor_ledger_db(self, db: sqlite3.Connection, campaign_id: str, actor_kind: str, actor_id: str,
+                         *, public_only: bool = False) -> dict[str, Any]:
+        key = (campaign_id, actor_kind, actor_id)
+        if public_only:
+            # Visibility belongs to both the item definition and this owner's stock.
+            # Authoring metadata is never part of the player inventory.
+            inventory = [dict(row) for row in db.execute(
+                f"""SELECT i.item_id,i.qty FROM inventories i
+                    JOIN item_defs d ON d.campaign_id=i.campaign_id AND d.id=i.item_id
+                    WHERE i.campaign_id=? AND i.owner_kind=? AND i.owner_id=? AND i.qty>0
+                      AND {public_visibility_sql('d.metadata_json')}
+                      AND {public_visibility_sql('i.metadata_json')}
+                    ORDER BY i.item_id""", key)]
+        else:
+            inventory = []
+            for row in db.execute(
+                """SELECT item_id,qty,metadata_json FROM inventories
+                   WHERE campaign_id=? AND owner_kind=? AND owner_id=? AND qty>0 ORDER BY item_id""", key
+            ):
+                item = dict(row)
+                item["metadata"] = self._loads(item.pop("metadata_json"))
+                inventory.append(item)
         balances={str(r["currency_key"]):float(r["amount"]) for r in db.execute("SELECT currency_key,amount FROM owner_balances WHERE campaign_id=? AND owner_kind=? AND owner_id=? ORDER BY currency_key",(campaign_id,actor_kind,actor_id)).fetchall()}
         return {"inventory_ledger":inventory,"balances":balances}
 
-    def get_character_sheet(self, campaign_id: str, character_id: str) -> dict[str, Any]:
+    def get_character_sheet(self, campaign_id: str, character_id: str, *, public_only: bool = False) -> dict[str, Any]:
         campaign_id, character_id = self._clean_id(campaign_id), self._clean_id(character_id)
         with self._db() as db:
             char=self._get_character_db(db,campaign_id,character_id)
             prow=db.execute("SELECT * FROM character_progression WHERE campaign_id=? AND character_id=?",(campaign_id,character_id)).fetchone()
             if prow:
                 char["progression"]=WorldSystemsKernel(self)._progression_report(char,prow)
-            char.update(self._actor_ledger_db(db,campaign_id,"character",character_id))
+            char.update(self._actor_ledger_db(db, campaign_id, "character", character_id, public_only=public_only))
+            from .equipment import EquipmentKernel
+            equipment = EquipmentKernel(self).snapshot_db(
+                db, campaign_id, "character", character_id, limit=8,
+                public_actor_kind="character" if public_only else None,
+                public_actor_id=character_id if public_only else None,
+            )
+            char["equipment"] = {"units": equipment.get("units", []), "truncated": equipment.get("truncated", False),
+                                 "discover": {"capability": "equipment.interact", "parameters": {"action": "snapshot"}}}
             vrow=db.execute("SELECT profile_json FROM visual_profiles WHERE campaign_id=? AND entity_kind='character' AND entity_id=?",(campaign_id,character_id)).fetchone()
             char["visual_profile"]=self._loads(vrow["profile_json"]) if vrow else {}
             rrow=db.execute("SELECT image_ref,reference_prompt,visual_fingerprint_json,status,source_scene_key,source_revision FROM entity_visual_references WHERE campaign_id=? AND entity_kind='character' AND entity_id=?",(campaign_id,character_id)).fetchone()
@@ -1461,6 +1714,25 @@ class WorldEngine:
             else:
                 npc["visual_reference"]={"status":"missing","image_ref":None}
             return npc
+
+    def _preserve_npc_internal_stats_db(self, db: sqlite3.Connection, campaign_id: str, npc_id: str, stats: dict[str, Any] | None) -> dict[str, Any]:
+        """Ordinary authoring cannot erase or forge owner-managed provenance."""
+        if stats is not None and not isinstance(stats, dict):
+            raise ValueError("NPC stats must be an object")
+        result = dict(stats or {})
+        row = db.execute("SELECT stats_json FROM npcs WHERE campaign_id=? AND id=?", (campaign_id, npc_id)).fetchone()
+        previous = self._loads(row["stats_json"] or "{}") if row else {}
+        if row and db.execute(
+            "SELECT 1 FROM creature_state WHERE campaign_id=? AND actor_kind='npc' AND actor_id=?",
+            (campaign_id, npc_id),
+        ).fetchone():
+            result["wilderness_creature"] = True
+        for key in ("population_embedding",):
+            if key in result and (key not in previous or result[key] != previous[key]):
+                raise ValueError(f"NPC {key} is reserved for its owning domain")
+            if key in previous:
+                result[key] = previous[key]
+        return result
 
     def upsert_npc(
         self,
@@ -1495,6 +1767,7 @@ class WorldEngine:
             raise ValueError("importance must be minor, supporting, or major")
         now = self._now()
         with self._write_db() as db:
+            stats = self._preserve_npc_internal_stats_db(db, campaign_id, npc_id, stats)
             db.execute(
                 """INSERT INTO npcs(campaign_id,id,name,hp,max_hp,ac,location,faction_id,attitude,stats_json,conditions_json,beliefs_json,goals_json,routine_json,memory_json,importance,updated_at)
                    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
@@ -1538,7 +1811,24 @@ class WorldEngine:
         db.execute("UPDATE npcs SET hp=0,status='dead',died_on=?,updated_at=? WHERE campaign_id=? AND id=?", (world_time, now, campaign_id, npc_id))
         db.execute("UPDATE npc_lifecycle SET alive=0,updated_at=? WHERE campaign_id=? AND npc_id=?", (now, campaign_id, npc_id))
         self._insert_event(db, campaign_id, revision, "death", f"{npc['name']} died: {cause}", region=npc.get("location"), actor_id=npc_id, target_id=npc_id, payload={"npc_id": npc_id, "cause": cause}, world_time_override=world_time)
-        return apply_succession(self, db, campaign_id, npc_id, world_time=world_time, revision=revision)
+        return self._settle_npc_death_obligations_db(
+            db, campaign_id, npc_id, revision=revision, world_time=world_time,
+        )
+
+    def _settle_npc_death_obligations_db(self, db: sqlite3.Connection, campaign_id: str, npc_id: str, *, revision: int, world_time: str) -> list[dict[str, Any]]:
+        """One transaction-owned hook for combat and natural-death obligations."""
+        if self._get_npc_db(db, campaign_id, npc_id).get("status") != "dead":
+            raise ValueError("death obligations require a dead NPC")
+        from .creature_policy import release_db
+        release_db(self, db, campaign_id, "npc", npc_id)
+        NpcLifeKernel(self)._release_active_jobs_for_npc_db(
+            db, campaign_id, npc_id, reason="actor_dead", world_time=world_time,
+        )
+        changes = apply_succession(self, db, campaign_id, npc_id, world_time=world_time, revision=revision)
+        organization_changes = OrganizationKernel(self)._apply_succession_db(
+            db, campaign_id, npc_id, world_time=world_time, revision=revision,
+        )
+        return changes + [{"kind": "organization_role", **change} for change in organization_changes]
 
     def apply_hp_delta(self, campaign_id: str, kind: str, actor_id: str, delta: int, reason: str) -> dict[str, Any]:
         campaign_id, actor_id = self._clean_id(campaign_id), self._clean_id(actor_id)
@@ -1635,6 +1925,48 @@ class WorldEngine:
             self._insert_event(db, campaign_id, rev, "location_upsert", f"Location state saved: {name}", region=region, actor_id=location_id, payload={"x": x, "y": y, "realm_id": realm_id})
         return self.get_location(campaign_id, location_id)
 
+    def create_location_db(self, db, campaign_id, location_id, name, *,
+                           description="", region="", state=None, revision, when):
+        """Create a location within a domain transaction; never overwrite a save.
+
+        The project owner supplies revision/time and emits its own scoped receipt.
+        This primitive does not advance time, mint stock, or disclose the location.
+        """
+        campaign_id, location_id = self._clean_id(campaign_id), self._clean_id(location_id)
+        if not db.execute("SELECT 1 FROM campaigns WHERE id=?", (campaign_id,)).fetchone():
+            raise KeyError("unknown campaign")
+        if (not isinstance(name, str) or not name.strip() or len(name) > 200
+                or not isinstance(region, str) or len(region) > 200
+                or not isinstance(description, str) or len(description) > 5000):
+            raise ValueError("invalid new location description")
+        if isinstance(revision, bool) or not isinstance(revision, int) or revision < 0:
+            raise ValueError("invalid location revision")
+        if not isinstance(when, datetime) or when.tzinfo is None:
+            raise ValueError("location time must be timezone-aware")
+        if state is not None and not isinstance(state, dict):
+            raise ValueError("location state must be an object")
+        encoded = json.dumps(state or {}, sort_keys=True, allow_nan=False)
+        if len(encoded.encode("utf-8")) > 65536:
+            raise ValueError("location state exceeds bound")
+        old = db.execute("SELECT * FROM locations WHERE campaign_id=? AND id=?",
+                         (campaign_id, location_id)).fetchone()
+        if old:
+            if (old["name"] != name or old["region"] != region
+                    or old["description"] != description
+                    or self._loads(old["state_json"]) != (state or {})):
+                raise ValueError("location creation conflicts with existing state")
+        else:
+            db.execute(
+                """INSERT INTO locations(campaign_id,id,name,region,description,
+                   tags_json,state_json,updated_at) VALUES(?,?,?,?,?,'[]',?,?)""",
+                (campaign_id, location_id, name, region, description, encoded, self._now()),
+            )
+        row = dict(db.execute("SELECT * FROM locations WHERE campaign_id=? AND id=?",
+                              (campaign_id, location_id)).fetchone())
+        row["tags"] = self._loads(row.pop("tags_json"))
+        row["state"] = self._loads(row.pop("state_json"))
+        return row
+
     def get_location(self, campaign_id: str, location_id: str) -> dict[str, Any]:
         with self._db() as db:
             row = db.execute("SELECT * FROM locations WHERE campaign_id=? AND id=?", (campaign_id, location_id)).fetchone()
@@ -1653,17 +1985,109 @@ class WorldEngine:
         if travel_hours < 0:
             raise ValueError("travel_hours must be >=0")
         with self._write_db() as db:
-            rows=[(campaign_id,from_id,to_id,travel_hours,road_quality[:80],self._dumps(metadata or {}),self._now())]
-            if bidirectional:
-                rows.append((campaign_id,to_id,from_id,travel_hours,road_quality[:80],self._dumps(metadata or {}),self._now()))
-            db.executemany(
-                """INSERT INTO location_links(campaign_id,from_id,to_id,travel_hours,road_quality,metadata_json,updated_at) VALUES(?,?,?,?,?,?,?)
-                   ON CONFLICT(campaign_id,from_id,to_id) DO UPDATE SET travel_hours=excluded.travel_hours,road_quality=excluded.road_quality,metadata_json=excluded.metadata_json,updated_at=excluded.updated_at""",
-                rows,
-            )
             rev=self._next_revision(db,campaign_id)
-            self._insert_event(db,campaign_id,rev,"location_link",f"Route linked {from_id} to {to_id}",actor_id=from_id,target_id=to_id,payload={"travel_hours":travel_hours,"road_quality":road_quality,"bidirectional":bidirectional})
-        return self.route_locations(campaign_id, from_id, to_id)
+            world_time = db.execute(
+                "SELECT world_time FROM campaigns WHERE id=?", (campaign_id,)
+            ).fetchone()["world_time"]
+            result = self._save_location_link_db(
+                db, campaign_id, from_id, to_id, travel_hours,
+                road_quality=road_quality, bidirectional=bidirectional,
+                metadata=metadata, revision=rev,
+                when=datetime.fromisoformat(world_time),
+            )
+        return result
+
+    def _save_location_link_db(
+        self,
+        db: sqlite3.Connection,
+        campaign_id: str,
+        from_id: str,
+        to_id: str,
+        travel_hours: float,
+        *,
+        road_quality: str = "road",
+        bidirectional: bool = True,
+        metadata: dict[str, Any] | None = None,
+        revision: int,
+        when: datetime,
+        event_sensitivity: str = "PUBLIC",
+        event_scope_type: str = "WORLD",
+        event_principal_kind: str | None = None,
+        event_principal_id: str | None = None,
+    ) -> dict[str, Any]:
+        """Save a canonical travel link inside the caller's transaction."""
+        campaign_id = self._clean_id(campaign_id)
+        from_id, to_id = self._clean_id(from_id), self._clean_id(to_id)
+        if from_id == to_id:
+            raise ValueError("location link endpoints must differ")
+        for location_id in (from_id, to_id):
+            if not db.execute(
+                "SELECT 1 FROM locations WHERE campaign_id=? AND id=?",
+                (campaign_id, location_id),
+            ).fetchone():
+                raise KeyError(f"unknown location: {location_id}")
+        travel_hours = float(travel_hours)
+        if travel_hours < 0:
+            raise ValueError("travel_hours must be >=0")
+        if not isinstance(bidirectional, bool):
+            raise TypeError("bidirectional must be boolean")
+        if isinstance(revision, bool) or not isinstance(revision, int) or revision < 0:
+            raise ValueError("location link revision must be a non-negative integer")
+        if not isinstance(when, datetime) or when.tzinfo is None:
+            raise ValueError("location link time must be timezone-aware")
+        encoded_metadata = self._dumps(metadata or {})
+        updated = self._now()
+        rows = [
+            (
+                campaign_id,
+                from_id,
+                to_id,
+                travel_hours,
+                road_quality[:80],
+                encoded_metadata,
+                updated,
+            )
+        ]
+        if bidirectional:
+            rows.append(
+                (
+                    campaign_id,
+                    to_id,
+                    from_id,
+                    travel_hours,
+                    road_quality[:80],
+                    encoded_metadata,
+                    updated,
+                )
+            )
+        db.executemany(
+            """INSERT INTO location_links(
+                   campaign_id,from_id,to_id,travel_hours,road_quality,metadata_json,updated_at)
+               VALUES(?,?,?,?,?,?,?) ON CONFLICT(campaign_id,from_id,to_id) DO UPDATE SET
+                 travel_hours=excluded.travel_hours,road_quality=excluded.road_quality,
+                 metadata_json=excluded.metadata_json,updated_at=excluded.updated_at""",
+            rows,
+        )
+        self._insert_event(
+            db,
+            campaign_id,
+            revision,
+            "location_link",
+            f"Route linked {from_id} to {to_id}",
+            actor_id=from_id,
+            target_id=to_id,
+            payload={
+                "travel_hours": travel_hours,
+                "road_quality": road_quality,
+                "bidirectional": bidirectional,
+            },
+            world_time_override=when.astimezone(timezone.utc).isoformat(),
+            sensitivity=event_sensitivity,
+            scope_type=event_scope_type,
+            principal_kind=event_principal_kind,
+            principal_id=event_principal_id,
+        )
+        return self._route_locations_db(db, campaign_id, from_id, to_id)
 
     def get_location_links(self, campaign_id: str, location_id: str | None = None) -> list[dict[str, Any]]:
         with self._db() as db:
@@ -1676,15 +2100,103 @@ class WorldEngine:
             d=dict(row); d["metadata"]=self._loads(d.pop("metadata_json")); out.append(d)
         return out
 
-    def _route_locations_db(self, db: sqlite3.Connection, campaign_id: str, from_id: str, to_id: str) -> dict[str, Any]:
+    @staticmethod
+    def _constructed_interior_access(
+        state: Any,
+    ) -> tuple[bool, str | None] | None:
+        """Return ``(active, owner)`` for a constructed interior, if present.
+
+        Constructed interiors deliberately live in the canonical location
+        graph.  The graph itself is also used by trusted simulation and admin
+        tools, so privacy is applied only by actor-scoped callers rather than
+        mutating or hiding the underlying topology. ``None`` means the
+        location is ordinary. A present but
+        inactive interior remains non-enterable even if a stale or foreign
+        route link survives corruption or an interrupted migration.
+        """
+        if not isinstance(state, dict):
+            return None
+        interior = state.get("constructed_interior")
+        if not isinstance(interior, dict):
+            return None
+        status = str(interior.get("status") or "active").strip().lower()
+        if status != "active" or interior.get("active") is False:
+            return (False, None)
+        if str(interior.get("owner_kind") or "") != "character":
+            return (True, None)
+        owner_id = interior.get("owner_id")
+        if not isinstance(owner_id, str) or not owner_id:
+            return (False, None)
+        return (True, owner_id)
+
+    def _actor_can_enter_location_db(
+        self,
+        db: sqlite3.Connection,
+        campaign_id: str,
+        actor_kind: str | None,
+        actor_id: str | None,
+        destination_id: str,
+        *,
+        _access_cache: dict[str, tuple[bool, str | None] | None] | None = None,
+    ) -> bool:
+        """Whether an actor may enter one graph destination.
+
+        An active constructed interior owned by a character is owner-only.
+        This intentionally constrains the *destination* rather than the
+        source: every occupant can still leave an interior to its parent, so
+        stale occupants are never trapped.  Anonymous/internal callers keep
+        the generic route semantics by not passing an actor identity.
+        """
+        destination_id = self._clean_id(destination_id)
+        if actor_kind is None or actor_id is None:
+            return True
+        access: tuple[bool, str | None] | None
+        if _access_cache is not None and destination_id in _access_cache:
+            access = _access_cache[destination_id]
+        else:
+            row = db.execute(
+                "SELECT state_json FROM locations WHERE campaign_id=? AND id=?",
+                (campaign_id, destination_id),
+            ).fetchone()
+            state = self._loads(row["state_json"] or "{}") if row else {}
+            if actor_kind == "character" and (not row or not public_location(state)):
+                if _access_cache is not None:
+                    _access_cache[destination_id] = (False, None)
+                return False
+            access = self._constructed_interior_access(state)
+            if access is None and isinstance(state, dict) and state.get("civic_border_access") is True:
+                from .civic_policy import CivicPolicyKernel
+                return CivicPolicyKernel.border_access_db(db, campaign_id, actor_kind, actor_id, destination_id)
+            if _access_cache is not None:
+                _access_cache[destination_id] = access
+        if access is None:
+            return True
+        active, owner_id = access
+        if not active:
+            return False
+        return owner_id is None or (
+            actor_kind == "character" and str(actor_id) == owner_id
+        )
+
+    def _route_locations_db(
+        self,
+        db: sqlite3.Connection,
+        campaign_id: str,
+        from_id: str,
+        to_id: str,
+        *,
+        actor_kind: str | None = None,
+        actor_id: str | None = None,
+    ) -> dict[str, Any]:
         import heapq
         from_id, to_id = self._clean_id(from_id), self._clean_id(to_id)
         if from_id == to_id:
             return {"from":from_id,"to":to_id,"reachable":True,"travel_hours":0.0,"hops":0,"path":[from_id]}
-        rows=db.execute("SELECT from_id,to_id,travel_hours FROM location_links WHERE campaign_id=? ORDER BY from_id,to_id",(campaign_id,)).fetchall()
-        adj: dict[str,list[tuple[str,float]]]={}
-        for r in rows:
-            adj.setdefault(str(r["from_id"]),[]).append((str(r["to_id"]),float(r["travel_hours"])))
+        adj = self._route_edges_db(db, campaign_id, actor_kind, actor_id)
+        # Keep this cache per route calculation.  It avoids an N+1 lookup for
+        # ordinary maps while still reading interior access from the same
+        # transaction as a committing move.
+        access_cache: dict[str, tuple[bool, str | None] | None] = {}
         q=[(0.0,0,from_id,[from_id])]
         best={from_id:0.0}
         while q:
@@ -1694,6 +2206,11 @@ class WorldEngine:
             if hours != best.get(node):
                 continue
             for nxt,w in adj.get(node,[]):
+                if not self._actor_can_enter_location_db(
+                    db, campaign_id, actor_kind, actor_id, nxt,
+                    _access_cache=access_cache,
+                ):
+                    continue
                 nh=hours+w
                 if nh < best.get(nxt,float("inf")):
                     best[nxt]=nh
@@ -1704,12 +2221,91 @@ class WorldEngine:
         with self._db() as db:
             return self._route_locations_db(db, campaign_id, from_id, to_id)
 
-    def _lod_tiers_db(self, db: sqlite3.Connection, campaign_id: str, origin: str) -> list[dict[str, Any]]:
+    def route_locations_for_actor(
+        self,
+        campaign_id: str,
+        actor_kind: str,
+        actor_id: str,
+        from_id: str,
+        to_id: str,
+    ) -> dict[str, Any]:
+        """Resolve a route visible and traversable by this actor only.
+
+        Public movement, reference discovery, and scene projection share this
+        access rule.  Trusted system routing should continue using
+        :meth:`route_locations` so it can reason over the full world graph.
+        """
+        with self._db() as db:
+            return self._route_locations_db(
+                db, campaign_id, from_id, to_id,
+                actor_kind=actor_kind, actor_id=actor_id,
+            )
+
+    def _route_edges_db(self, db, campaign_id, actor_kind, actor_id):
+        rows = db.execute(
+            "SELECT from_id,to_id,travel_hours,metadata_json FROM location_links "
+            "WHERE campaign_id=? ORDER BY from_id,to_id", (campaign_id,),
+        )
+        adj = {}
+        for row in rows:
+            if actor_kind == "character" and actor_id and not public_road(self._loads(row["metadata_json"])):
+                continue
+            adj.setdefault(row["from_id"], []).append((row["to_id"], float(row["travel_hours"])))
+        return adj
+
+    def _routes_from_origin_db(self, db: sqlite3.Connection, campaign_id: str, origin: str,
+                               *, actor_kind=None, actor_id=None) -> dict[str, dict[str, Any]]:
+        """Settle every route from one origin using the legacy Dijkstra ordering.
+
+        This is intentionally request-local.  LOD construction needs every
+        destination at once, while public single-route callers retain their
+        existing early-return helper and result shape.
+        """
+        import heapq
+
+        from_id = self._clean_id(origin)
+        adj = self._route_edges_db(db, campaign_id, actor_kind, actor_id)
+        access_cache = {}
+        queue = [(0.0, 0, from_id, [from_id])]
+        best = {from_id: 0.0}
+        routes: dict[str, dict[str, Any]] = {}
+        while queue:
+            hours, hops, node, path = heapq.heappop(queue)
+            if hours != best.get(node):
+                continue
+            routes.setdefault(
+                node,
+                {
+                    "from": from_id,
+                    "to": node,
+                    "reachable": True,
+                    "travel_hours": hours,
+                    "hops": hops,
+                    "path": path,
+                },
+            )
+            for nxt, weight in adj.get(node, []):
+                if actor_id and not self._actor_can_enter_location_db(
+                    db, campaign_id, actor_kind, actor_id, nxt, _access_cache=access_cache,
+                ):
+                    continue
+                next_hours = hours + weight
+                if next_hours < best.get(nxt, float("inf")):
+                    best[nxt] = next_hours
+                    heapq.heappush(queue, (next_hours, hops + 1, nxt, path + [nxt]))
+        return routes
+
+    def _lod_tiers_db(self, db: sqlite3.Connection, campaign_id: str, origin: str,
+                      *, actor_kind=None, actor_id=None) -> list[dict[str, Any]]:
         locations=[dict(r) for r in db.execute("SELECT id,name,region FROM locations WHERE campaign_id=? ORDER BY id",(campaign_id,)).fetchall()]
         origin_region=next((x["region"] for x in locations if x["id"]==origin),None)
+        routes = self._routes_from_origin_db(db, campaign_id, origin, actor_kind=actor_kind, actor_id=actor_id) if locations else {}
         out=[]
         for loc in locations:
-            route=self._route_locations_db(db,campaign_id,origin,loc["id"])
+            route = routes.get(
+                loc["id"],
+                {"travel_hours": None, "hops": None},
+            )
             hops=route["hops"]
             if loc["id"] == origin or (hops is not None and hops <= 1):
                 tier="near"
@@ -1760,21 +2356,185 @@ class WorldEngine:
             out.append(data)
         return out
 
-    def move_actor(self, campaign_id: str, kind: str, actor_id: str, location: str, reason: str = "moved") -> dict[str, Any]:
-        campaign_id, actor_id = self._clean_id(campaign_id), self._clean_id(actor_id)
+    def _move_actor_db(
+        self, db: sqlite3.Connection, campaign_id: str, kind: str, actor_id: str,
+        location: str, *, reason: str, revision: int, world_time: str,
+        operator_id: str | None = None, execution_id: str | None = None,
+        companion_path: Sequence[str] | None = None,
+    ) -> dict[str, Any]:
+        """Move within the caller's transaction/revision after domain eligibility.
+
+        Delayed journeys call this only on arrival; this primitive does not
+        invent travel time or allocate another global-clock advance.
+        """
         table = self._actor_table(kind)
+        actor = self._get_actor_db(db, campaign_id, kind, actor_id)
+        before = actor["location"]
+        if kind == "npc":
+            canon_reason = reason if operator_id else f"gameplay movement: {reason}"
+            self._canonize_materialized_npc_db(db, campaign_id, actor_id, canon_reason)
+        db.execute(
+            f"UPDATE {table} SET location=?,updated_at=? WHERE campaign_id=? AND id=?",
+            (location, self._now(), campaign_id, actor_id),
+        )
+        payload = {"actor_kind" if operator_id else "kind": kind, "from": before, "to": location}
+        if operator_id:
+            payload.update({"operator_id": operator_id, "execution_id": execution_id})
+        event_policy = {}
+        if operator_id in {"employment.work.v1", "employment.reserve.v1"}:
+            event_policy = {"sensitivity": "PRIVATE", "scope_type": "ENTITY", "principal_kind": kind, "principal_id": actor_id}
+            payload["perceivable"] = False
+        movement_event_id = self._insert_event(
+            db, campaign_id, revision, "movement", reason, region=location,
+            actor_id=actor_id, payload=payload, world_time_override=world_time, **event_policy,
+        )
+        if kind == "character" and before != location:
+            from .observations import record_arrival_db
+
+            record_arrival_db(
+                self, db, campaign_id, actor_id, location, revision=revision,
+                world_time=world_time, source_event_id=movement_event_id,
+            )
+        result = {"actor_kind": kind, "actor_id": actor_id, "from": before, "to": location}
+        if kind == "character" and before != location:
+            from .player_companions import PlayerCompanionKernel
+            outcomes = PlayerCompanionKernel(self).follow_actor_move_db(
+                db, campaign_id, actor_id, before, location, revision, world_time,
+                path=companion_path,
+            )
+            if outcomes:
+                result["companions"] = outcomes
+        return result
+
+    def move_actor(
+        self,
+        campaign_id: str,
+        kind: str,
+        actor_id: str,
+        location: str,
+        reason: str = "moved",
+        *,
+        require_reachable: bool = False,
+        travel_minutes: int = 0,
+        travel_reason: str | None = None,
+        pace: str | None = None,
+        accepted_toll_gp: int = 0,
+    ) -> dict[str, Any]:
+        """Move an actor, optionally settling a public journey atomically.
+
+        Trusted simulation and authoring callers retain their established
+        teleport semantics by default.  The public turn provider opts in so
+        route links are re-read from the same write transaction and the
+        actor's actual current location immediately precedes the mutation.
+        When it supplies authoritative travel time, simulation advances while
+        the actor is still at the departure location; movement and arrival
+        observations then use the settled arrival time in the same transaction.
+        """
+
+        campaign_id, actor_id = self._clean_id(campaign_id), self._clean_id(actor_id)
         destination = str(location)[:200]
+        if isinstance(travel_minutes, bool) or not isinstance(travel_minutes, int):
+            raise TypeError("travel_minutes must be an integer")
+        if not 0 <= travel_minutes <= 60 * 24 * 365:
+            raise ValueError("travel_minutes must be 0..525600")
         with self._write_db() as db:
             actor = self._get_actor_db(db, campaign_id, kind, actor_id)
             if str(actor["location"]) == destination:
                 return actor
-            if kind == "npc":
-                self._canonize_materialized_npc_db(db, campaign_id, actor_id, f"gameplay movement: {reason}")
-            old_location = actor["location"]
-            db.execute(f"UPDATE {table} SET location=?,updated_at=? WHERE campaign_id=? AND id=?", (destination, self._now(), campaign_id, actor_id))
+            if require_reachable:
+                active_combats = db.execute(
+                    """SELECT participants_json FROM combats
+                       WHERE campaign_id=? AND status='active'""",
+                    (campaign_id,),
+                ).fetchall()
+                if any(
+                    any(
+                        isinstance(participant, dict)
+                        and participant.get("kind") == kind
+                        and participant.get("id") == actor_id
+                        for participant in self._loads(row["participants_json"])
+                    )
+                    for row in active_combats
+                ):
+                    raise ActionContractError(
+                        "PBEM_WORLD_MOVE_NOT_ALLOWED_IN_COMBAT",
+                        stage="authorization",
+                    )
+            movement_route = None
+            if require_reachable:
+                movement_route = self._route_locations_db(
+                    db, campaign_id, str(actor["location"]), destination,
+                    actor_kind=kind, actor_id=actor_id,
+                )
+                if not movement_route.get("reachable"):
+                    raise ValueError("actor move destination is not currently reachable")
+            if require_reachable and kind == "character":
+                from .travel_terms import journey_db, settle_db
+                from .travel_selection import select_pace
+                from .navigation import arrive_db
+                crew = []
+                quote = journey_db(self, db, campaign_id, actor_id, movement_route, crew=crew)
+                selected = select_pace(quote, pace, accepted_toll_gp, travel_minutes)
+            if travel_minutes:
+                SimulationKernel(self).advance_db(
+                    db,
+                    campaign_id,
+                    travel_minutes,
+                    reason=travel_reason or f"travel to {destination}",
+                )
+                RulesKernel(self)._expire_world_time_db(db, campaign_id)
+                # Cascades run while travel time advances.  Re-read the
+                # actor-scoped graph after them so a newly-private/destroyed
+                # interior cannot be entered using a route that was legal at
+                # departure time.
+                current_after_time = self._get_actor_db(
+                    db, campaign_id, kind, actor_id
+                )
+                if require_reachable:
+                    arrival_route = self._route_locations_db(
+                        db, campaign_id, str(current_after_time["location"]), destination,
+                        actor_kind=kind, actor_id=actor_id,
+                    )
+                    if not arrival_route.get("reachable"):
+                        raise ValueError("actor move destination is not currently reachable")
+                    if (
+                        arrival_route.get("path") != movement_route.get("path")
+                        or arrival_route.get("travel_hours") != movement_route.get("travel_hours")
+                    ):
+                        # A cascade must not silently substitute a different
+                        # journey while charging time for the departed route.
+                        # The surrounding transaction rolls back clock and
+                        # cascades as well as movement; callers can replan.
+                        raise ActionContractError(
+                            "ACTION_TRAVEL_ROUTE_CHANGED", stage="feasibility"
+                        )
+                    movement_route = arrival_route
+            if require_reachable and kind == "character":
+                if travel_minutes:
+                    arrival_crew = []
+                    refreshed = journey_db(self, db, campaign_id, actor_id, movement_route, crew=arrival_crew)
+                    if refreshed != quote or (pace == "ship" and arrival_crew != crew):
+                        raise ActionContractError("ACTION_TRAVEL_ROUTE_CHANGED", stage="feasibility")
+                settle_db(self, db, campaign_id, actor_id, destination, selected)
+                navigation = arrive_db(self, db, campaign_id, actor_id, movement_route, selected["pace"])
             rev = self._next_revision(db, campaign_id)
-            self._insert_event(db, campaign_id, rev, "movement", reason, region=destination, actor_id=actor_id, payload={"kind": kind, "from": old_location, "to": destination})
-        return self.get_actor(campaign_id, kind, actor_id)
+            arrival_time = db.execute(
+                "SELECT world_time FROM campaigns WHERE id=?", (campaign_id,)
+            ).fetchone()["world_time"]
+            movement = self._move_actor_db(
+                db, campaign_id, kind, actor_id, destination, reason=reason,
+                revision=rev, world_time=arrival_time,
+                companion_path=movement_route.get("path") if movement_route else None,
+            )
+            if require_reachable and kind == "character" and "ship_operations" in selected:
+                from .ship_crew import settle_db as settle_ship_db
+                settle_ship_db(self, db, campaign_id, actor_id, movement, selected["ship_operations"], crew)
+        arrived = self.get_actor(campaign_id, kind, actor_id)
+        if require_reachable and kind == "character" and (pace or accepted_toll_gp or navigation):
+            arrived["journey"] = {**selected, "paid_toll_gp": quote["toll_gp"], "minutes": travel_minutes}
+            if navigation:
+                arrived["journey"]["navigation"] = navigation
+        return arrived
 
     def update_npc_state(self, campaign_id: str, npc_id: str, *, attitude_delta: int = 0, add_beliefs: Sequence[str] = (), remove_beliefs: Sequence[str] = (), add_goals: Sequence[str] = (), remove_goals: Sequence[str] = (), add_memory: Sequence[dict[str, Any] | str] = (), reason: str = "NPC state changed") -> dict[str, Any]:
         campaign_id, npc_id = self._clean_id(campaign_id), self._clean_id(npc_id)
@@ -2067,15 +2827,256 @@ class WorldEngine:
         normalized = (float(value) + float(radius_m)) / (2.0 * float(radius_m))
         return max(0, min(size - 1, int(round(normalized * (size - 1)))))
 
-    def start_combat(self, campaign_id: str, combat_id: str, location: str, participants: Sequence[dict[str, str]], *, grid_width: int = 20, grid_height: int = 20, positions: Sequence[dict[str, Any]] = (), terrain: Sequence[dict[str, Any]] = (), scene_id: str | None = None) -> dict[str, Any]:
+    @staticmethod
+    def _complete_abstract_combat_positions(
+        participant_keys: set[tuple[str, str]],
+        positions: Sequence[dict[str, Any]],
+        terrain: Sequence[dict[str, Any]],
+        *,
+        grid_width: int,
+        grid_height: int,
+    ) -> tuple[list[dict[str, Any]], int]:
+        """Fill only unstaged combatants with deterministic abstract staging.
+
+        This is a tactical fallback, not a projection back into world geography:
+        it deliberately uses no location coordinates.  Explicit positions and
+        scene-derived positions remain authoritative.  Missing participants are
+        placed in a stable centre-out order, skipping occupied and LOS-blocking
+        cells, so public combat has a usable grid without accepting player-supplied
+        tactical coordinates.
+        """
+        completed = [dict(position) for position in positions]
+        placed_keys: set[tuple[str, str]] = set()
+        occupied: set[tuple[int, int]] = set()
+        for position in completed:
+            key = (str(position.get("kind") or ""), str(position.get("id") or ""))
+            if key not in participant_keys:
+                continue
+            try:
+                x, y = int(position["x"]), int(position["y"])
+            except (KeyError, TypeError, ValueError):
+                continue
+            if 0 <= x < grid_width and 0 <= y < grid_height:
+                placed_keys.add(key)
+                occupied.add((x, y))
+
+        blocked: set[tuple[int, int]] = set()
+        for tile in terrain:
+            try:
+                x, y = int(tile["x"]), int(tile["y"])
+            except (KeyError, TypeError, ValueError):
+                continue
+            if (
+                bool(tile.get("blocks_los"))
+                and 0 <= x < grid_width
+                and 0 <= y < grid_height
+            ):
+                blocked.add((x, y))
+
+        center_x, center_y = grid_width // 2, grid_height // 2
+        cells = [
+            (x, y)
+            for y in range(grid_height)
+            for x in range(grid_width)
+            if (x, y) not in occupied and (x, y) not in blocked
+        ]
+        cells.sort(
+            key=lambda cell: (
+                max(abs(cell[0] - center_x), abs(cell[1] - center_y)),
+                abs(cell[0] - center_x) + abs(cell[1] - center_y),
+                cell[1],
+                cell[0],
+            )
+        )
+        missing = sorted(participant_keys - placed_keys)
+        if len(cells) < len(missing):
+            raise ValueError("combat grid has no unblocked cells for every participant")
+        for key, (x, y) in zip(missing, cells):
+            completed.append({"kind": key[0], "id": key[1], "x": x, "y": y, "cover": "none"})
+        return completed, len(missing)
+
+    def repair_missing_combat_positions(self, campaign_id: str, combat_id: str) -> dict[str, Any]:
+        """Safely stage a legacy active combat only when it has no positions.
+
+        Deployment may call this for pre-existing public combats created before
+        server-owned fallback staging existed.  Partial/explicit staging is never
+        rewritten, and the repair uses the same abstract, non-geographic policy
+        as new public combat starts.
+        """
+        campaign_id, combat_id = self._clean_id(campaign_id), self._clean_id(combat_id)
+        with self._write_db() as db:
+            combat = self._get_combat_db(db, campaign_id, combat_id)
+            if combat["status"] != "active":
+                return {"campaign_id": campaign_id, "combat_id": combat_id, "status": "unchanged", "reason": "combat_not_active"}
+            present = db.execute(
+                "SELECT COUNT(*) AS n FROM combat_positions WHERE campaign_id=? AND combat_id=?",
+                (campaign_id, combat_id),
+            ).fetchone()["n"]
+            if int(present):
+                return {"campaign_id": campaign_id, "combat_id": combat_id, "status": "unchanged", "reason": "positions_present"}
+            terrain = [
+                dict(row)
+                for row in db.execute(
+                    "SELECT x,y,blocks_los FROM combat_terrain WHERE campaign_id=? AND combat_id=?",
+                    (campaign_id, combat_id),
+                ).fetchall()
+            ]
+            participants = {
+                (str(item.get("kind") or ""), str(item.get("id") or ""))
+                for item in combat["participants"]
+                if isinstance(item, dict)
+            }
+            positions, filled = self._complete_abstract_combat_positions(
+                participants,
+                (),
+                terrain,
+                grid_width=int(combat["grid_width"]),
+                grid_height=int(combat["grid_height"]),
+            )
+            for position in positions:
+                db.execute(
+                    """INSERT INTO combat_positions(campaign_id,combat_id,actor_kind,actor_id,x,y,cover)
+                       VALUES(?,?,?,?,?,?,?)""",
+                    (campaign_id, combat_id, position["kind"], position["id"], position["x"], position["y"], position["cover"]),
+                )
+            revision = self._next_revision(db, campaign_id)
+            self._insert_event(
+                db, campaign_id, revision, "combat_positions_repaired",
+                f"Abstract tactical staging repaired for combat {combat_id}",
+                region=combat["location"],
+                payload={"combat_id": combat_id, "positions": filled, "staging": "abstract_tactical_fallback", "canonical_world_geometry": False},
+            )
+        return {"campaign_id": campaign_id, "combat_id": combat_id, "status": "repaired", "positions": filled, "staging": "abstract_tactical_fallback", "canonical_world_geometry": False}
+
+    @staticmethod
+    def _public_combat_unavailable() -> None:
+        """Collapse all public combat authority failures to one safe outcome."""
+
+        raise ActionContractError(
+            "ACTION_REFERENCE_NOT_AVAILABLE", stage="availability"
+        )
+
+    def _require_public_combat_authority_db(
+        self,
+        db: sqlite3.Connection,
+        campaign_id: str,
+        controlled_actor_id: str | None,
+        *,
+        location: str,
+        participants: Sequence[dict[str, str]] | None = None,
+        combat: dict[str, Any] | None = None,
+    ) -> None:
+        """Authorize a player combat transition inside its write transaction.
+
+        This deliberately relies only on supported authoritative facts:
+        campaign-local locations, actor records, combat participants, and a
+        bound active save when one exists.  Actor records have no public
+        visibility field, so this method must not invent one from private
+        notes, beliefs, or affiliations.
+        """
+
+        try:
+            actor_id = self._clean_id(controlled_actor_id or "")
+            location_id = self._clean_id(location)
+            if not db.execute(
+                "SELECT 1 FROM locations WHERE campaign_id=? AND id=?",
+                (campaign_id, location_id),
+            ).fetchone():
+                self._public_combat_unavailable()
+
+            # Old campaigns have no save-slot principal.  Once a campaign has
+            # an active slot, public combat is bound to its selected character.
+            slot = db.execute(
+                """SELECT active_character_id FROM save_slots
+                   WHERE campaign_id=? AND status='active'""",
+                (campaign_id,),
+            ).fetchone()
+            if slot is not None and str(slot["active_character_id"] or "") != actor_id:
+                self._public_combat_unavailable()
+
+            actor = self._get_actor_db(db, campaign_id, "character", actor_id)
+            if str(actor.get("location") or "") != location_id:
+                self._public_combat_unavailable()
+
+            if participants is not None:
+                if not 2 <= len(participants) <= 9:
+                    self._public_combat_unavailable()
+                actor_present = False
+                seen = set()
+                for participant in participants:
+                    if not isinstance(participant, dict):
+                        self._public_combat_unavailable()
+                    kind = str(participant.get("kind") or "")
+                    participant_id = self._clean_id(participant.get("id") or "")
+                    if kind not in {"character", "npc"} or (kind == "character" and participant_id != actor_id):
+                        self._public_combat_unavailable()
+                    if (kind, participant_id) in seen:
+                        self._public_combat_unavailable()
+                    seen.add((kind, participant_id))
+                    if kind == "npc" and db.execute(
+                        """SELECT 1 FROM player_companion_contracts
+                           WHERE campaign_id=? AND character_id=? AND npc_id=?
+                             AND status IN ('active','paused')""",
+                        (campaign_id, actor_id, participant_id),
+                    ).fetchone():
+                        # Only the server adds companions and assigns their side.
+                        self._public_combat_unavailable()
+                    row = self._get_actor_db(
+                        db, campaign_id, kind, participant_id
+                    )
+                    if str(row.get("location") or "") != location_id:
+                        self._public_combat_unavailable()
+                    actor_present = actor_present or (
+                        kind == "character" and participant_id == actor_id
+                    )
+                if not actor_present:
+                    self._public_combat_unavailable()
+
+            if combat is not None and not any(
+                item.get("kind") == "character" and item.get("id") == actor_id
+                for item in combat.get("participants", [])
+                if isinstance(item, dict)
+            ):
+                self._public_combat_unavailable()
+        except ActionContractError:
+            raise
+        except (KeyError, TypeError, ValueError):
+            self._public_combat_unavailable()
+
+    def start_combat(self, campaign_id: str, combat_id: str, location: str, participants: Sequence[dict[str, str]], *, grid_width: int = 20, grid_height: int = 20, positions: Sequence[dict[str, Any]] = (), terrain: Sequence[dict[str, Any]] = (), scene_id: str | None = None, require_player_authority: bool = False, controlled_actor_id: str | None = None) -> dict[str, Any]:
         campaign_id, combat_id = self._clean_id(campaign_id), self._clean_id(combat_id)
         if len(participants) < 2 or len(participants) > 50:
             raise ValueError("combat requires 2..50 participants")
         grid_width,grid_height=int(grid_width),int(grid_height)
         if not (5 <= grid_width <= 100 and 5 <= grid_height <= 100):
             raise ValueError("combat grid dimensions must be 5..100")
+        companion_join = None
         now=self._now()
         with self._write_db() as db:
+            if require_player_authority:
+                # Public starts create a new combat identity. Recheck the id
+                # under the same write lock as the eventual INSERT so a combat
+                # created after PBEM preflight cannot be discovered or
+                # overwritten by the trusted-path UPSERT below. Router
+                # idempotency replays duplicate requests before provider entry.
+                if db.execute(
+                    "SELECT 1 FROM combats WHERE campaign_id=? AND id=?",
+                    (campaign_id, combat_id),
+                ).fetchone():
+                    self._public_combat_unavailable()
+                self._require_public_combat_authority_db(
+                    db,
+                    campaign_id,
+                    controlled_actor_id,
+                    location=location,
+                    participants=participants,
+                )
+                from .player_companions import PlayerCompanionKernel
+
+                companion_join = PlayerCompanionKernel(self).augment_public_combat_participants_db(
+                    db, campaign_id, str(controlled_actor_id or ""), location, participants,
+                )
+                participants = companion_join["participants"]
             normalized=[]; initiative=[]
             participant_keys=set()
             for p in participants:
@@ -2084,7 +3085,12 @@ class WorldEngine:
                     raise ValueError(f"combat participant must be alive: {kind}/{actor_id}")
                 dex_mod=int(actor.get("abilities",{}).get("dex",0)) if kind=="character" else int(actor.get("stats",{}).get("dex_mod",0))
                 roll=self._roll_dice_db(db,campaign_id,"1d20",f"initiative:{combat_id}:{kind}:{actor_id}"); total=roll.total+dex_mod
-                normalized.append({"kind":kind,"id":actor_id,"name":actor["name"]})
+                entry = {"kind":kind,"id":actor_id,"name":actor["name"]}
+                if require_player_authority:
+                    entry["public_side"] = p["public_side"]
+                    if p.get("companion_contract_id"):
+                        entry["companion_contract_id"] = p["companion_contract_id"]
+                normalized.append(entry)
                 initiative.append({"kind":kind,"id":actor_id,"name":actor["name"],"natural":roll.total,"modifier":dex_mod,"total":total})
                 participant_keys.add((kind,actor_id))
             initiative.sort(key=lambda x:(-x["total"],-x["modifier"],x["id"]))
@@ -2098,16 +3104,31 @@ class WorldEngine:
                 scene_row=db.execute("SELECT * FROM scenes WHERE campaign_id=? AND id=? AND status='active'",(campaign_id,scene_id)).fetchone()
             else:
                 scene_row=db.execute("SELECT * FROM scenes WHERE campaign_id=? AND location_id=? AND status='active' ORDER BY updated_at DESC LIMIT 1",(campaign_id,location)).fetchone()
-            if scene_row and not local_positions:
+            staged_keys = {
+                (str(position.get("kind") or ""), str(position.get("id") or ""))
+                for position in local_positions
+                if isinstance(position, Mapping)
+            }
+            if scene_row and staged_keys != participant_keys:
                 radius=float(scene_row["radius_m"])
                 for r in db.execute("SELECT * FROM scene_entities WHERE campaign_id=? AND scene_id=? ORDER BY actor_kind,actor_id",(campaign_id,scene_row["id"])).fetchall():
-                    if (r["actor_kind"],r["actor_id"]) in participant_keys:
+                    key = (str(r["actor_kind"]), str(r["actor_id"]))
+                    if key in participant_keys and key not in staged_keys:
                         local_positions.append({"kind":r["actor_kind"],"id":r["actor_id"],"x":self._scene_coord_to_grid(float(r["x"]),radius,grid_width),"y":self._scene_coord_to_grid(float(r["y"]),radius,grid_height),"cover":"none"})
+                        staged_keys.add(key)
             if scene_row and not local_terrain:
                 radius=float(scene_row["radius_m"])
                 for r in db.execute("SELECT * FROM scene_features WHERE campaign_id=? AND scene_id=? ORDER BY id",(campaign_id,scene_row["id"])).fetchall():
                     local_terrain.append({"x":self._scene_coord_to_grid(float(r["x"]),radius,grid_width),"y":self._scene_coord_to_grid(float(r["y"]),radius,grid_height),"kind":r["kind"],"blocks_los":bool(r["blocks_los"]),"difficult":bool(r["difficult"]),"hazard":self._loads(r["state_json"])})
                 db.execute("UPDATE scenes SET scene_type='combat',updated_at=? WHERE campaign_id=? AND id=?",(now,campaign_id,scene_row["id"]))
+
+            local_positions, fallback_positions = self._complete_abstract_combat_positions(
+                participant_keys,
+                local_positions,
+                local_terrain,
+                grid_width=grid_width,
+                grid_height=grid_height,
+            )
 
             db.execute(
                 """INSERT INTO combats(campaign_id,id,status,location,round,turn_index,grid_width,grid_height,participants_json,initiative_json,created_at,updated_at)
@@ -2132,59 +3153,212 @@ class WorldEngine:
                     raise ValueError("invalid combat terrain coordinate")
                 db.execute("INSERT OR REPLACE INTO combat_terrain(campaign_id,combat_id,x,y,kind,blocks_los,difficult,hazard_json) VALUES(?,?,?,?,?,?,?,?)",(campaign_id,combat_id,x,y,str(tile.get("kind","open"))[:80],int(bool(tile.get("blocks_los",False))),int(bool(tile.get("difficult",False))),self._dumps(tile.get("hazard") or {})))
             rev=self._next_revision(db,campaign_id)
-            self._insert_event(db,campaign_id,rev,"combat_start",f"Combat started: {combat_id}",region=location,payload={"combat_id":combat_id,"initiative":initiative,"grid":{"width":grid_width,"height":grid_height},"positions":len(local_positions),"terrain_tiles":len(local_terrain),"source_scene_id":scene_row["id"] if scene_row else None})
+            self._insert_event(db,campaign_id,rev,"combat_start",f"Combat started: {combat_id}",region=location,payload={"combat_id":combat_id,"initiative":initiative,"grid":{"width":grid_width,"height":grid_height},"positions":len(local_positions),"terrain_tiles":len(local_terrain),"source_scene_id":scene_row["id"] if scene_row else None,"staging":{"source":"abstract_tactical_fallback","positions":fallback_positions,"canonical_world_geometry":False} if fallback_positions else None})
             RulesKernel(self).initialize_combat_db(db,campaign_id,combat_id,initiative,1)
-        return self.get_combat(campaign_id,combat_id)
+        result = self.get_combat(campaign_id,combat_id)
+        if companion_join is not None:
+            result["companion_join"] = {
+                "joined": companion_join["joined_companions"],
+                "skipped": companion_join["skipped_companions"],
+            }
+        return result
 
     def get_combat(self, campaign_id: str, combat_id: str) -> dict[str, Any]:
         with self._db() as db:
             return self._get_combat_db(db, campaign_id, combat_id)
 
-    def next_turn(self, campaign_id: str, combat_id: str) -> dict[str, Any]:
+    def _public_combat_terminal_db(self, db, campaign_id, combat, party) -> bool:
+        """Read committed sides and current outcomes, never grant a victory."""
+        character_id = str(party["character_id"])
+        character = self._get_actor_db(db, campaign_id, "character", character_id)
+        if str(character.get("status") or "alive") == "dead":
+            return True
+        if int(character.get("hp", 0)) <= 0 and bool(
+            RulesKernel(self)._profile_db(db, campaign_id, "character", character_id).get("stable")
+        ):
+            return True
+        for opponent in party["opponents"]:
+            row = db.execute(
+                "SELECT status,hp,location FROM npcs WHERE campaign_id=? AND id=?",
+                (campaign_id, opponent["id"]),
+            ).fetchone()
+            if row is not None and row["status"] == "alive" and int(row["hp"]) > 0 and str(row["location"] or "") == str(combat["location"]):
+                return False
+        return True
+
+    def next_turn(self, campaign_id: str, combat_id: str, *, require_player_authority: bool = False, controlled_actor_id: str | None = None) -> dict[str, Any]:
         campaign_id, combat_id = self._clean_id(campaign_id), self._clean_id(combat_id)
-        automatic_death_save = None
+        automatic_death_saves = []
+        npc_response = None
+        npc_responses = []
+        terminal = False
         with self._write_db() as db:
-            combat = self._get_combat_db(db, campaign_id, combat_id)
+            if require_player_authority:
+                try:
+                    combat = self._get_combat_db(db, campaign_id, combat_id)
+                except (KeyError, TypeError, ValueError):
+                    self._public_combat_unavailable()
+                self._require_public_combat_authority_db(
+                    db,
+                    campaign_id,
+                    controlled_actor_id,
+                    location=str(combat["location"]),
+                    combat=combat,
+                )
+            else:
+                combat = self._get_combat_db(db, campaign_id, combat_id)
             if combat["status"] != "active":
                 raise ValueError("combat is not active")
             count = len(combat["initiative"])
             if count == 0:
                 raise ValueError("combat has no initiative")
-            old_turn=combat["initiative"][int(combat["turn_index"])]
             rules = RulesKernel(self)
-            rules.end_turn_db(db,campaign_id,combat_id,old_turn["kind"],old_turn["id"],int(combat["round"]))
-            idx = int(combat["turn_index"]) + 1
-            round_num = int(combat["round"])
-            if idx >= count:
-                idx = 0
-                round_num += 1
-            db.execute("UPDATE combats SET turn_index=?,round=?,updated_at=? WHERE campaign_id=? AND id=?", (idx, round_num, self._now(), campaign_id, combat_id))
-            new_turn=combat["initiative"][idx]
-            rules.reset_turn_state_db(db,campaign_id,combat_id,new_turn["kind"],new_turn["id"],round_num)
-            rev = self._next_revision(db, campaign_id)
-            self._insert_event(db, campaign_id, rev, "combat_turn", f"Combat {combat_id}: round {round_num}, turn {idx+1}", region=combat["location"], payload={"combat_id": combat_id, "round": round_num, "turn_index": idx})
+            def advance_one(current: dict[str, Any]) -> dict[str, Any]:
+                old_turn = current["initiative"][int(current["turn_index"])]
+                rules.end_turn_db(db,campaign_id,combat_id,old_turn["kind"],old_turn["id"],int(current["round"]))
+                idx = int(current["turn_index"]) + 1
+                round_num = int(current["round"])
+                if idx >= count:
+                    idx = 0
+                    round_num += 1
+                db.execute("UPDATE combats SET turn_index=?,round=?,updated_at=? WHERE campaign_id=? AND id=?", (idx, round_num, self._now(), campaign_id, combat_id))
+                new_turn=current["initiative"][idx]
+                rules.reset_turn_state_db(db,campaign_id,combat_id,new_turn["kind"],new_turn["id"],round_num)
+                rev = self._next_revision(db, campaign_id)
+                self._insert_event(db, campaign_id, rev, "combat_turn", f"Combat {combat_id}: round {round_num}, turn {idx+1}", region=current["location"], payload={"combat_id": combat_id, "round": round_num, "turn_index": idx})
+                if str(new_turn.get("kind")) == "character":
+                    actor = self._get_actor_db(db,campaign_id,"character",str(new_turn["id"]))
+                    if rules._character_awaits_death_save_db(db, campaign_id, actor):
+                        automatic_death_saves.append(rules._death_save_db(db,campaign_id,"character",str(new_turn["id"])))
+                return self._get_combat_db(db, campaign_id, combat_id)
 
-            # Mandatory player-character death saves are resolved by the backend
-            # when the dying character's turn becomes active. This cannot depend
-            # on the GPT/API caller remembering to invoke a separate operation.
-            if str(new_turn.get("kind")) == "character":
-                actor = self._get_actor_db(db,campaign_id,"character",str(new_turn["id"]))
-                if int(actor.get("hp", 0)) <= 0 and str(actor.get("status", "alive")) != "dead":
-                    profile = rules._profile_db(db,campaign_id,"character",str(new_turn["id"]))
-                    if not bool(profile.get("stable")):
-                        automatic_death_save = rules._death_save_db(
-                            db,campaign_id,"character",str(new_turn["id"])
-                        )
+            if require_player_authority:
+                from .npc_combat import NpcCombatKernel, PUBLIC_PARTY_SKIP_REASONS
+                from .player_companions import PlayerCompanionKernel
+
+                npc_kernel = NpcCombatKernel(self)
+                party = PlayerCompanionKernel(self).public_combat_party_db(
+                    db, campaign_id, str(controlled_actor_id or ""), combat,
+                )
+                current = combat
+                terminal = self._public_combat_terminal_db(db, campaign_id, current, party)
+                current_turn = current.get("current_turn") or {}
+                if not terminal and (current_turn.get("kind"), current_turn.get("id")) == ("character", controlled_actor_id):
+                    current = advance_one(current)
+                for _ in range(min(count, 13)):
+                    terminal = self._public_combat_terminal_db(db, campaign_id, current, party)
+                    current_turn = current.get("current_turn") or {}
+                    if terminal or (current_turn.get("kind"), current_turn.get("id")) == ("character", controlled_actor_id):
+                        break
+                    if current_turn.get("kind") != "npc":
+                        raise ActionContractError("PUBLIC_NPC_RESPONSE_NOT_CURRENT_TURN", stage="feasibility")
+                    response = npc_kernel.resolve_public_party_response_db(
+                        db, campaign_id, current, str(controlled_actor_id or ""), party,
+                    )
+                    if response.get("status") not in {"responded", "skipped"}:
+                        # Roll back the whole transition on unsupported mechanics;
+                        # a caller cannot deliberately turn missing AI into a pass.
+                        raise ActionContractError("PUBLIC_NPC_RESPONSE_UNSUPPORTED", stage="feasibility")
+                    if response.get("status") == "skipped" and response.get("reason") not in PUBLIC_PARTY_SKIP_REASONS:
+                        raise ActionContractError("PUBLIC_NPC_RESPONSE_UNSUPPORTED", stage="feasibility")
+                    npc_responses.append(response)
+                    if response.get("status") == "responded":
+                        npc_response = response
+                    terminal = self._public_combat_terminal_db(db, campaign_id, current, party)
+                    if terminal:
+                        break
+                    current = advance_one(current)
+                if not terminal:
+                    turn = current.get("current_turn") or {}
+                    if (turn.get("kind"), turn.get("id")) != ("character", controlled_actor_id):
+                        raise ActionContractError("PUBLIC_COMBAT_TURN_BOUND_EXCEEDED", stage="feasibility")
+            else:
+                advance_one(combat)
         result = self.get_combat(campaign_id, combat_id)
-        if automatic_death_save is not None:
+        if require_player_authority:
+            result["npc_responses"] = npc_responses
+            result["terminal"] = terminal
+        if automatic_death_saves or npc_response is not None:
             result = dict(result)
-            result["automatic_death_save"] = automatic_death_save
+            if automatic_death_saves:
+                result["automatic_death_save"] = automatic_death_saves[-1]
+            if npc_response is not None:
+                result["npc_response"] = npc_response
         return result
 
-    def end_combat(self, campaign_id: str, combat_id: str, reason: str = "combat ended") -> dict[str, Any]:
+    def _public_withdraw_available_db(self, db, campaign_id, combat, party, character_id):
+        current = combat.get("current_turn") or {}
+        positions = {
+            (str(item.get("actor_kind")), str(item.get("actor_id"))): item
+            for item in combat.get("positions", [])
+            if isinstance(item, dict)
+        }
+        actor_pos = positions.get(("character", character_id))
+        at_boundary = bool(actor_pos) and (
+            int(actor_pos["x"]) in {0, int(combat["grid_width"]) - 1}
+            or int(actor_pos["y"]) in {0, int(combat["grid_height"]) - 1}
+        )
+        adjacent = False
+        for opponent in party["opponents"]:
+            opponent_pos = positions.get(("npc", str(opponent["id"])))
+            row = db.execute(
+                "SELECT status,hp,location FROM npcs WHERE campaign_id=? AND id=?",
+                (campaign_id, opponent["id"]),
+            ).fetchone()
+            if row is None or row["status"] != "alive" or int(row["hp"]) <= 0 or str(row["location"] or "") != str(combat["location"]):
+                continue
+            if not opponent_pos:
+                # Unknown capable enemy position cannot authorize escape.
+                adjacent = True
+                break
+            if actor_pos and max(
+                abs(int(actor_pos["x"]) - int(opponent_pos["x"])),
+                abs(int(actor_pos["y"]) - int(opponent_pos["y"])),
+            ) <= 1:
+                adjacent = True
+                break
+        if (
+            (current.get("kind"), current.get("id")) != ("character", character_id)
+            or not at_boundary
+            or adjacent
+        ):
+            return False
+        return True
+
+    def end_combat(self, campaign_id: str, combat_id: str, reason: str = "combat ended", *, require_player_authority: bool = False, controlled_actor_id: str | None = None, disposition: str = "resolved") -> dict[str, Any]:
         campaign_id, combat_id = self._clean_id(campaign_id), self._clean_id(combat_id)
         with self._write_db() as db:
-            combat = self._get_combat_db(db, campaign_id, combat_id)
+            if require_player_authority:
+                try:
+                    combat = self._get_combat_db(db, campaign_id, combat_id)
+                except (KeyError, TypeError, ValueError):
+                    self._public_combat_unavailable()
+                self._require_public_combat_authority_db(
+                    db,
+                    campaign_id,
+                    controlled_actor_id,
+                    location=str(combat["location"]),
+                    combat=combat,
+                )
+                from .player_companions import PlayerCompanionKernel
+
+                party = PlayerCompanionKernel(self).public_combat_party_db(
+                    db, campaign_id, str(controlled_actor_id or ""), combat,
+                )
+                if combat.get("status") != "active":
+                    raise ActionContractError("PUBLIC_COMBAT_NOT_ACTIVE", stage="feasibility")
+                character_id = str(party["character_id"])
+                terminal = self._public_combat_terminal_db(db, campaign_id, combat, party)
+                if disposition == "resolved":
+                    if not terminal:
+                        raise ActionContractError("PUBLIC_COMBAT_NOT_TERMINAL", stage="feasibility")
+                elif disposition == "withdraw":
+                    if not self._public_withdraw_available_db(db, campaign_id, combat, party, character_id):
+                        raise ActionContractError("PUBLIC_COMBAT_WITHDRAW_NOT_AVAILABLE", stage="feasibility")
+                else:
+                    raise ActionContractError("PUBLIC_COMBAT_END_DISPOSITION_INVALID", stage="schema")
+            else:
+                combat = self._get_combat_db(db, campaign_id, combat_id)
             # Fold tactical end positions back into the active disposable scene, if
             # one exists.  The dense grid itself is then deleted.
             scene = db.execute("SELECT * FROM scenes WHERE campaign_id=? AND location_id=? AND status='active' ORDER BY updated_at DESC LIMIT 1", (campaign_id, combat["location"])).fetchone()
@@ -2210,6 +3384,15 @@ class WorldEngine:
         return self.get_combat(campaign_id, combat_id)
 
     # ---------- world progression / ledger ----------
+
+    def _apply_quest_terminal_obligations_db(
+        self, db, campaign_id, quest_transition_receipt, revision, when, emit,
+    ):
+        """Settle only registered institution missions in the quest transaction."""
+        return InstitutionKernel(self).settle_mission_terminal_db(
+            db, campaign_id, quest_transition_receipt,
+            revision=revision, when=when, emit=emit,
+        )
 
     def advance_world(self, campaign_id: str, minutes: int, reason: str = "elapsed time", weather: str | None = None, *, simulate: bool = True, season: str | None = None) -> dict[str, Any]:
         """Advance time, simulation, and absolute-time rules effects atomically."""
@@ -2238,6 +3421,32 @@ class WorldEngine:
             return result
 
     # ---------- simulation configuration (backend/admin; not exposed to GPT schema) ----------
+
+    def institution_interact(
+        self, campaign_id: str, action: str, actor_kind: str, actor_id: str,
+        params: dict[str, Any],
+    ) -> dict[str, Any]:
+        """Player-safe offers and explicit participation; no authoring authority."""
+        return PublicInstitutionKernel(self).interact(
+            campaign_id, action, actor_kind, actor_id, params,
+        )
+
+    def advance_player_wait(
+        self, campaign_id: str, actor_kind: str, actor_id: str, minutes: int, *,
+        execution_key: str, activity_id: str | None = None,
+        reason: str = "elapsed time",
+    ) -> dict[str, Any]:
+        """Advance an explicitly requested character wait in one transaction."""
+        if actor_kind != "character":
+            raise ValueError("player waits require actor_kind=character")
+        campaign_id = self._clean_id(campaign_id)
+        actor_id = self._clean_id(actor_id)
+        with self._write_db() as db:
+            result = ActivityKernel(self).advance_wait_db(
+                db, campaign_id, actor_kind, actor_id, minutes,
+                execution_key=execution_key, activity_id=activity_id, reason=reason,
+            )
+            return result
 
     def simulation_config(self, campaign_id: str = "default") -> dict[str, Any]:
         return SimulationKernel(self).get_config(campaign_id)
@@ -2271,6 +3480,11 @@ class WorldEngine:
 
     def get_inventory_items(self, campaign_id: str, owner_kind: str, owner_id: str) -> list[dict[str, Any]]:
         return SimulationKernel(self).get_inventory(campaign_id, owner_kind, owner_id)
+
+    def save_possession_storage(self, campaign_id: str, storage_id: str, **kwargs: Any) -> dict[str, Any]:
+        """Trusted setup hook for public possessions storage."""
+        from .player_possessions import PlayerPossessionKernel
+        return PlayerPossessionKernel(self).save_storage(campaign_id, storage_id, **kwargs)
 
     def get_market_prices(self, campaign_id: str, location_id: str) -> list[dict[str, Any]]:
         return SimulationKernel(self).market_prices(campaign_id, location_id)
@@ -2654,7 +3868,10 @@ class WorldEngine:
                 "accepted_output_id": row["accepted_output_id"],
             }
         )
-        return {
+        image_generation = self._presentation_image_projection_db(
+            db, campaign_id, packet_id
+        )
+        result = {
             "status": "accepted",
             "published": True,
             "accepted": True,
@@ -2675,6 +3892,115 @@ class WorldEngine:
             "narrative_evidence": evidence,
             "presentation": presentation_result,
         }
+        if image_generation is not None:
+            result["image_generation"] = image_generation
+        return result
+
+    @staticmethod
+    def _presentation_image_projection_db(
+        db: sqlite3.Connection, campaign_id: str, packet_id: str
+    ) -> dict[str, Any] | None:
+        """Return only recorded visual provenance, never an invented asset URL."""
+        row = db.execute(
+            """SELECT a.image_generation_id,a.actor_key,a.attached_at,
+                      g.trigger_type,g.scene_key,g.title,g.aspect_ratio,g.status,g.image_ref
+               FROM we43_presentation_image_associations AS a
+               JOIN image_generations AS g
+                 ON g.id=a.image_generation_id AND g.campaign_id=a.campaign_id
+               WHERE a.campaign_id=? AND a.packet_id=?""",
+            (campaign_id, packet_id),
+        ).fetchone()
+        if row is None:
+            return None
+        # image_ref is an opaque provider-supplied reference.  It is not a URL,
+        # pixel payload, or a claim that this process can render the image.
+        return {
+            "image_generation_id": int(row["image_generation_id"]),
+            "actor_key": str(row["actor_key"]),
+            "trigger_type": str(row["trigger_type"]),
+            "scene_key": str(row["scene_key"]),
+            "title": str(row["title"]),
+            "aspect_ratio": str(row["aspect_ratio"]),
+            "status": str(row["status"]),
+            "image_ref": row["image_ref"],
+            "attached_at": str(row["attached_at"]),
+        }
+
+    def _presentation_image_actor_key_db(
+        self, db: sqlite3.Connection, candidate: dict[str, Any], image_generation_id: int
+    ) -> str:
+        """Validate the image's exact packet/campaign/turn scope in this transaction."""
+        if isinstance(image_generation_id, bool) or image_generation_id < 1:
+            raise ValueError("PRESENTATION_IMAGE_ID_INVALID")
+        actor = db.execute(
+            """SELECT actor_key FROM we4_turn_records
+               WHERE campaign_id=? AND turn_id=?""",
+            (candidate["campaign_id"], candidate["turn_id"]),
+        ).fetchone()
+        actor_key = str(actor["actor_key"] or "") if actor is not None else ""
+        if not actor_key:
+            raise ValueError("PRESENTATION_IMAGE_ACTOR_SCOPE_UNAVAILABLE")
+        image = db.execute(
+            """SELECT campaign_id,scene_key FROM image_generations WHERE id=?""",
+            (image_generation_id,),
+        ).fetchone()
+        if image is None:
+            raise KeyError("IMAGE_GENERATION_NOT_FOUND")
+        if str(image["campaign_id"]) != candidate["campaign_id"]:
+            raise ValueError("PRESENTATION_IMAGE_CAMPAIGN_MISMATCH")
+        if not str(image["scene_key"]).startswith(f"turn:{candidate['turn_id']}:"):
+            raise ValueError("PRESENTATION_IMAGE_TURN_MISMATCH")
+        return actor_key
+
+    def _attach_presentation_image_db(
+        self,
+        db: sqlite3.Connection,
+        candidate: dict[str, Any],
+        candidate_digest: str,
+        image_generation_id: int,
+        *,
+        replayed: bool = True,
+    ) -> dict[str, Any]:
+        """Attach in the caller's transaction, so acceptance and attachment share fate."""
+        accepted = self._accepted_publication_result_db(
+            db, candidate["campaign_id"], candidate["packet_id"], candidate_digest,
+            replayed=replayed,
+        )
+        actor_key = self._presentation_image_actor_key_db(
+            db, candidate, image_generation_id
+        )
+        existing = db.execute(
+            """SELECT image_generation_id FROM we43_presentation_image_associations
+               WHERE campaign_id=? AND packet_id=?""",
+            (candidate["campaign_id"], candidate["packet_id"]),
+        ).fetchone()
+        if existing is not None:
+            if int(existing["image_generation_id"]) != image_generation_id:
+                raise ValueError("PRESENTATION_IMAGE_ALREADY_ATTACHED")
+            return accepted
+        db.execute(
+            """INSERT INTO we43_presentation_image_associations(
+                   campaign_id,packet_id,presentation_id,image_generation_id,actor_key,attached_at)
+               VALUES(?,?,?,?,?,?)""",
+            (
+                candidate["campaign_id"], candidate["packet_id"],
+                accepted["presentation_id"], image_generation_id, actor_key,
+                self._now(),
+            ),
+        )
+        return self._accepted_publication_result_db(
+            db, candidate["campaign_id"], candidate["packet_id"], candidate_digest,
+            replayed=replayed,
+        )
+
+    def _attach_presentation_image(
+        self, candidate: dict[str, Any], candidate_digest: str, image_generation_id: int
+    ) -> dict[str, Any]:
+        """Attach one already-recorded, same-turn image without republishing prose."""
+        with self._write_db() as db:
+            return self._attach_presentation_image_db(
+                db, candidate, candidate_digest, image_generation_id
+            )
 
     def _existing_publication_result_db(
         self,
@@ -2839,6 +4165,7 @@ class WorldEngine:
         attempt_id: str,
         acceptance_mode: str,
         attestation: dict[str, str] | None = None,
+        image_generation_id: int | None = None,
     ) -> dict[str, Any]:
         if (
             acceptance_mode not in {"deterministic", "semantic_attested"}
@@ -2868,10 +4195,22 @@ class WorldEngine:
                     db, candidate, candidate_digest
                 )
                 if existing_result is not None:
+                    if image_generation_id is not None:
+                        return self._attach_presentation_image_db(
+                            db, candidate, candidate_digest, image_generation_id
+                        )
                     return existing_result
                 packet, current_revision = self._publication_packet_binding_db(db, candidate)
                 if current_revision != candidate["authoritative_revision"]:
                     raise ValueError("STALE_PRESENTATION_REVISION")
+                # Validate the optional image before any acceptance write. The
+                # same transaction repeats attachment after acceptance, closing
+                # the validation/association race without accepting prose when
+                # the requested image is unavailable or out of scope.
+                if image_generation_id is not None:
+                    self._presentation_image_actor_key_db(
+                        db, candidate, image_generation_id
+                    )
 
                 attempt = db.execute(
                     """SELECT attempt_id,candidate_version,canonical_candidate_json,status
@@ -3029,19 +4368,33 @@ class WorldEngine:
                         self._now(),
                     ),
                 )
-                return self._accepted_publication_result_db(
+                accepted = self._accepted_publication_result_db(
                     db,
                     candidate["campaign_id"],
                     candidate["packet_id"],
                     candidate_digest,
                     replayed=False,
                 )
+                if image_generation_id is not None:
+                    return self._attach_presentation_image_db(
+                        db, candidate, candidate_digest, image_generation_id,
+                        replayed=False,
+                    )
+                return accepted
         except sqlite3.IntegrityError as exc:
             with self._db() as db:
                 result = self._existing_publication_result_db(
                     db, candidate, candidate_digest
                 )
             if result is not None:
+                if image_generation_id is not None:
+                    # A concurrent acceptance may win the packet decision.
+                    # Preserve this caller's optional association request on
+                    # the accepted replay, with the helper's own write
+                    # transaction and scope validation.
+                    return self._attach_presentation_image(
+                        candidate, candidate_digest, image_generation_id
+                    )
                 return result
             raise ValueError("PUBLICATION_TRANSACTION_CONFLICT") from exc
 
@@ -3311,12 +4664,15 @@ class WorldEngine:
             public_envelope = {
                 key: stored[key] for key in _PUBLICATION_ENVELOPE_KEYS
             }
-            return {
+            result = {
                 "campaign_id": clean_campaign_id,
                 "presentation": public_envelope,
                 "content_sha256": str(stored["content_sha256"]),
                 "accepted_at": str(row["accepted_at"]),
             }
+            if accepted.get("image_generation") is not None:
+                result["image_generation"] = accepted["image_generation"]
+            return result
 
     def publish_presentation(
         self,
@@ -3329,6 +4685,7 @@ class WorldEngine:
         turn_id: str,
         choices: Sequence[str] = (),
         presentation: dict[str, Any] | None = None,
+        image_generation_id: int | None = None,
         communicated_fact_ids: Sequence[str] = (),
         motifs_used: Sequence[str] = (),
         beat_realizations: Sequence[dict[str, Any]] = (),
@@ -3351,6 +4708,13 @@ class WorldEngine:
         candidate_digest = self._publication_candidate_digest(candidate)
         attempt_id = self._publication_attempt_id(candidate_digest)
 
+        def attach_if_requested(result: dict[str, Any]) -> dict[str, Any]:
+            if image_generation_id is None or result.get("status") != "accepted":
+                return result
+            return self._attach_presentation_image(
+                candidate, candidate_digest, image_generation_id
+            )
+
         with self._turn_lock:
             # Read-only authoritative/bounds checks and the acceptance replay
             # fence precede deterministic quality validation and all mutation.
@@ -3359,7 +4723,7 @@ class WorldEngine:
                     db, candidate, candidate_digest
                 )
                 if existing_result is not None:
-                    return existing_result
+                    return attach_if_requested(existing_result)
                 _packet, current_revision = self._publication_packet_binding_db(
                     db, candidate
                 )
@@ -3396,6 +4760,7 @@ class WorldEngine:
                 receipt,
                 attempt_id=attempt_id,
                 acceptance_mode="deterministic",
+                image_generation_id=image_generation_id,
             )
 
     # ---------- generalized world systems / sparse 3D spatial map (v3.9) ----------
@@ -3476,6 +4841,17 @@ class WorldEngine:
             payload: dict[str, Any] | None = None,
         ) -> int:
             assert revision is not None
+            operator_row = db.execute(
+                "SELECT metadata_json,bindings_json FROM mechanism_operators WHERE campaign_id=? AND id=?",
+                (campaign_id, operator_id),
+            ).fetchone()
+            if operator_row is None:
+                raise ValueError("mechanism event operator is missing")
+            event_policy = resolve_event_policy(
+                self._loads(operator_row["metadata_json"]),
+                self._loads(operator_row["bindings_json"]),
+                bindings,
+            )
             return self._insert_event(
                 db,
                 campaign_id,
@@ -3489,8 +4865,10 @@ class WorldEngine:
                     "operator_id": operator_id,
                     "execution_id": execution_id,
                     **dict(payload or {}),
+                    **({"perceivable": False} if event_policy else {}),
                 },
                 world_time_override=world_time,
+                **event_policy,
             )
 
         op = str(effect.get("op") or "")
@@ -3546,6 +4924,15 @@ class WorldEngine:
                 if after < -1e-9:
                     return failed("insufficient_inventory", "inventory quantity cannot become negative")
                 after = max(0.0, after)
+                from .equipment import EquipmentKernel
+                physical = EquipmentKernel(self).physical_item_balance_db(db, campaign_id, owner_kind, owner_id, item_id)
+                if after + 1e-9 < int(physical["bound_units"]) + float(physical.get("reserved_quantity", 0)):
+                    return failed("inventory_bound_to_equipment", "inventory units are committed to equipment")
+                from .item_constraints import ItemConstraintError, validate_inventory_quantity_db
+                try:
+                    after = float(validate_inventory_quantity_db(self, db, campaign_id, owner_kind, owner_id, item_id, after)["quantity"])
+                except ItemConstraintError as exc:
+                    return failed(exc.code, "authored item quantity or carrying constraint is not satisfied")
                 overlay[key] = after
                 if not applying:
                     return {"passed": True, "reason_code": "ok"}
@@ -3639,6 +5026,25 @@ class WorldEngine:
                 event("relationship_change", reason, actor_id=source_id, target_id=target_id, payload={"source_id": source_id, "target_id": target_id, "deltas": deltas, "after": after})
                 return {"applied": True, "result": {"source_id": source_id, "target_id": target_id, "after": after}}
 
+            if op in {"employment.reserve", "employment.work"}:
+                entity = bound(effect.get("binding"))
+                if not entity or entity.get("kind") != "npc":
+                    return failed("invalid_target", "employment requires an NPC binding")
+                npc_id = self._clean_id(str(entity.get("id") or ""))
+                job_id = self._clean_id(str(effect.get("job_id") or ""))
+                life = NpcLifeKernel(self)
+                if op == "employment.reserve":
+                    life._reserve_job_preflight_db(db, campaign_id, job_id, npc_id, world_time=world_time)
+                else:
+                    life._employment_preflight_db(db, campaign_id, job_id, npc_id, world_time)
+                if not applying:
+                    return {"passed": True, "reason_code": "ok"}
+                if op == "employment.reserve":
+                    result = life._reserve_job_db(db, campaign_id, job_id, npc_id, world_time=world_time)
+                else:
+                    result = life._settle_job_db(db, campaign_id, job_id, npc_id, revision, world_time, execution_id)
+                return {"applied": True, "result": result}
+
             if op == "actor.move":
                 ref = actor_ref("binding")
                 location_entity = bound(effect.get("location_binding"))
@@ -3656,11 +5062,12 @@ class WorldEngine:
                 overlay[f"actor_location:{kind}:{actor_id}"] = location_id
                 if not applying:
                     return {"passed": True, "reason_code": "ok"}
-                db.execute(f"UPDATE {table} SET location=?,updated_at=? WHERE campaign_id=? AND id=?", (location_id, self._now(), campaign_id, actor_id))
-                if kind == "npc":
-                    self._canonize_materialized_npc_db(db, campaign_id, actor_id, reason)
-                event("movement", reason, region=location_id, actor_id=actor_id, payload={"actor_kind": kind, "from": before, "to": location_id})
-                return {"applied": True, "result": {"actor_kind": kind, "actor_id": actor_id, "from": before, "to": location_id}}
+                result = self._move_actor_db(
+                    db, campaign_id, kind, actor_id, location_id, reason=reason,
+                    revision=revision, world_time=world_time,
+                    operator_id=operator_id, execution_id=execution_id,
+                )
+                return {"applied": True, "result": result}
 
             if op == "environment.apply":
                 target_entity = bound(effect.get("target_binding"))
@@ -3859,19 +5266,84 @@ class WorldEngine:
         """Trusted internal politics seam; it is not a public GPT Action."""
         return PoliticsKernel(self).dispatch(operation, campaign_id, payload)
 
+    def justice_dispatch(self, operation: str, campaign_id: str = "default", payload: dict[str, Any] | None = None) -> Any:
+        """Trusted lawful-case seam; public action routing deliberately does not expose it."""
+        return JusticeKernel(self).dispatch(operation, campaign_id, payload)
+
     def agency_dispatch(self, operation: str, campaign_id: str = "default", payload: dict[str, Any] | None = None) -> Any:
         return AgencyKernel(self).dispatch(operation, campaign_id, payload)
+
+    def item_policy_dispatch(self, operation: str, campaign_id: str = "default", payload: dict[str, Any] | None = None) -> Any:
+        """Trusted policy administration; never a player-side permission grant."""
+        from .item_policies import ItemPolicyKernel
+        return ItemPolicyKernel(self).dispatch(operation, campaign_id, payload or {})
+
+    def item_logistics_dispatch(self, operation: str, campaign_id: str = "default", payload: dict[str, Any] | None = None) -> Any:
+        from .item_logistics import ItemLogisticsKernel
+        return ItemLogisticsKernel(self).dispatch(operation, campaign_id, payload or {})
+
+    def equipment_dispatch(self, operation: str, campaign_id: str = "default", payload: dict[str, Any] | None = None) -> Any:
+        from .equipment import EquipmentKernel
+        return EquipmentKernel(self).dispatch(operation, campaign_id, payload or {})
+
+    def item_maintenance_policy_dispatch(self, operation: str, campaign_id: str = "default", payload: dict[str, Any] | None = None) -> Any:
+        """Trusted NPC maintenance preferences; no player impersonation surface."""
+        from .item_maintenance_policies import ItemMaintenancePolicyKernel
+        return ItemMaintenancePolicyKernel(self).dispatch(operation, campaign_id, payload or {})
 
     def quest_runtime_dispatch(self, operation: str, campaign_id: str = "default", payload: dict[str, Any] | None = None) -> Any:
         return QuestRuntimeKernel(self).dispatch(operation, campaign_id, payload)
 
     # ---------- deterministic tabletop-RPG rules kernel ----------
 
-    def rules_dispatch(self, operation: str, campaign_id: str = "default", payload: dict[str, Any] | None = None) -> Any:
-        return RulesKernel(self).dispatch(operation, campaign_id, payload)
+    def rules_dispatch(self, operation: str, campaign_id: str = "default", payload: dict[str, Any] | None = None, *, public_actor_kind: str | None = None, public_actor_id: str | None = None) -> Any:
+        if public_actor_kind is None and public_actor_id is None:
+            return RulesKernel(self).dispatch(operation, campaign_id, payload)
+        return RulesKernel(self).dispatch(operation, campaign_id, payload, public_actor_kind=public_actor_kind, public_actor_id=public_actor_id)
 
     def get_actor_rules(self, campaign_id: str, actor_kind: str, actor_id: str) -> dict[str, Any]:
         return RulesKernel(self).get_actor_rules(campaign_id, actor_kind, actor_id)
+
+    def _politics_project_progress_preflight_db(self, db, campaign_id, project, when):
+        if project["project_kind"] == "settlement.founding.v1":
+            from .civilization_expansion import CivilizationExpansionKernel
+            return CivilizationExpansionKernel(self).project_progress_preflight_db(
+                db, campaign_id, project, when
+            )
+        from .civilization_infrastructure import CivilizationInfrastructureKernel
+        result = CivilizationInfrastructureKernel(self).project_progress_preflight_db(
+            db, campaign_id, project, when
+        )
+        if result.get("handled"):
+            return result
+        from .construction import ConstructionKernel
+        return ConstructionKernel(self).project_progress_preflight_db(db, campaign_id, project, when)
+
+    def _politics_project_completion_db(self, db, campaign_id, project, revision, when):
+        if project["project_kind"] == "settlement.founding.v1":
+            from .civilization_expansion import CivilizationExpansionKernel
+            result = CivilizationExpansionKernel(self).complete_project_db(
+                db, campaign_id, project, revision, when
+            )
+            if result.get("handled") and not result.get("replayed"):
+                from .civilization_defaults import install_founded_civilization_db
+                install_founded_civilization_db(
+                    self, db, campaign_id, project, result["receipt"],
+                    revision=revision, when=when,
+                )
+            return result
+        from .civilization_infrastructure import CivilizationInfrastructureKernel
+        result = CivilizationInfrastructureKernel(self).complete_project_db(
+            db, campaign_id, project, revision, when
+        )
+        if result.get("handled"):
+            return result
+        from .construction import ConstructionKernel
+        return ConstructionKernel(self).complete_project_db(db, campaign_id, project, revision, when)
+
+    def _physical_tile_destroyed_db(self, db, campaign_id, tile, revision, *, world_time=None):
+        from .construction import ConstructionKernel
+        return ConstructionKernel(self).physical_tile_destroyed_db(db, campaign_id, tile, revision, world_time=world_time)
 
     # ---------- authoring-time content generation (model proposes, DB validates) ----------
 
@@ -3885,6 +5357,17 @@ class WorldEngine:
         anchor_location_id: str | None = None,
         profile: dict[str, Any] | None = None,
         spatial_spec: dict[str, Any] | None = None,
+        demographic_profile: dict[str, Any] | None = None,
+        employment_profile: dict[str, Any] | None = None,
+        civilization_profile: dict[str, Any] | None = None,
+        item_management_profile: dict[str, Any] | None = None,
+        survival_profile: dict[str, Any] | None = None,
+        creature_start: dict[str, Any] | None = None,
+        starter_farm_profile: dict[str, Any] | None = None,
+        wildlife_stock_profile: str | None = None,
+        starter_business_profile: dict[str, Any] | None = None,
+        institution_favor_profile: dict[str, Any] | None = None,
+        setting_spec: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """Generate a deterministic authoring payload without touching the database."""
         return ProceduralWorldGenerator().generate(
@@ -3895,6 +5378,17 @@ class WorldEngine:
             anchor_location_id=anchor_location_id,
             profile=profile,
             spatial_spec=spatial_spec,
+            demographic_profile=demographic_profile,
+            employment_profile=employment_profile,
+            civilization_profile=civilization_profile,
+            item_management_profile=item_management_profile,
+            survival_profile=survival_profile,
+            creature_start=creature_start,
+            starter_farm_profile=starter_farm_profile,
+            wildlife_stock_profile=wildlife_stock_profile,
+            starter_business_profile=starter_business_profile,
+            institution_favor_profile=institution_favor_profile,
+            setting_spec=setting_spec,
         )
 
     def stage_generated_world(
@@ -3910,6 +5404,17 @@ class WorldEngine:
         expected_revision: int | None = None,
         profile: dict[str, Any] | None = None,
         spatial_spec: dict[str, Any] | None = None,
+        demographic_profile: dict[str, Any] | None = None,
+        employment_profile: dict[str, Any] | None = None,
+        civilization_profile: dict[str, Any] | None = None,
+        item_management_profile: dict[str, Any] | None = None,
+        survival_profile: dict[str, Any] | None = None,
+        creature_start: dict[str, Any] | None = None,
+        starter_farm_profile: dict[str, Any] | None = None,
+        wildlife_stock_profile: str | None = None,
+        starter_business_profile: dict[str, Any] | None = None,
+        institution_favor_profile: dict[str, Any] | None = None,
+        setting_spec: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """Generate and stage only; validation, dry-run, and promotion stay explicit."""
         if mode == "expansion" and anchor_location_id is None:
@@ -3921,6 +5426,8 @@ class WorldEngine:
             if row is None:
                 raise ValueError("expansion generation requires an existing location anchor")
             anchor_location_id = str(row["id"])
+        if demographic_profile is None:
+            demographic_profile = PopulationKernel(self).generated_demographic_profile(campaign_id)
         generation = self.generate_world(
             seed,
             config,
@@ -3929,6 +5436,17 @@ class WorldEngine:
             anchor_location_id=anchor_location_id,
             profile=profile,
             spatial_spec=spatial_spec,
+            demographic_profile=demographic_profile,
+            employment_profile=employment_profile,
+            civilization_profile=civilization_profile,
+            item_management_profile=item_management_profile,
+            survival_profile=survival_profile,
+            creature_start=creature_start,
+            starter_farm_profile=starter_farm_profile,
+            wildlife_stock_profile=wildlife_stock_profile,
+            starter_business_profile=starter_business_profile,
+            institution_favor_profile=institution_favor_profile,
+            setting_spec=setting_spec,
         )
         batch = AuthoringKernel(self).stage_generated(
             campaign_id,
@@ -3944,11 +5462,14 @@ class WorldEngine:
     def author_validate(self, campaign_id: str, batch_id: str) -> dict[str, Any]:
         return AuthoringKernel(self).validate(campaign_id, batch_id)
 
-    def author_dry_run(self, campaign_id: str, batch_id: str, *, days: int = 365) -> dict[str, Any]:
-        return AuthoringKernel(self).dry_run(campaign_id, batch_id, days=days)
+    def author_dry_run(self, campaign_id: str, batch_id: str, *, days: int = 365, origin=...) -> dict[str, Any]:
+        return AuthoringKernel(self).dry_run(campaign_id, batch_id, days=days,
+                                             **({"origin": origin} if origin is not ... else {}))
 
-    def author_promote(self, campaign_id: str, batch_id: str) -> dict[str, Any]:
-        return AuthoringKernel(self).promote(campaign_id, batch_id)
+    def author_promote(self, campaign_id: str, batch_id: str, *, origin=None,
+                       require_origin_rehearsal: bool = False) -> dict[str, Any]:
+        return AuthoringKernel(self).promote(campaign_id, batch_id, origin=origin,
+                                             require_origin_rehearsal=require_origin_rehearsal)
 
     def author_materialization_brief(self, campaign_id: str, location_id: str) -> dict[str, Any]:
         return AuthoringKernel(self).materialization_brief(campaign_id, location_id)
@@ -4081,7 +5602,198 @@ class WorldEngine:
             out.append(data)
         return out
 
-    def get_world_context(self, campaign_id: str = "default", location: str | None = None, event_limit: int = 12, destination: str | None = None, entity_limit: int = 40) -> dict[str, Any]:
+    def _player_scene_projection_db(
+        self,
+        db: sqlite3.Connection,
+        campaign_id: str,
+        location_id: str | None,
+        agency_state: Sequence[dict[str, Any]],
+        *,
+        exit_matches=None,
+    ) -> dict[str, Any]:
+        """Return bounded, actor-keyed local presentation facts.
+
+        This is a read-only discovery surface. It projects only public Agency
+        affordances already quoted for each character, outbound links from the
+        character's authoritative current location, authored local services,
+        and services that carry an actual construction receipt. Aggregate
+        service gaps are deliberately not promoted into invented buildings.
+        """
+
+        projection: dict[str, Any] = {
+            "contract_version": "WE-PLAYER-SCENE-1.0",
+            "location_id": location_id,
+            "actor_scenes": [],
+            "exits": [],
+            "buildings": [],
+            "services": [],
+            "limits": {
+                "actors": 40,
+                "affordances_per_actor": 24,
+                "exits": 24,
+                "buildings": 24,
+                "services": 24,
+            },
+        }
+        if not location_id:
+            return projection
+
+        local_actor_snapshots = [
+            item
+            for item in agency_state[:40]
+            if isinstance(item.get("actor"), dict)
+            and item["actor"].get("kind") == "character"
+            and item["actor"].get("location") == location_id
+        ]
+        for snapshot in local_actor_snapshots:
+            actor = snapshot["actor"]
+            local_affordances = [
+                dict(item)
+                for item in snapshot.get("available_affordances", [])
+                if item.get("location_id") == location_id
+            ][:24]
+            projection["actor_scenes"].append(
+                {
+                    "actor": {
+                        "kind": "character",
+                        "id": actor.get("id"),
+                        "location": location_id,
+                    },
+                    "available_affordances": local_affordances,
+                }
+            )
+
+        if not local_actor_snapshots:
+            return projection
+
+        viewer_actor_id = str(local_actor_snapshots[0]["actor"].get("id") or "")
+        exit_rows = db.execute(
+            """SELECT ll.to_id,ll.travel_hours,ll.road_quality,ll.metadata_json,l.name,l.state_json
+               FROM location_links ll
+               JOIN locations l
+                 ON l.campaign_id=ll.campaign_id AND l.id=ll.to_id
+               WHERE ll.campaign_id=? AND ll.from_id=?
+               ORDER BY ll.travel_hours,ll.to_id""",
+            (campaign_id, location_id),
+        )
+        # Inaccessible links must not push visible destinations off the page.
+        accessible_exit_rows = []
+        for row in exit_rows:
+            if exit_matches and not exit_matches(row["to_id"], row["name"]):
+                continue
+            if (viewer_actor_id and public_road(self._loads(row["metadata_json"]))
+                    and public_location(self._loads(row["state_json"]))
+                    and self._actor_can_enter_location_db(
+                        db, campaign_id, "character", viewer_actor_id, str(row["to_id"]))):
+                accessible_exit_rows.append(row)
+                if len(accessible_exit_rows) == projection["limits"]["exits"]:
+                    break
+        projection["exits"] = [
+            {
+                "destination_id": str(row["to_id"]),
+                "destination_name": str(row["name"]),
+                "travel_hours": float(row["travel_hours"]),
+                "road_quality": str(row["road_quality"]),
+            }
+            for row in accessible_exit_rows
+        ]
+        for exit_item, row in zip(projection["exits"], accessible_exit_rows):
+            metadata = self._loads(row["metadata_json"] or "{}")
+            distance = metadata.get("distance_miles") if isinstance(metadata, dict) else None
+            if (isinstance(distance, (int, float)) and not isinstance(distance, bool)
+                    and math.isfinite(distance) and distance >= 0):
+                exit_item["distance_miles"] = float(distance)
+            # Do not infer distance from elapsed hours: resting and terrain
+            # make that conversion ambiguous. No raw route metadata is public.
+
+        service_rows = db.execute(
+            """SELECT id,kind,name,state_json FROM town_services
+               WHERE campaign_id=? AND location_id=? ORDER BY id""",
+            (campaign_id, location_id),
+        )
+        for row in service_rows:
+            try:
+                decoded_state = self._loads(row["state_json"] or "{}")
+            except (TypeError, ValueError):
+                continue
+            if (
+                not is_publicly_visible(decoded_state)
+                or not isinstance(decoded_state, dict)
+            ):
+                continue
+            state = decoded_state
+            if state.get("private") is True:
+                continue
+            if str(state.get("access") or "").strip().lower() == "private_owner":
+                owner_kind = str(state.get("owner_kind") or "")
+                owner_id = str(state.get("owner_id") or "")
+                if owner_kind != "character" or owner_id != viewer_actor_id:
+                    continue
+            if len(projection["services"]) >= 24:
+                break
+            available = state.get("active") is not False
+            service = {
+                "id": str(row["id"]),
+                "kind": str(row["kind"]),
+                "name": str(row["name"]),
+                "available": available,
+            }
+            projection["services"].append(service)
+            construction = state.get("construction")
+            if not isinstance(construction, dict):
+                continue
+            physical_tile = construction.get("physical_tile")
+            if not isinstance(physical_tile, dict) or not physical_tile.get("map_id"):
+                continue
+            projection["buildings"].append(
+                {
+                    **service,
+                    "authority": "constructed_service",
+                    "local_map_id": construction.get("local_map_id")
+                    or physical_tile.get("map_id"),
+                    "lot_id": construction.get("lot_id"),
+                    "status": "active" if available else "destroyed",
+                }
+            )
+        represented_service_ids = {
+            str(item["id"]) for item in projection["services"]
+        }
+        infrastructure = public_local_infrastructure_db(
+            self,
+            db,
+            campaign_id,
+            location_id,
+            service_limit=0,
+        )
+        for market in infrastructure["markets"]:
+            if len(projection["services"]) >= 24:
+                break
+            if str(market["id"]) in represented_service_ids:
+                continue
+            projection["services"].append(
+                {
+                    "id": str(market["id"]),
+                    "kind": "food_market",
+                    "name": str(market["name"]),
+                    "available": True,
+                    "authority": "public_economy_market",
+                }
+            )
+        from .scene_details import extend_scene_db
+        return extend_scene_db(self, db, campaign_id, location_id, projection)
+
+    def get_world_context(
+        self,
+        campaign_id: str = "default",
+        location: str | None = None,
+        event_limit: int = 12,
+        destination: str | None = None,
+        entity_limit: int = 40,
+        viewer_kind: str | None = None,
+        viewer_id: str | None = None,
+        *,
+        public_only: bool = False,
+    ) -> dict[str, Any]:
         """Return bounded authoritative context in a single SQLite connection.
 
         WORLD remains broad/abstract; an active SCENE carries at most 12 concrete
@@ -4137,7 +5849,12 @@ class WorldEngine:
                 else:
                     floor=progression_kernel.xp_threshold_for_level(int(char["level"]))
                     char["progression"]={"mode":"xp","xp":floor,"current_level":int(char["level"]),"eligible_level":int(char["level"]),"pending_level":None,"level_up_available":False,"xp_to_next_level":max(0,progression_kernel.XP_THRESHOLDS.get(int(char["level"])+1,floor)-floor),"class_id":None,"milestone_count":0}
-                char.update(self._actor_ledger_db(db,campaign_id,"character",char["id"]))
+                if public_only and (viewer_kind != "character" or viewer_id != char["id"]):
+                    # Local presence grants no access to another character's holdings.
+                    char.pop("inventory", None)
+                else:
+                    char.update(self._actor_ledger_db(db, campaign_id, "character", char["id"],
+                                                      public_only=public_only))
             factions=[self._decode_faction_row(r) for r in faction_rows]
             quests=[]
             for r in quest_rows:
@@ -4153,7 +5870,9 @@ class WorldEngine:
             for npc in npcs:
                 lr=db.execute("SELECT * FROM npc_lifecycle WHERE campaign_id=? AND npc_id=?",(campaign_id,npc["id"])).fetchone()
                 if lr:
-                    d=dict(lr); d["parents"]=self._loads(d.pop("parents_json")); d["mortality"]=self._loads(d.pop("mortality_json")); d["fertility"]=self._loads(d.pop("fertility_json")); d["alive"]=bool(d["alive"]); d["age"]=max(0,datetime.fromisoformat(campaign["world_time"]).year-int(d["birth_year"])); local_lifecycle.append(d)
+                    d=dict(lr); d["parents"]=self._loads(d.pop("parents_json")); d["mortality"]=self._loads(d.pop("mortality_json")); d["fertility"]=self._loads(d.pop("fertility_json")); d["alive"]=bool(d["alive"])
+                    d["age"], d["age_basis"] = age_at(int(d["birth_year"]), d.get("birth_date"), campaign["world_time"])
+                    local_lifecycle.append(d)
 
             social_rows=db.execute("SELECT * FROM relationship_events WHERE campaign_id=? ORDER BY id DESC LIMIT ?",(campaign_id,max(event_limit,20))).fetchall()
             local_ids={x["id"] for x in characters}|{x["id"] for x in npcs}
@@ -4174,11 +5893,117 @@ class WorldEngine:
                 d=dict(r); d["value"]=self._loads(d.pop("value_json")); d["key"]=d["state_key"]; world_state.append(d)
 
             graph_neighbors=[]
+            actor_scoped_graph = bool(
+                viewer_kind in {"character", "npc"} and viewer_id
+            )
+            actor_known_locations: set[str] | None = None
+            if actor_scoped_graph:
+                from .spatial import (
+                    _actor_known_location_ids_db,
+                    _actor_visible_scene_exit_ids_db,
+                )
+
+                viewer_actor = self._get_actor_db(
+                    db, campaign_id, viewer_kind, viewer_id
+                )
+                viewer_origin = str(viewer_actor["location"])
+                visible_scene_exits = (
+                    _actor_visible_scene_exit_ids_db(
+                        self,
+                        db,
+                        campaign_id,
+                        viewer_kind,
+                        viewer_id,
+                        location,
+                    )
+                    if location
+                    else set()
+                )
+                actor_known_locations = _actor_known_location_ids_db(
+                    db,
+                    campaign_id,
+                    viewer_id,
+                    viewer_origin,
+                    visible_location_ids=visible_scene_exits,
+                )
             if location:
                 for r in db.execute("SELECT * FROM location_links WHERE campaign_id=? AND from_id=? ORDER BY travel_hours,to_id",(campaign_id,location)).fetchall():
-                    d=dict(r); d["metadata"]=self._loads(d.pop("metadata_json")); graph_neighbors.append(d)
-            route=self._route_locations_db(db,campaign_id,location,destination) if location and destination else None
-            lod=self._lod_tiers_db(db,campaign_id,location) if location and location_row else []
+                    destination_id = str(r["to_id"])
+                    if actor_scoped_graph and (
+                        destination_id not in actor_known_locations
+                        or not public_road(self._loads(r["metadata_json"]))
+                        or not self._actor_can_enter_location_db(
+                            db,
+                            campaign_id,
+                            viewer_kind,
+                            viewer_id,
+                            destination_id,
+                        )
+                    ):
+                        continue
+                    if actor_scoped_graph:
+                        # Player context needs usable, actor-known topology,
+                        # not private link metadata, hidden roads, maintenance
+                        # timestamps, or campaign keys.
+                        d = {
+                            "from_id": str(r["from_id"]),
+                            "to_id": destination_id,
+                            "travel_hours": float(r["travel_hours"]),
+                            "road_quality": str(r["road_quality"]),
+                        }
+                    else:
+                        d=dict(r); d["metadata"]=self._loads(d.pop("metadata_json"))
+                    graph_neighbors.append(d)
+            route=(
+                self._route_locations_db(
+                    db,
+                    campaign_id,
+                    location,
+                    destination,
+                    actor_kind=(viewer_kind if viewer_kind in {"character", "npc"} else None),
+                    actor_id=(viewer_id if viewer_kind in {"character", "npc"} else None),
+                )
+                if location and destination
+                else None
+            )
+            if actor_scoped_graph and route is not None:
+                if destination not in actor_known_locations:
+                    route = None
+                elif route.get("reachable"):
+                    route = dict(route)
+                    route_path = [str(item) for item in route.get("path") or []]
+                    route_detail_complete = (
+                        len(route_path) <= 65
+                        and all(
+                            location_id in actor_known_locations
+                            for location_id in route_path
+                        )
+                    )
+                    route["path_complete"] = route_detail_complete
+                    if not route_detail_complete:
+                        route["path"] = (
+                            [location]
+                            if location == destination
+                            else [location, destination]
+                        )
+                        route["route_detail"] = "partially_undiscovered"
+            lod = self._lod_tiers_db(
+                db, campaign_id, location, actor_kind=viewer_kind if actor_scoped_graph else None,
+                actor_id=viewer_id if actor_scoped_graph else None,
+            ) if location and location_row else []
+            if actor_scoped_graph:
+                lod = [
+                    item
+                    for item in lod
+                    if str(item["location_id"]) in actor_known_locations
+                    and self._actor_can_enter_location_db(
+                        db,
+                        campaign_id,
+                        viewer_kind,
+                        viewer_id,
+                        str(item["location_id"]),
+                    )
+                ]
 
             market_prices=[]
             if location:
@@ -4246,10 +6071,29 @@ class WorldEngine:
             politics_state=PoliticsKernel(self).public_snapshot_db(
                 db,campaign_id,location_id=location
             )
-            agency_state=[
-                AgencyKernel(self).public_snapshot_db(db,campaign_id,"character",character["id"])
-                for character in characters
-            ]
+            if viewer_kind == "character" and viewer_id:
+                viewer_is_local = db.execute(
+                    """SELECT 1 FROM characters WHERE campaign_id=? AND id=?
+                       AND status='alive' AND location=?""",
+                    (campaign_id, viewer_id, location),
+                ).fetchone()
+                agency_state = (
+                    [
+                        AgencyKernel(self).public_snapshot_db(
+                            db, campaign_id, "character", viewer_id
+                        )
+                    ]
+                    if viewer_is_local
+                    else []
+                )
+            else:
+                agency_state=[
+                    AgencyKernel(self).public_snapshot_db(db,campaign_id,"character",character["id"])
+                    for character in characters
+                ]
+            player_scene=self._player_scene_projection_db(
+                db,campaign_id,location,agency_state
+            )
 
             tracking={
                 "locations_total":int(db.execute("SELECT COUNT(*) n FROM locations WHERE campaign_id=?",(campaign_id,)).fetchone()["n"]),
@@ -4263,8 +6107,19 @@ class WorldEngine:
 
         total_entities=char_total+npc_total
         returned_entities=len(characters)+len(npcs)
+        # `campaign.weather` is a global fallback, not actor-local scene weather.
+        # Do not expose it under the ambiguous `weather` key when a caller has
+        # requested a location-scoped playable context: the public environment
+        # projection below is authoritative there and orders location before world.
+        public_campaign = dict(campaign)
+        campaign_weather = public_campaign.pop("weather", None)
+        if location:
+            public_campaign["weather_authority"] = "environment.weather"
+        else:
+            public_campaign["world_weather_fallback"] = campaign_weather
+            public_campaign["weather_authority"] = "campaign.world_weather_fallback"
         return {
-            "campaign":campaign,
+            "campaign":public_campaign,
             "world_bible":world_bible,
             "open_content_gaps":content_gaps,
             "location":location,
@@ -4283,6 +6138,7 @@ class WorldEngine:
             "incidents":incident_state,
             "politics":politics_state,
             "agency":agency_state,
+            "player_scene":player_scene,
             "world_graph":{"neighbors":graph_neighbors,"route_to_destination":route,"lod_tiers":lod},
             "market_prices":market_prices,
             "characters":characters,
@@ -4493,18 +6349,69 @@ class WorldEngine:
                 actor = self._get_actor_db(db, campaign_id, kind, actor_id)
                 row = db.execute("SELECT profile_json FROM visual_profiles WHERE campaign_id=? AND entity_kind=? AND entity_id=?", (campaign_id, kind, actor_id)).fetchone()
                 profile = self._loads(row["profile_json"]) if row else {}
-                gear=[]
-                for ir in db.execute("SELECT item_id,qty,metadata_json FROM inventories WHERE campaign_id=? AND owner_kind=? AND owner_id=? AND qty>0 ORDER BY item_id LIMIT 24",(campaign_id,kind,actor_id)).fetchall():
-                    gear.append({"item_id":ir["item_id"],"qty":float(ir["qty"]),"metadata":self._loads(ir["metadata_json"])})
+                gear_by_id: dict[str, dict[str, Any]] = {}
+                bound_items = set()
+                for ir in db.execute(
+                    f"""SELECT i.item_id,i.metadata_json,d.name,
+                              (SELECT MAX(u.equipped) FROM equipment_units u
+                                WHERE u.campaign_id=i.campaign_id AND u.owner_kind=i.owner_kind
+                                  AND u.owner_id=i.owner_id AND u.item_id=i.item_id) AS worn
+                       FROM inventories i JOIN item_defs d
+                         ON d.campaign_id=i.campaign_id AND d.id=i.item_id
+                       WHERE i.campaign_id=? AND i.owner_kind=? AND i.owner_id=?
+                         AND {public_visibility_sql('d.metadata_json')}
+                         AND {public_visibility_sql('i.metadata_json')}
+                         AND i.qty>0 ORDER BY COALESCE(worn,0) DESC,i.item_id LIMIT 24""",
+                    (campaign_id,kind,actor_id),
+                ).fetchall():
+                    metadata=self._loads(ir["metadata_json"] or "{}")
+                    metadata=metadata if isinstance(metadata,dict) else {}
+                    item_id=str(ir["item_id"])
+                    # A physical unit supersedes legacy metadata, even after unequip.
+                    equipped = metadata.get("equipped") is True
+                    if ir["worn"] is not None:
+                        bound_items.add(item_id)
+                        equipped = bool(ir["worn"])
+                    gear_by_id[item_id]={
+                        "item_id":item_id,
+                        "name":str(ir["name"] or item_id),
+                        "equipped":equipped,
+                        "carried":metadata.get("carried") is True or equipped,
+                    }
                 if kind == "character":
                     for item in actor.get("inventory", [])[:24]:
-                        gear.append({"item_id":item,"qty":1} if isinstance(item,str) else dict(item))
+                        raw={"item_id":item,"name":item} if isinstance(item,str) else dict(item)
+                        item_id=str(raw.get("item_id") or raw.get("id") or raw.get("name") or "").strip()
+                        if not item_id or item_id in bound_items or not is_publicly_visible(raw):
+                            continue
+                        # A legacy inventory alias cannot reveal a hidden stack
+                        # or override the equipment state of a canonical item.
+                        stored = db.execute(
+                            "SELECT d.metadata_json AS definition,i.metadata_json AS stack "
+                            "FROM item_defs d LEFT JOIN inventories i ON i.campaign_id=d.campaign_id "
+                            "AND i.item_id=d.id AND i.owner_kind=? AND i.owner_id=? "
+                            "WHERE d.campaign_id=? AND d.id=?", (kind, actor_id, campaign_id, item_id)
+                        ).fetchone()
+                        if stored and (stored["stack"] is not None or not is_publicly_visible(
+                                self._loads(stored["definition"] or "{}"))):
+                            continue
+                        previous=gear_by_id.get(item_id,{})
+                        equipped=raw.get("equipped") is True or previous.get("equipped") is True
+                        carried=raw.get("carried") is True or equipped or previous.get("carried") is True
+                        gear_by_id[item_id]={
+                            "item_id":item_id,
+                            "name":str(raw.get("name") or previous.get("name") or item_id),
+                            "equipped":equipped,
+                            "carried":carried,
+                        }
+                # Bystanders' stowed possessions are not visible in a scene.
+                gear = sorted((item for item in gear_by_id.values() if kind != "npc" or item["equipped"]),
+                              key=lambda item: (not item["equipped"], item["item_id"]))[:24]
                 refrow=db.execute("SELECT image_ref,reference_prompt,visual_fingerprint_json,status FROM entity_visual_references WHERE campaign_id=? AND entity_kind=? AND entity_id=?",(campaign_id,kind,actor_id)).fetchone()
                 reference=None
                 if refrow:
                     reference={"image_ref":refrow["image_ref"],"reference_prompt":refrow["reference_prompt"],"visual_fingerprint":self._loads(refrow["visual_fingerprint_json"]),"status":refrow["status"]}
-                if profile or gear or reference:
-                    out.append({"kind":kind,"id":actor_id,"name":actor["name"],"profile":profile,"gear":gear,"reference":reference})
+                out.append({"kind":kind,"id":actor_id,"name":actor["name"],"profile":profile,"gear":gear,"reference":reference})
         return out
 
     def get_visual_reference(self, campaign_id: str, entity_kind: str, entity_id: str, *, missing_ok: bool = True) -> dict[str, Any]:
@@ -4672,6 +6579,26 @@ class WorldEngine:
         # stable dedupe preserving order
         return list(dict.fromkeys(hints))
 
+    def _image_visual_context_digest(
+        self, visual_context: dict[str, Any] | None
+    ) -> str | None:
+        """Fingerprint presentation-critical context, including legacy records."""
+        context = dict(visual_context or {})
+        if not context or context.get("visual_context_complete") is False:
+            return None
+        context.pop("visual_context_digest", None)
+        context.pop("visual_context_complete", None)
+        context.pop("supersedes_scene_key", None)
+        context.pop("source_revision", None)
+        context.pop("recent_image_titles", None)
+        campaign_time = context.pop("campaign_time", None)
+        if campaign_time:
+            context["time_of_day"] = self._time_of_day_label(str(campaign_time))
+        context.setdefault("engine_version_at_generation", _IMAGE_ENGINE_VERSION)
+        context.setdefault("schema_version_at_generation", self.SCHEMA_VERSION)
+        context.setdefault("visual_cue_version", _IMAGE_CUE_VERSION)
+        return hashlib.sha256(self._dumps(context).encode("utf-8")).hexdigest()
+
     def _get_image_generation(self, campaign_id: str, trigger_type: str, scene_key: str) -> dict[str, Any] | None:
         with self._db() as db:
             row = db.execute(
@@ -4726,12 +6653,38 @@ class WorldEngine:
         entity_kind: str | None = None,
         entity_id: str | None = None,
         set_as_primary_reference: bool = False,
+        observed_title: str | None = None,
+        observed_description: str | None = None,
+        content_validation_verified: bool = False,
     ) -> dict[str, Any]:
         campaign_id = self._clean_id(campaign_id)
         trigger_type = self._clean_id(trigger_type)
         scene_key = self._clean_id(scene_key)
         self._ensure_campaign_exists(campaign_id)
         now = self._now()
+        recorded_context = dict(visual_context or {})
+        # Generation provenance is engine-owned metadata.  A caller records the
+        # artifact, but cannot claim that it came from a different runtime or
+        # visual-cue contract.
+        recorded_context["engine_version_at_generation"] = _IMAGE_ENGINE_VERSION
+        recorded_context["schema_version_at_generation"] = self.SCHEMA_VERSION
+        recorded_context["visual_cue_version"] = _IMAGE_CUE_VERSION
+        recorded_context["visual_context_complete"] = bool(visual_context)
+        recorded_context["content_validation"] = (
+            {
+                "status": "subject_metadata_match",
+                "observed_title": str(observed_title or "")[:240],
+                "observed_description": str(observed_description or "")[:1200],
+                "cue_compliance_certified": False,
+                "scope": "native_result_title_and_description_only",
+            }
+            if content_validation_verified
+            else {
+                "status": "not_performed",
+                "reason": "image_pixels_not_submitted_to_world_engine",
+                "cue_compliance_certified": False,
+            }
+        )
         with self._write_db() as db:
             campaign_row = db.execute("SELECT revision FROM campaigns WHERE id=?", (campaign_id,)).fetchone()
             if not campaign_row:
@@ -4743,7 +6696,7 @@ class WorldEngine:
                    ON CONFLICT(campaign_id,trigger_type,scene_key) DO UPDATE SET location_id=excluded.location_id,combat_id=excluded.combat_id,
                    title=excluded.title,prompt=excluded.prompt,aspect_ratio=excluded.aspect_ratio,status=excluded.status,image_ref=excluded.image_ref,
                    visual_context_json=excluded.visual_context_json,source_revision=excluded.source_revision,created_at=excluded.created_at""",
-                (campaign_id, trigger_type, scene_key, location_id, combat_id, title[:200], prompt[:12000], aspect_ratio[:20], status[:40], image_ref, self._dumps(visual_context or {}), source_revision, now),
+                (campaign_id, trigger_type, scene_key, location_id, combat_id, title[:200], prompt[:12000], aspect_ratio[:20], status[:40], image_ref, self._dumps(recorded_context), source_revision, now),
             )
             if set_as_primary_reference or trigger_type in {"character_reference","npc_reference"}:
                 if entity_kind not in _ENTITY_KINDS or not entity_id:
@@ -4759,6 +6712,111 @@ class WorldEngine:
                 payload={"trigger_type": trigger_type, "scene_key": scene_key, "aspect_ratio": aspect_ratio, "status": status, "image_ref": image_ref},
             )
         return self._get_image_generation(campaign_id, trigger_type, scene_key) or {}
+
+    def cache_pending_image_cue(
+        self, campaign_id: str, actor_id: str, cue: dict[str, Any], cue_token: str
+    ) -> dict[str, Any]:
+        """Durably retain one exact, short-lived cue for same-actor recovery."""
+        campaign_id, actor_id = self._clean_id(campaign_id), self._clean_id(actor_id)
+        location_id = cue.get("location_id")
+        if location_id is not None:
+            location_id = self._clean_id(str(location_id))
+        revision = cue.get("visual_context", {}).get("source_revision")
+        if isinstance(revision, bool) or not isinstance(revision, int):
+            raise ValueError("IMAGE_CUE_REVISION_INVALID")
+        now = datetime.now(timezone.utc)
+        cue_id = "icue_" + hashlib.sha256(
+            canonical_json_bytes([campaign_id, actor_id, revision, cue_token])
+        ).hexdigest()[:24]
+        with self._write_db() as db:
+            actor = self._get_character_db(db, campaign_id, actor_id)
+            active = db.execute(
+                """SELECT active_character_id FROM save_slots
+                   WHERE campaign_id=? AND status='active'""", (campaign_id,)
+            ).fetchone()
+            campaign = db.execute("SELECT revision FROM campaigns WHERE id=?", (campaign_id,)).fetchone()
+            if (
+                active is None or str(active["active_character_id"] or "") != actor_id
+                or campaign is None or int(campaign["revision"]) != revision
+                or location_id is None or actor.get("location") != location_id
+            ):
+                raise ValueError("IMAGE_CUE_CACHE_NOT_AVAILABLE")
+            db.execute(
+                """INSERT INTO pending_image_cues(
+                       cue_id,campaign_id,actor_id,source_revision,location_id,cue_json,cue_token,created_at,expires_at)
+                   VALUES(?,?,?,?,?,?,?,?,?)
+                   ON CONFLICT(cue_id) DO UPDATE SET cue_json=excluded.cue_json,
+                       cue_token=excluded.cue_token,created_at=excluded.created_at,
+                       expires_at=excluded.expires_at,consumed_at=NULL""",
+                (cue_id, campaign_id, actor_id, revision, location_id,
+                 self._dumps(cue), cue_token, now.isoformat(),
+                 (now + timedelta(minutes=15)).isoformat()),
+            )
+            # Bounded cache, not a gameplay ledger. Keep the fifty newest rows
+            # for this actor and leave campaign revision/world time untouched.
+            db.execute(
+                """DELETE FROM pending_image_cues WHERE cue_id IN (
+                       SELECT cue_id FROM pending_image_cues
+                       WHERE campaign_id=? AND actor_id=?
+                       ORDER BY created_at DESC LIMIT -1 OFFSET 50)""",
+                (campaign_id, actor_id),
+            )
+        return {"cue_id": cue_id, "expires_at": (now + timedelta(minutes=15)).isoformat()}
+
+    def recover_pending_image_cue(self, campaign_id: str, actor_id: str) -> dict[str, Any]:
+        """Return only the newest usable cue for the saved actor's current scene."""
+        campaign_id, actor_id = self._clean_id(campaign_id), self._clean_id(actor_id)
+        now = datetime.now(timezone.utc).isoformat()
+        with self._db() as db:
+            campaign = db.execute("SELECT revision FROM campaigns WHERE id=?", (campaign_id,)).fetchone()
+            actor = self._get_character_db(db, campaign_id, actor_id)
+            active = db.execute(
+                """SELECT active_character_id FROM save_slots
+                   WHERE campaign_id=? AND status='active'""", (campaign_id,)
+            ).fetchone()
+            if campaign is None:
+                raise KeyError("CAMPAIGN_NOT_FOUND")
+            if active is None or str(active["active_character_id"] or "") != actor_id:
+                raise ValueError("IMAGE_CUE_RECOVERY_NOT_AVAILABLE")
+            row = db.execute(
+                """SELECT cue_id,cue_json,cue_token,expires_at FROM pending_image_cues
+                   WHERE campaign_id=? AND actor_id=? AND source_revision=?
+                     AND location_id IS ? AND consumed_at IS NULL AND expires_at>?
+                   ORDER BY created_at DESC LIMIT 1""",
+                (campaign_id, actor_id, int(campaign["revision"]), actor.get("location"), now),
+            ).fetchone()
+        if row is None:
+            raise ValueError("IMAGE_CUE_RECOVERY_NOT_AVAILABLE")
+        cue = self._loads(row["cue_json"])
+        if not isinstance(cue, dict):
+            raise ValueError("IMAGE_CUE_RECOVERY_INTEGRITY_FAILED")
+        cue["cue_id"] = str(row["cue_id"])
+        cue["cue_token"] = str(row["cue_token"])
+        cue["recovered"] = True
+        return cue
+
+    def consume_pending_image_cue(
+        self,
+        campaign_id: str,
+        cue_token: str,
+        *,
+        actor_id: str,
+        cue_id: str | None = None,
+    ) -> None:
+        """Best-effort bookkeeping scoped to the server-issued actor/cue when known."""
+        campaign_id = self._clean_id(campaign_id)
+        clauses = ["campaign_id=?", "cue_token=?", "consumed_at IS NULL"]
+        parameters: list[Any] = [self._now(), campaign_id, cue_token]
+        clauses.append("actor_id=?")
+        parameters.append(self._clean_id(actor_id))
+        if cue_id is not None:
+            clauses.append("cue_id=?")
+            parameters.append(self._clean_id(cue_id))
+        with self._write_db() as db:
+            db.execute(
+                "UPDATE pending_image_cues SET consumed_at=? WHERE " + " AND ".join(clauses),
+                parameters,
+            )
 
     def _format_profile_for_prompt(self, item: dict[str, Any]) -> str:
         cleaned = self._non_numeric_visual_descriptor(item.get("profile", {})) or {}
@@ -4802,9 +6860,19 @@ class WorldEngine:
         return text, {"stack":compact,"policies":directors.get("policies",{})}
 
     @staticmethod
-    def _scene_staging_for_prompt(scene: dict[str, Any] | None) -> tuple[str, dict[str, Any]]:
-        if not scene:
+    def _scene_staging_for_prompt(scene, cast, location_id) -> tuple[str, dict[str, Any]]:
+        def visible(state):
+            return (is_publicly_visible(state) and state.get("private") is not True
+                    and state.get("active") is not False)
+        if not scene or scene.get("location_id") != location_id or not visible(scene.get("state", {})):
             return "", {}
+        allowed = {(ref["kind"], ref["id"]) for ref in cast}
+        scene = dict(scene,
+                     entities=[e for e in scene.get("entities", ())
+                               if (e.get("actor_kind"), e.get("actor_id")) in allowed
+                               and visible(e.get("state", {}))],
+                     features=[f for f in scene.get("features", ()) if visible(f.get("state", {}))
+                               and visible(f.get("state", {}).get("player_object", {}))])
         actors=[]
         for ent in scene.get("entities",[])[:12]:
             actors.append(f"{ent.get('actor_id')} is staged in the {ent.get('zone','center')} with {ent.get('stance','neutral')} posture")
@@ -4837,6 +6905,7 @@ class WorldEngine:
         decision_phase: str = "before",
         entity_kind: str | None = None,
         entity_id: str | None = None,
+        public_only: bool = False,
     ) -> dict[str, Any]:
         campaign_id = self._clean_id(campaign_id)
         trigger_type = self._clean_id(trigger_type)
@@ -4861,6 +6930,31 @@ class WorldEngine:
             except KeyError:
                 location = None
 
+        def projected_weather(local_location_id: str | None) -> str:
+            """Use the read-only environment projection before campaign fallback."""
+            if not local_location_id:
+                return str(campaign["weather"])
+            with self._db() as db:
+                rows = EnvironmentKernel(self).public_summary_db(
+                    db, campaign_id, location_id=local_location_id
+                ).get("weather", [])
+            for scope_type in ("location", "world"):
+                for row in rows:
+                    if str(row.get("scope_type")) == scope_type and row.get("condition"):
+                        return str(row["condition"])
+            return str(campaign["weather"])
+
+        visual_weather = projected_weather(location_id if location else None)
+
+        def visible_cast(ctx):
+            # World context includes hidden residents. Filter before generating
+            # names, profiles, equipment or visual hints for the player.
+            characters = ctx["characters"][:4]
+            npcs = [n for n in ctx["npcs"] if is_publicly_visible(n.get("stats"))][:6]
+            refs = ([{"kind": "character", "id": c["id"]} for c in characters] +
+                    [{"kind": "npc", "id": n["id"]} for n in npcs])
+            return refs, [c["name"] for c in characters], [n["name"] for n in npcs]
+
         title = ""
         actors: list[dict[str, str]] = []
         prompt_parts = [
@@ -4870,9 +6964,12 @@ class WorldEngine:
         ]
         context: dict[str, Any] = {
             "campaign_time": campaign["world_time"],
-            "weather": campaign["weather"],
+            "weather": visual_weather,
             "trigger_type": trigger_type,
             "source_revision": int(campaign["revision"]),
+            "engine_version_at_generation": _IMAGE_ENGINE_VERSION,
+            "schema_version_at_generation": self.SCHEMA_VERSION,
+            "visual_cue_version": _IMAGE_CUE_VERSION,
         }
         bible = self.get_world_bible(campaign_id)
         bible_bits=[]
@@ -4906,14 +7003,24 @@ class WorldEngine:
             actors=[{"kind":entity_kind,"id":entity_id}]
             prompt_parts.extend([
                 f"Create the canonical identity reference image for {actor['name']}. This establishes persistent visual continuity for future scene generations.",
-                "Show a clear three-quarter full-body character view with a readable face, body proportions, species traits, clothing, armor, carried gear, and distinctive accessories in a simple setting-authentic environment.",
+                "Show a clear three-quarter full-body character view with a readable face, body proportions, species traits, and authoritative appearance in a simple setting-authentic environment. Render weapons, armor, tools, carried gear, and mechanically meaningful accessories only when the inventory/equipment authority below records them.",
                 "Preserve these identity-defining traits in later images. Do not redesign the face, body, species traits, hairstyle, signature clothing, armor, weapons, or persistent accessories unless authoritative World Engine state later changes them.",
+                "Appearance-profile wording is visual guidance only and never grants mechanical equipment; the inventory/equipment authority below controls mechanically meaningful items.",
             ])
             if profile:
                 prompt_parts.append("Authoritative appearance profile: "+self._dumps(self._non_numeric_visual_descriptor(profile) or {})+".")
             context.update({"entity_kind":entity_kind,"entity_id":entity_id,"canonical_reference":True})
             if not location_id and actor.get("location") not in {None,"unknown"}:
                 location_id=actor.get("location")
+                visual_weather = projected_weather(location_id)
+                context["weather"] = visual_weather
+                try:
+                    location = self.get_location(campaign_id, location_id)
+                except KeyError:
+                    location = None
+            if location:
+                context["location_id"] = location_id
+                prompt_parts.append(f"Location: {location['name']}. Weather: {visual_weather}.")
         elif trigger_type in {"scene_start", "new_location"}:
             if not location_id:
                 raise ValueError("location_id is required for scene_start and new_location image cues")
@@ -4922,23 +7029,20 @@ class WorldEngine:
             scene_key = scene_key or (f"new_location:{location_id}" if trigger_type == "new_location" else f"scene_start:{location_id}:r{campaign['revision']}")
             title = f"{location['name']} — {'Arrival' if trigger_type == 'new_location' else 'Scene Start'}"
             ctx = self.get_world_context(campaign_id, location_id, 6)
-            actors = ([{"kind": "character", "id": c["id"]} for c in ctx["characters"][:4]] +
-                      [{"kind": "npc", "id": n["id"]} for n in ctx["npcs"][:6]])
-            char_names = [c["name"] for c in ctx["characters"][:4]]
-            npc_names = [n["name"] for n in ctx["npcs"][:6]]
+            actors, char_names, npc_names = visible_cast(ctx)
             prompt_parts.extend([
                 f"Subject: {title}.",
                 f"Location: {location['name']} in region {location['region']}.",
                 f"Location description: {location['description'] or 'Setting-authentic environment inferred from the location identity, World Bible, and tags.'}",
                 f"Tags: {', '.join(location.get('tags', [])) or 'none'}.",
-                f"Time of day: {self._time_of_day_label(campaign['world_time'])}. Weather: {campaign['weather']}.",
+                f"Time of day: {self._time_of_day_label(campaign['world_time'])}. Weather: {visual_weather}.",
                 f"Characters present: {', '.join(char_names) or 'none recorded'}.",
                 f"NPCs present: {', '.join(npc_names) or 'none recorded'}.",
                 f"Narrative summary: {summary or 'Opening establishing shot of the current playable scene.'}",
                 "Compose an establishing shot that helps players visualize the playable space and mood.",
             ])
             context.update({"location_id": location_id, "characters": char_names, "npcs": npc_names})
-            scene_text, scene_compact = self._scene_staging_for_prompt(ctx.get("active_scene"))
+            scene_text, scene_compact = self._scene_staging_for_prompt(ctx.get("active_scene"), actors, location_id)
             if scene_text:
                 prompt_parts.append(scene_text)
                 context["scene_tracking"] = scene_compact
@@ -4958,10 +7062,14 @@ class WorldEngine:
                     location = self.get_location(campaign_id, location_id)
                 except KeyError:
                     location = None
+            visual_weather = projected_weather(location_id if location else None)
+            context["weather"] = visual_weather
             names = []
             actor_names: dict[tuple[str, str], str] = {}
             for p in combat["initiative"]:
                 actor = self.get_actor(campaign_id, p["kind"], p["id"])
+                if p["kind"] == "npc" and not is_publicly_visible(actor.get("stats")):
+                    continue
                 names.append(actor["name"])
                 actor_names[(p["kind"], p["id"])] = actor["name"]
                 actors.append({"kind": p["kind"], "id": p["id"]})
@@ -4976,8 +7084,10 @@ class WorldEngine:
                 return f"{vert}-{horiz}"
 
             staging=[]
-            for pos in combat.get("positions", []):
-                name=actor_names.get((pos["actor_kind"],pos["actor_id"]),pos["actor_id"])
+            positions = [pos for pos in combat.get("positions", [])
+                         if (pos["actor_kind"], pos["actor_id"]) in actor_names]
+            for pos in positions:
+                name=actor_names[(pos["actor_kind"],pos["actor_id"])]
                 label=zone_label(int(pos["x"]),int(pos["y"]))
                 cover=str(pos.get("cover") or "none")
                 staging.append(f"{name} is in the {label}" + (f" with {cover.replace('_',' ')} cover" if cover != "none" else ""))
@@ -4995,7 +7105,7 @@ class WorldEngine:
                 f"Subject: {title}.",
                 f"Combat scene at location: {(location['name'] if location else combat['location'])}.",
                 f"Participants: {', '.join(names)}.",
-                f"Time of day: {self._time_of_day_label(campaign['world_time'])}. Weather: {campaign['weather']}.",
+                f"Time of day: {self._time_of_day_label(campaign['world_time'])}. Weather: {visual_weather}.",
                 f"Narrative summary: {summary or 'Opening battle shot as combat begins.'}",
                 "Show clear opposing forces, readable action, and a battle-ready cinematic composition.",
             ])
@@ -5007,7 +7117,7 @@ class WorldEngine:
                 prompt_parts.append(f"Environment description: {location['description']}")
             context.update({"combat_id": combat_id, "participants": names, "location_id": location_id,
                             "combat_grid": {"width": combat.get("grid_width"), "height": combat.get("grid_height"),
-                                            "positions": combat.get("positions", []), "terrain": combat.get("terrain", [])}})
+                                            "positions": positions, "terrain": combat.get("terrain", [])}})
             active_scene = self.get_scene(campaign_id)
             director_data = self.get_active_directors(campaign_id, location_id, active_scene.get("id") if active_scene and active_scene.get("location_id") == location_id else None)
             director_text, director_compact = self._director_context_for_prompt(director_data)
@@ -5017,11 +7127,11 @@ class WorldEngine:
         elif trigger_type == "event_choice":
             if not scene_key:
                 raise ValueError("scene_key is required for event_choice image cues")
-            title = "Critical Choice" if decision_phase == "before" else "Decision Consequence"
+            decision_title = "Critical Choice" if decision_phase == "before" else "Decision Consequence"
+            title = f"{location['name']} — {decision_title}" if location else decision_title
             if location_id:
                 ctx = self.get_world_context(campaign_id, location_id, 6)
-                actors = ([{"kind": "character", "id": c["id"]} for c in ctx["characters"][:4]] +
-                          [{"kind": "npc", "id": n["id"]} for n in ctx["npcs"][:6]])
+                actors, _, _ = visible_cast(ctx)
             if decision_phase == "before":
                 decision_instruction = "Illustrate the dramatic moment immediately before the player must choose. Do not render choice text or UI."
                 fallback_summary = "A major decision point in the story."
@@ -5030,7 +7140,7 @@ class WorldEngine:
                 fallback_summary = "The immediate visible consequences of the player's committed decision."
             prompt_parts.extend([
                 f"Subject: {title}.",
-                f"Time of day: {self._time_of_day_label(campaign['world_time'])}. Weather: {campaign['weather']}.",
+                f"Time of day: {self._time_of_day_label(campaign['world_time'])}. Weather: {visual_weather}.",
                 f"Narrative summary: {summary or fallback_summary}",
                 f"Decision context: {' | '.join(choice_options) if choice_options else 'not supplied'}.",
                 decision_instruction,
@@ -5041,7 +7151,7 @@ class WorldEngine:
             if location_id:
                 scene_data = self.get_scene(campaign_id)
                 if scene_data and scene_data.get("location_id") == location_id:
-                    scene_text, scene_compact = self._scene_staging_for_prompt(scene_data)
+                    scene_text, scene_compact = self._scene_staging_for_prompt(scene_data, actors, location_id)
                     if scene_text:
                         prompt_parts.append(scene_text)
                         context["scene_tracking"] = scene_compact
@@ -5051,53 +7161,65 @@ class WorldEngine:
                     prompt_parts.append(director_text)
                     context["directors"] = director_compact
 
-        existing = self._get_image_generation(campaign_id, trigger_type, scene_key)
-        completed_statuses = {"generated", "success", "complete", "completed"}
-        if existing and str(existing.get("status", "")).strip().lower() in completed_statuses and not force:
-            return {
-                "should_generate": False,
-                "reason": "already_generated_for_scene_key",
-                "trigger_type": trigger_type,
-                "campaign_id": campaign_id,
-                "scene_key": scene_key,
-                "existing": existing,
-            }
-
         profiles = self._visual_profiles_for_actors(campaign_id, actors)
         if profiles:
-            prompt_parts.append("Appearance continuity: " + " | ".join(self._format_profile_for_prompt(p) for p in profiles))
+            appearance_profiles=[p for p in profiles if p.get("profile")]
+            if appearance_profiles:
+                prompt_parts.append("Appearance continuity: " + " | ".join(self._format_profile_for_prompt(p) for p in appearance_profiles))
             gear_bits=[]
+            equipment_context=[]
             for p in profiles:
-                if p.get("gear"):
-                    gear_bits.append(f"{p['name']} current authoritative gear: "+self._dumps(p["gear"]))
+                equipment_context.append({
+                    "kind":p["kind"],"id":p["id"],"items":p.get("gear",[])
+                })
+                item_bits=[]
+                for item in p.get("gear",[]):
+                    status="equipped" if item.get("equipped") else (
+                        "carried" if item.get("carried") else "owned; not recorded equipped"
+                    )
+                    item_bits.append(f"{item.get('name') or item.get('item_id')} ({status})")
+                gear_bits.append(
+                    f"{p['name']}: "+(", ".join(item_bits) if item_bits else "no recorded inventory or equipment")
+                )
             if gear_bits:
-                prompt_parts.append("Gear continuity: " + " | ".join(gear_bits) + ".")
+                prompt_parts.append(
+                    "Gear continuity — authoritative inventory/equipment, read-only: "
+                    + " | ".join(gear_bits)
+                    + ". Show an item equipped or in hand only when marked equipped; other recorded items may appear stowed only. Do not invent or grant weapons, armor, tools, packs, or other gear. Image depiction never changes mechanical state."
+                )
+                context["authoritative_inventory_equipment"]=equipment_context
             references=[]
             for p in profiles:
                 ref=p.get("reference") or {}
                 if str(ref.get("status","")).lower() in {"generated","success","complete","completed"}:
                     references.append({"kind":p["kind"],"id":p["id"],"name":p["name"],"image_ref":ref.get("image_ref"),"reference_prompt":ref.get("reference_prompt"),"visual_fingerprint":ref.get("visual_fingerprint")})
             if references:
-                prompt_parts.append("IDENTITY REFERENCES: use each accessible reference image as the primary identity reference for that person. Preserve face, body proportions, species traits, hair, signature clothing/armor and persistent gear. If an image_ref is not accessible to the native image tool, reproduce the stored reference prompt and visual fingerprint exactly rather than inventing a redesign.")
+                prompt_parts.append("IDENTITY REFERENCES: preserve face, body proportions, species traits and hair from the reference image or visual fingerprint. Follow the current location, weather and gear instructions above even when an older reference differs.")
                 context["reference_images"]=references
             context["visual_profiles"] = profiles
 
+        def visual_state(scope: str, key: str) -> dict[str, Any]:
+            state = self.get_visual_state(campaign_id, scope, key, missing_ok=True)["state"]
+            if public_only and (not is_publicly_visible(state) or state.get("private") is True):
+                return {}
+            return state
+
         continuity: dict[str, Any] = {}
         if location_id:
-            loc_state = self.get_visual_state(campaign_id, "location", location_id, missing_ok=True)["state"]
+            loc_state = visual_state("location", location_id)
             if loc_state:
                 continuity["location"] = loc_state
                 rendered = self._format_visual_state_for_prompt(loc_state)
                 if rendered:
                     prompt_parts.append(f"Persistent location appearance: {rendered}.")
-        scene_state = self.get_visual_state(campaign_id, "scene", scene_key, missing_ok=True)["state"]
+        scene_state = visual_state("scene", scene_key)
         if scene_state:
             continuity["scene"] = scene_state
             rendered = self._format_visual_state_for_prompt(scene_state)
             if rendered:
                 prompt_parts.append(f"Scene continuity: {rendered}.")
         if combat_id:
-            combat_state = self.get_visual_state(campaign_id, "combat", combat_id, missing_ok=True)["state"]
+            combat_state = visual_state("combat", combat_id)
             if combat_state:
                 continuity["combat"] = combat_state
                 rendered = self._format_visual_state_for_prompt(combat_state)
@@ -5111,6 +7233,52 @@ class WorldEngine:
             prompt_parts.append("Current visible consequences of simulation state: " + "; ".join(hints) + ".")
             context["derived_visual_hints"] = hints
 
+        # Cache identity follows presentation-critical state, not merely a
+        # stable scene label or an unrelated campaign revision. Exact world time
+        # is normalized to the time-of-day wording rendered in the prompt.
+        visual_context_digest = self._image_visual_context_digest(context)
+        if visual_context_digest is None:  # context above is always complete
+            raise RuntimeError("image cue visual context is unexpectedly empty")
+        context["visual_context_digest"] = visual_context_digest
+        context["visual_context_complete"] = True
+
+        completed_statuses = {"generated", "success", "complete", "completed"}
+        base_scene_key = scene_key
+        existing = self._get_image_generation(campaign_id, trigger_type, base_scene_key)
+        existing_context = (existing.get("visual_context") or {}) if existing else {}
+        existing_digest = (
+            str(existing_context.get("visual_context_digest"))
+            if existing_context.get("visual_context_digest")
+            else self._image_visual_context_digest(existing_context)
+        )
+        regenerate_reason = None
+        if existing and str(existing.get("status", "")).strip().lower() in completed_statuses and not force:
+            if existing_digest is None or existing_digest == visual_context_digest:
+                return {
+                    "should_generate": False,
+                    "reason": "already_generated_for_scene_key",
+                    "trigger_type": trigger_type,
+                    "campaign_id": campaign_id,
+                    "scene_key": base_scene_key,
+                    "existing": existing,
+                }
+            # Keep the accepted artifact at its original key. A changed visual
+            # context receives a deterministic derivative key, so recording the
+            # refreshed image cannot overwrite historical art.
+            scene_key = f"{base_scene_key}:context:{visual_context_digest[:16]}"
+            context["supersedes_scene_key"] = base_scene_key
+            regenerate_reason = "authoritative_visual_context_changed"
+            refreshed = self._get_image_generation(campaign_id, trigger_type, scene_key)
+            if refreshed and str(refreshed.get("status", "")).strip().lower() in completed_statuses:
+                return {
+                    "should_generate": False,
+                    "reason": "already_generated_for_visual_context",
+                    "trigger_type": trigger_type,
+                    "campaign_id": campaign_id,
+                    "scene_key": scene_key,
+                    "existing": refreshed,
+                }
+
         recent = self.get_recent_image_context(campaign_id, location_id, 2)["recent"]
         if recent:
             continuity_titles = [x["title"] for x in recent if x.get("title")]
@@ -5122,7 +7290,7 @@ class WorldEngine:
         if negative:
             prompt_parts.append(f"Avoid: {negative}")
         prompt = " ".join(part.strip() for part in prompt_parts if part and part.strip())
-        return {
+        cue = {
             "should_generate": True,
             "trigger_type": trigger_type,
             "campaign_id": campaign_id,
@@ -5133,8 +7301,23 @@ class WorldEngine:
             "aspect_ratio": aspect_ratio,
             "prompt": prompt,
             "visual_context": context,
-            "instructions_for_gpt": "MANDATORY WHEN IMAGE GENERATION IS ENABLED: immediately generate exactly one native ChatGPT scene image from this prompt before continuing the scene or presenting the decision. Do not merely describe the image. Do not expose hidden simulation numbers. After successful generation, call recordImageGeneration with this scene_key and visual_context. If the native image tool is genuinely unavailable, continue play without inventing an image result.",
+            "entity_kind": entity_kind if trigger_type in {"character_reference", "npc_reference"} else None,
+            "entity_id": entity_id if trigger_type in {"character_reference", "npc_reference"} else None,
+            "set_as_primary_reference": trigger_type in {"character_reference", "npc_reference"},
+            "instructions_for_gpt": (
+                "FIRST display the complete authorized story and Markdown list under 'Available locations and actions'. "
+                "In enforce mode publish and accept the text before displaying it. THEN generate one native ChatGPT scene image "
+                "from this prompt. Compare the native result's visible title/description with this cue's current "
+                "location or named subject; record it only when they match. Do not merely describe the image or "
+                "expose hidden simulation numbers. Native generation may end the reply: never defer playable text "
+                "until after it. If continuation is unavailable, record only an actually observed matching result "
+                "on the next turn. An image or tool result may never be the whole response."
+            ),
         }
+        if regenerate_reason:
+            cue["regenerate_reason"] = regenerate_reason
+            cue["supersedes_scene_key"] = base_scene_key
+        return cue
 
     def snapshot(self, campaign_id: str = "default") -> dict[str, Any]:
         """Legacy core-domain JSON diagnostic; use SQLite backup for complete state."""

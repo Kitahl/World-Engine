@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 from scripts import package_v550, release_verify_v550
+from world_engine import WorldEngine
 
 
 def test_v550_package_identity_and_manifest_are_exact() -> None:
@@ -39,14 +40,25 @@ def test_v550_package_identity_and_manifest_are_exact() -> None:
     assert all((package_v550.ROOT / item).is_file() for item in required)
 
 
-def test_v550_openapi_and_runtime_audits_pass() -> None:
+def test_v550_openapi_recognizes_successor_and_spatial_runtime_still_passes() -> None:
     openapi = release_verify_v550.openapi_audit()
     runtime = release_verify_v550.runtime_audit()
     isolation = release_verify_v550.isolation_audit()
-    assert openapi["passed"] is True, openapi
+    assert openapi["passed"] is False, openapi
+    assert openapi["checks"]["version"] is False
+    # The frozen v5.5 verifier recognizes only the historical
+    # ``original|canonical`` enum.  The successor intentionally adds the
+    # public ``custom`` spelling, so both identity and this exact-enum check
+    # must fail while the rest of the historical contract remains intact.
+    assert openapi["checks"]["spatial_mode_exposed"] is False
+    assert all(
+        value
+        for name, value in openapi["checks"].items()
+        if name not in {"version", "spatial_mode_exposed"}
+    )
     assert runtime["passed"] is True, runtime
     assert isolation["passed"] is True, isolation
-    assert runtime["schema_version"] == 26
+    assert runtime["schema_version"] == WorldEngine.SCHEMA_VERSION
     assert all(value > 0 for value in runtime["counts"].values())
 
 

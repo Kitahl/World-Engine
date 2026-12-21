@@ -11,7 +11,7 @@ from pathlib import Path
 from fastapi.testclient import TestClient
 
 from world_engine import WorldEngine
-from world_engine.pbem import PBEM_VERSION
+from world_engine.action_errors import ActionContractError
 from world_engine.turn_router import TurnRouter
 
 
@@ -42,6 +42,13 @@ class PBEM21RouterTests(unittest.TestCase):
             intents=intents, enforce_pbem=True, **kwargs,
         )
 
+    def resolve_with_pbem_policy(self, intents, **kwargs):
+        """Use only for assertions about the optional PBEM policy itself."""
+        return self.e.resolve_turn(
+            "c", actor_kind="character", actor_id="hero",
+            intents=intents, enforce_pbem=True, pbem_policy_enabled=True, **kwargs,
+        )
+
     def test_pbem_is_opt_in_for_trusted_internal_calls(self):
         before = self.e.get_character("c", "hero")["resources"]["gold"]
         result = self.e.resolve_turn(
@@ -52,44 +59,49 @@ class PBEM21RouterTests(unittest.TestCase):
         self.assertFalse(result["pbem"]["enforced"])
         self.assertEqual(before + 2, self.e.get_character("c", "hero")["resources"]["gold"])
 
-    def test_actor_parameter_impersonation_is_rejected_without_mutation(self):
-        result = self.resolve_public([
-            {"type": "move", "parameters": {"actor_id": "victim", "kind": "character", "destination": "b"}}
-        ])
-        self.assertEqual("failed", result["status"])
-        self.assertEqual("rejected_by_pbem", result["steps"][0]["status"])
-        self.assertEqual("PBEM_ACTOR_SCOPE_MISMATCH", result["steps"][0]["error"]["code"])
+    def test_actor_parameter_impersonation_is_rejected_by_schema_without_mutation(self):
+        with self.assertRaises(ActionContractError) as rejected:
+            self.resolve_public([
+                {"type": "move", "parameters": {
+                    "actor_id": "victim", "kind": "character", "destination": "b",
+                }}
+            ])
+        self.assertEqual("ACTION_SCHEMA_INVALID", rejected.exception.code)
+        self.assertEqual("schema", rejected.exception.stage)
         self.assertEqual("a", self.e.get_character("c", "victim")["location"])
         self.assertEqual("a", self.e.get_character("c", "hero")["location"])
 
-    def test_direct_consequence_writer_is_rejected_without_state_change(self):
+    def test_direct_consequence_writer_is_not_a_contracted_public_action(self):
         before = dict(self.e.get_character("c", "hero")["resources"])
-        result = self.resolve_public([
-            {"type": "resources", "parameters": {"resource_delta": {"gold": 999}}}
-        ])
-        self.assertEqual("PBEM_DIRECT_CONSEQUENCE_WRITE_FORBIDDEN", result["steps"][0]["error"]["code"])
+        with self.assertRaises(ActionContractError) as rejected:
+            self.resolve_public([
+                {"type": "resources", "parameters": {"resource_delta": {"gold": 999}}}
+            ])
+        self.assertEqual("ACTION_CAPABILITY_NOT_CONTRACTED", rejected.exception.code)
         self.assertEqual(before, self.e.get_character("c", "hero")["resources"])
 
-    def test_rules_generic_admin_operation_cannot_escape_public_boundary(self):
-        result = self.resolve_public([
-            {"type": "rules", "parameters": {"operation": "define_object", "payload": {
-                "object_id": "forged", "name": "Forged", "object_kind": "class_feature"
-            }}}
-        ])
-        self.assertEqual("PBEM_RULE_OPERATION_NOT_PLAYER_SAFE", result["steps"][0]["error"]["code"])
+    def test_rules_generic_admin_operation_cannot_escape_public_schema(self):
+        with self.assertRaises(ActionContractError) as rejected:
+            self.resolve_public([
+                {"type": "rules", "parameters": {"operation": "define_object", "payload": {
+                    "object_id": "forged", "name": "Forged", "object_kind": "class_feature",
+                }}}
+            ])
+        self.assertEqual("ACTION_SCHEMA_INVALID", rejected.exception.code)
         with self.e._db() as db:
             count = db.execute("SELECT COUNT(*) FROM rule_objects WHERE campaign_id=? AND id=?", ("c", "forged")).fetchone()[0]
         self.assertEqual(0, count)
 
-    def test_legacy_attack_with_caller_damage_is_rejected(self):
+    def test_legacy_attack_with_caller_damage_is_not_contracted(self):
         hp = self.e.get_npc("c", "gob")["hp"]
-        result = self.resolve_public([
-            {"type": "attack", "parameters": {
-                "target_kind": "npc", "target_id": "gob", "attack_bonus": 100,
-                "damage_expression": "99d100", "attack_name": "forged attack"
-            }}
-        ])
-        self.assertEqual("PBEM_LEGACY_MECHANICS_INPUT_FORBIDDEN", result["steps"][0]["error"]["code"])
+        with self.assertRaises(ActionContractError) as rejected:
+            self.resolve_public([
+                {"type": "attack", "parameters": {
+                    "target_kind": "npc", "target_id": "gob", "attack_bonus": 100,
+                    "damage_expression": "99d100", "attack_name": "forged attack",
+                }}
+            ])
+        self.assertEqual("ACTION_CAPABILITY_NOT_CONTRACTED", rejected.exception.code)
         self.assertEqual(hp, self.e.get_npc("c", "gob")["hp"])
 
     def test_resolve_activity_requires_authored_owned_rule_object(self):
@@ -106,7 +118,16 @@ class PBEM21RouterTests(unittest.TestCase):
             "activity_id": "blade_hit", "targets": [{"kind": "npc", "id": "gob"}]
         }}
         denied = self.resolve_public([{"type": "rules", "parameters": payload}], idempotency_key="before-grant")
-        self.assertEqual("PBEM_RULE_OBJECT_NOT_OWNED", denied["steps"][0]["error"]["code"])
+        self.assertEqual(
+            {
+                "code": "ACTION_REFERENCE_NOT_AVAILABLE",
+                "stage": "availability",
+                "retryable": True,
+                "recovery": {"action": "refresh_authorized_state_and_replan"},
+            },
+            denied["steps"][0]["error"],
+        )
+        self.assertNotIn("blade", json.dumps(denied["steps"][0]["error"]))
         self.assertEqual(10, self.e.get_npc("c", "gob")["hp"])
 
         self.e.rules_dispatch("grant_object", "c", {
@@ -114,7 +135,6 @@ class PBEM21RouterTests(unittest.TestCase):
         })
         allowed = self.resolve_public([{"type": "rules", "parameters": payload}], idempotency_key="after-grant")
         self.assertEqual("completed", allowed["status"])
-        self.assertEqual("PBEM_RULE_OPERATION_ALLOWED", allowed["steps"][0]["pbem"]["code"])
         self.assertEqual(9, self.e.get_npc("c", "gob")["hp"])
 
     def test_unbound_global_activity_is_not_implicitly_a_player_ability(self):
@@ -127,15 +147,23 @@ class PBEM21RouterTests(unittest.TestCase):
                 "activity_id": "global_damage", "targets": [{"kind": "npc", "id": "gob"}]
             }
         }}])
-        self.assertEqual("PBEM_ACTIVITY_UNBOUND_TO_RULE_OBJECT", result["steps"][0]["error"]["code"])
+        self.assertEqual(
+            {
+                "code": "ACTION_REFERENCE_NOT_AVAILABLE",
+                "stage": "availability",
+                "retryable": True,
+                "recovery": {"action": "refresh_authorized_state_and_replan"},
+            },
+            result["steps"][0]["error"],
+        )
+        self.assertNotIn("global_damage", json.dumps(result["steps"][0]["error"]))
         self.assertEqual(10, self.e.get_npc("c", "gob")["hp"])
 
     def test_fpc_uses_server_dc_and_actor_derived_modifier(self):
         self.e.rules_dispatch("set_actor_profile", "c", {
             "actor_kind": "character", "actor_id": "hero", "skill_proficiencies": ["athletics"]
         })
-        result = self.resolve_public([{"intent_id": "fpc", "type": "check", "parameters": {
-            "modifier": 99, "dc": 1, "mode": "advantage",
+        result = self.resolve_with_pbem_policy([{"intent_id": "fpc", "type": "check", "parameters": {
             "pbem_fpc": {"severity": "severe", "skill": "athletics"},
         }}])
         step = result["steps"][0]
@@ -151,7 +179,7 @@ class PBEM21RouterTests(unittest.TestCase):
             "c", "hero", "Hero", location="a", hp=20, max_hp=20, ac=14,
             abilities={"str": 0}, proficiency_bonus=0,
         )
-        result = self.resolve_public([
+        result = self.resolve_with_pbem_policy([
             {"intent_id": "fpc", "type": "check", "parameters": {
                 "pbem_fpc": {"severity": "world_break", "skill": "athletics"}
             }},
@@ -171,7 +199,7 @@ class PBEM21RouterTests(unittest.TestCase):
             "actor_kind": "character", "actor_id": "hero",
             "skill_proficiencies": ["athletics"], "metadata": {"expertise": ["athletics"]},
         })
-        result = self.resolve_public([
+        result = self.resolve_with_pbem_policy([
             {"intent_id": "fpc", "type": "check", "parameters": {
                 "pbem_fpc": {"severity": "world_break", "skill": "athletics"}
             }},
@@ -192,17 +220,18 @@ class PBEM21RouterTests(unittest.TestCase):
         self.assertEqual(["check"], plan[1]["requires_success_of"])
         self.assertIn("check", plan[1]["depends_on"])
 
-    def test_world_advance_strips_player_world_overrides(self):
-        before_weather = self.e.get_campaign("c")["weather"]
-        result = self.resolve_public([{"type": "advance_time", "parameters": {
-            "minutes": 60, "weather": "PLAYER_FORCED_LAVA", "season": "forced", "simulate": False
-        }}])
-        self.assertEqual("completed", result["status"])
-        step = result["steps"][0]
-        self.assertTrue(step["pbem"]["audit"]["stripped_world_overrides"])
-        self.assertNotEqual("PLAYER_FORCED_LAVA", self.e.get_campaign("c")["weather"])
-        # The exact simulated weather is intentionally owned by SimulationKernel.
-        self.assertIsInstance(before_weather, str)
+    def test_world_advance_rejects_player_world_overrides_at_schema(self):
+        before = self.e.get_campaign("c")
+        with self.assertRaises(ActionContractError) as rejected:
+            self.resolve_public([{"type": "advance_time", "parameters": {
+                "minutes": 60, "weather": "PLAYER_FORCED_LAVA",
+                "season": "forced", "simulate": False,
+            }}])
+        self.assertEqual("ACTION_SCHEMA_INVALID", rejected.exception.code)
+        after = self.e.get_campaign("c")
+        self.assertEqual(before["weather"], after["weather"])
+        self.assertEqual(before["world_time"], after["world_time"])
+        self.assertEqual(before["revision"], after["revision"])
 
     def test_pbem_idempotency_namespace_cannot_replay_trusted_turn(self):
         internal = self.e.resolve_turn(
@@ -250,16 +279,16 @@ class PBEM21PublicApiTests(unittest.TestCase):
             os.environ["WORLD_ENGINE_API_KEY"] = self.old_env
         self.tmp.cleanup()
 
-    def test_public_resolve_turn_always_enforces_pbem(self):
+    def test_public_resolve_turn_rejects_uncontracted_capability_before_pbem(self):
         response = self.client.post("/api/turn", headers=self.headers, json={
             "campaign_id": "c", "actor_kind": "character", "actor_id": "hero",
             "intents": [{"type": "resources", "parameters": {"resource_delta": {"gold": 999}}}],
         })
-        self.assertEqual(200, response.status_code, response.text)
-        body = response.json()
-        self.assertEqual(PBEM_VERSION, body["pbem"]["version"])
-        self.assertTrue(body["pbem"]["enforced"])
-        self.assertEqual("rejected_by_pbem", body["steps"][0]["status"])
+        self.assertEqual(422, response.status_code, response.text)
+        detail = response.json()["detail"]
+        self.assertEqual("ACTION_CAPABILITY_NOT_CONTRACTED", detail["code"])
+        self.assertEqual("schema", detail["stage"])
+        self.assertFalse(detail["retryable"])
 
     def test_openapi_exports_success_dependency_field_without_adding_actions(self):
         root = Path(__file__).resolve().parents[1]

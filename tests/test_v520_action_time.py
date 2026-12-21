@@ -6,12 +6,11 @@ from datetime import datetime
 from unittest.mock import patch
 
 import pytest
-
 from fastapi.testclient import TestClient
 
 from scripts import headless_player_v511 as player
-from world_engine import WorldEngine
-from world_engine.action_time import ActionTimeError, MAX_PLAYER_TIME_ADVANCE_MINUTES
+from world_engine import WorldEngine, turn_router
+from world_engine.action_time import MAX_PLAYER_TIME_ADVANCE_MINUTES, ActionTimeError
 from world_engine.pbem import PBEMPolicy
 
 
@@ -51,6 +50,20 @@ def _resolve(engine: WorldEngine, intents, **kwargs):
     )
 
 
+def _discover(engine: WorldEngine, *location_ids: str) -> None:
+    """Grant the fixture character recorded knowledge of listed locations."""
+    with engine._write_db() as db:
+        db.executemany(
+            """INSERT INTO spatial_discoveries(
+                   campaign_id,viewer_id,location_id,discovered_at,metadata_json)
+               VALUES(?,?,?,?,?)""",
+            [
+                ("c", "hero", location_id, engine._now(), "{}")
+                for location_id in location_ids
+            ],
+        )
+
+
 def test_headless_contract_advertises_cross_capability_estimate() -> None:
     contract = player._allowed_intents_public()
     assert contract["contract"]["intent"]["estimated_minutes"]
@@ -70,7 +83,7 @@ def test_headless_contract_advertises_cross_capability_estimate() -> None:
 @pytest.mark.parametrize("bad", [True, 1.5, "5"])
 def test_estimate_shape_rejects_before_mutation(engine: WorldEngine, bad) -> None:
     before = engine.get_campaign("c")
-    with pytest.raises(ValueError, match="estimated_minutes must be an integer"):
+    with pytest.raises(ValueError, match="ACTION_ESTIMATED_TIME_INVALID"):
         _resolve(engine, [{
             "type": "check",
             "parameters": {"ability": "str", "dc": 10},
@@ -146,10 +159,132 @@ def test_sequential_moves_use_planned_intermediate_location(engine: WorldEngine)
     assert result["status"] == "completed"
     assert engine.get_character("c", "hero")["location"] == "c"
     assert _minutes_between(before, after) == 90 + 135
+    assert result["action_time"]["initial_aggregate_planned_minutes"] == 90
+    assert result["action_time"]["aggregate_current_planned_minutes"] == 225
+    assert result["action_time"]["aggregate_applied_minutes"] == 225
     assert result["action_time"]["entries"][1]["route"]["from"] == "b"
 
 
+def test_deferred_dialogue_becomes_local_with_server_time_charge(engine: WorldEngine) -> None:
+    """A dialogue initially denied as remote cannot become a free action."""
+    before = engine.get_campaign("c")["world_time"]
+    result = _resolve(engine, [
+        {"intent_id": "ab", "type": "move", "parameters": {"destination": "b"}},
+        {
+            "intent_id": "bc", "type": "move", "parameters": {"destination": "c"},
+            "depends_on": ["ab"],
+        },
+        {
+            "intent_id": "talk", "type": "dialogue",
+            "parameters": {"npc_id": "guide", "topic": "arrival"},
+            "depends_on": ["bc"],
+        },
+    ])
+    after = engine.get_campaign("c")["world_time"]
+
+    assert result["status"] == "completed"
+    assert _minutes_between(before, after) == 90 + 135 + 5
+    dialogue = result["action_time"]["entries"][2]
+    assert dialogue["planned_minutes"] == dialogue["applied_minutes"] == 5
+    assert dialogue["replanned_after_authorization"] is True
+
+
+def test_dialogue_rechecks_locality_after_planning_before_commit(
+    engine: WorldEngine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A target leaving during planning cannot yield a remote dialogue result."""
+    original_dispatch = engine.narrative_dispatch
+    dispatched = False
+
+    def relocate_target_during_plan(action: str, campaign_id: str, payload: dict):
+        nonlocal dispatched
+        if action == "plan_dialogue" and not dispatched:
+            dispatched = True
+            # The pre-plan check has observed the actor and target together at c.
+            # Move the target before the provider's write-side recheck.
+            engine.move_actor(campaign_id, "npc", "guide", "a", "race relocation")
+        return original_dispatch(action, campaign_id, payload)
+
+    monkeypatch.setattr(engine, "narrative_dispatch", relocate_target_during_plan)
+    before_time = engine.get_campaign("c")["world_time"]
+    before_inventory = engine.get_inventory_items("c", "character", "hero")
+
+    result = _resolve(engine, [
+        {"intent_id": "ab", "type": "move", "parameters": {"destination": "b"}},
+        {
+            "intent_id": "bc", "type": "move", "parameters": {"destination": "c"},
+            "depends_on": ["ab"],
+        },
+        {
+            "intent_id": "talk", "type": "dialogue",
+            "parameters": {"npc_id": "guide", "topic": "arrival"},
+            "depends_on": ["bc"],
+        },
+    ])
+
+    talk = next(step for step in result["steps"] if step["intent_id"] == "talk")
+    dialogue_time = next(
+        entry for entry in result["action_time"]["entries"]
+        if entry["intent_id"] == "talk"
+    )
+    assert dispatched is True
+    assert engine.get_character("c", "hero")["location"] == "c"
+    assert engine.get_npc_sheet("c", "guide")["location"] == "a"
+    assert talk["status"] == "failed"
+    assert talk["error"] == {
+        "code": "ACTION_REFERENCE_NOT_AVAILABLE",
+        "stage": "availability",
+        "retryable": True,
+        "recovery": {"action": "refresh_authorized_state_and_replan"},
+    }
+    assert "result" not in talk
+    assert "dialogue_plan" not in talk
+    assert dialogue_time["applied_minutes"] == 0
+    assert _minutes_between(before_time, engine.get_campaign("c")["world_time"]) == 90 + 135
+    assert engine.get_inventory_items("c", "character", "hero") == before_inventory
+    with engine._db() as db:
+        dialogue_events = db.execute(
+            """SELECT COUNT(*) n FROM events
+               WHERE campaign_id=? AND event_type='npc_interaction'
+                 AND json_extract(payload_json, '$.interaction')='dialogue'""",
+            ("c",),
+        ).fetchone()["n"]
+    assert dialogue_events == 0
+
+
+def test_deferred_dialogue_refresh_respects_aggregate_time_cap(
+    engine: WorldEngine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Dynamic locality cannot bypass the aggregate turn cap at execution."""
+    engine.save_location_link("c", "a", "c", 0.0)
+    monkeypatch.setattr(turn_router, "MAX_PLAYER_TIME_ADVANCE_MINUTES", 4)
+    before = engine.get_campaign("c")["world_time"]
+
+    result = _resolve(engine, [
+        {"intent_id": "move", "type": "move", "parameters": {"destination": "c"}},
+        {
+            "intent_id": "talk", "type": "dialogue",
+            "parameters": {"npc_id": "guide", "topic": "arrival"},
+            "depends_on": ["move"],
+        },
+        {
+            "intent_id": "other_time", "type": "check",
+            "parameters": {"ability": "str", "dc": 10}, "estimated_minutes": 4,
+        },
+    ])
+
+    assert result["steps"][0]["status"] == "completed"
+    assert result["steps"][1]["status"] == "failed"
+    assert result["steps"][1]["error"]["code"] == "ACTION_TIME_TURN_TOTAL_OUT_OF_RANGE"
+    assert result["failed_intents"] == ["talk"]
+    assert "other_time" not in result["completed_intents"]
+    assert engine.get_campaign("c")["world_time"] == before
+
+
 def test_one_intent_multi_hop_travel_uses_full_canonical_route(engine: WorldEngine) -> None:
+    # A multi-hop route remains legal when its destination is known.  Merely
+    # inserting a location record must not disclose it to a public actor.
+    _discover(engine, "c")
     before = engine.get_campaign("c")["world_time"]
     result = _resolve(engine, [{"type": "travel", "parameters": {"destination": "c"}}])
     after = engine.get_campaign("c")["world_time"]
@@ -185,11 +320,18 @@ def test_short_rest_is_kernel_owned_and_counted_once(engine: WorldEngine) -> Non
 
 def test_explicit_wait_boundaries_and_aggregate_cap(engine: WorldEngine) -> None:
     policy = PBEMPolicy(engine)
-    base = dict(campaign_id="c", actor_kind="character", actor_id="hero", capability_id="world.advance")
+    base = {
+        "campaign_id": "c",
+        "actor_kind": "character",
+        "actor_id": "hero",
+        "capability_id": "world.advance",
+    }
     assert policy.evaluate(**base, parameters={"minutes": 1440}).allowed is True
-    assert policy.evaluate(**base, parameters={"minutes": 1441}).code == "PBEM_TIME_ADVANCE_OUT_OF_RANGE"
-    assert policy.evaluate(**base, parameters={"minutes": 1441, "confirmed": True}).allowed is False
-    assert policy.evaluate(**base, parameters={"minutes": True}).code == "PBEM_TIME_ADVANCE_INVALID"
+    out_of_range = policy.evaluate(**base, parameters={"minutes": 1441})
+    assert out_of_range.code == "ACTION_SCHEMA_INVALID"
+    assert out_of_range.public()["error"]["stage"] == "schema"
+    assert policy.evaluate(**base, parameters={"minutes": 1441, "confirmed": True}).code == "ACTION_SCHEMA_INVALID"
+    assert policy.evaluate(**base, parameters={"minutes": True}).code == "ACTION_SCHEMA_INVALID"
 
     engine.save_location_link("c", "a", "b", 40.0)
     before = engine.get_campaign("c")
@@ -222,7 +364,12 @@ def test_active_combat_uses_round_clock_and_denies_wait(engine: WorldEngine) -> 
     assert engine.get_campaign("c")["world_time"] == before
     assert check["action_time"]["entries"][0]["mode"] == "combat_clock"
     denied = _resolve(engine, [{"type": "advance_time", "parameters": {"minutes": 1}}])
-    assert denied["steps"][0]["error"]["code"] == "PBEM_TIME_ADVANCE_NOT_ALLOWED_IN_COMBAT"
+    assert denied["steps"][0]["error"] == {
+        "code": "ACTIVITY_WAIT_NOT_ALLOWED_IN_COMBAT",
+        "stage": "feasibility",
+        "retryable": False,
+        "recovery": {"action": "refresh_authorized_state_and_replan"},
+    }
     assert engine.get_campaign("c")["world_time"] == before
     move = _resolve(engine, [{"type": "move", "parameters": {"destination": "b"}}])
     assert move["steps"][0]["error"]["code"] == "PBEM_WORLD_MOVE_NOT_ALLOWED_IN_COMBAT"
@@ -249,6 +396,7 @@ def test_mixed_combat_transition_and_timed_action_rejects_before_mutation(engine
 
 def test_optional_denied_move_does_not_poison_independent_travel(engine: WorldEngine) -> None:
     engine.upsert_location("c", "unreachable", "Unreachable", region="r")
+    _discover(engine, "unreachable")
     result = _resolve(engine, [
         {"intent_id": "bad", "type": "move", "parameters": {"destination": "unreachable"}, "optional": True},
         {"intent_id": "good", "type": "move", "parameters": {"destination": "b"}},
@@ -259,13 +407,21 @@ def test_optional_denied_move_does_not_poison_independent_travel(engine: WorldEn
 
 
 def test_dependency_skipped_move_replans_later_independent_travel(engine: WorldEngine) -> None:
+    _discover(engine, "c")
     result = _resolve(engine, [
-        {"intent_id": "denied", "type": "rules", "parameters": {"operation": "define_object"}, "optional": True},
+        {
+            "intent_id": "denied",
+            "type": "dialogue",
+            "parameters": {"npc_id": "guide", "topic": "remote"},
+            "optional": True,
+        },
         {"intent_id": "skipped_move", "type": "move", "parameters": {"destination": "c"}, "depends_on": ["denied"]},
         {"intent_id": "good", "type": "move", "parameters": {"destination": "b"}},
     ], continue_on_error=True)
-    assert result["steps"][0]["status"] == "rejected_by_pbem"
+    assert result["steps"][0]["status"] == "rejected_by_action_boundary"
     assert result["steps"][1]["status"] == "skipped_dependency_failed"
+    assert result["steps"][1]["error"]["stage"] == "dependency"
+    assert result["steps"][1]["error"]["code"] == "ACTION_DEPENDENCY_FAILED"
     assert result["steps"][2]["status"] == "completed"
     assert engine.get_character("c", "hero")["location"] == "b"
     ledger = next(item for item in result["action_time"]["entries"] if item["intent_id"] == "good")
@@ -277,6 +433,7 @@ def test_dependency_skipped_move_replans_later_independent_travel(engine: WorldE
 
 def test_successful_fpc_cannot_teleport_to_unreachable_location(engine: WorldEngine) -> None:
     engine.upsert_location("c", "unreachable", "Unreachable", region="r")
+    _discover(engine, "unreachable")
     engine.upsert_character(
         "c", "hero", "Hero", location="a", hp=20, max_hp=20, ac=14,
         abilities={"str": 20}, proficiency_bonus=6,
@@ -292,23 +449,32 @@ def test_successful_fpc_cannot_teleport_to_unreachable_location(engine: WorldEng
     assert engine.get_character("c", "hero")["location"] == "a"
 
 
-def test_actorless_pbem_read_remains_supported(engine: WorldEngine) -> None:
+def test_actorless_pbem_context_only_read_remains_supported(engine: WorldEngine) -> None:
+    before = engine.get_campaign("c")
     result = engine.resolve_turn(
         "c",
-        intents=[{"type": "route", "parameters": {"start": [0, 0], "goal": [0, 0]}}],
-        mode="plan",
+        mode="context_only",
         enforce_pbem=True,
     )
     assert result["status"] == "planned"
-    assert result["action_time"] == {"enabled": False, "reason": "actorless_pbem_read"}
+    assert result["capability_plan"] == []
+    assert result["action_time"] == {"enabled": False, "reason": "actorless_public_read"}
+    assert result["actor_key"] is None
+    assert engine.get_campaign("c")["revision"] == before["revision"]
+    assert engine.get_campaign("c")["world_time"] == before["world_time"]
 
 
 def test_time_commit_failure_reports_partial_action_without_false_charge(engine: WorldEngine) -> None:
     before = engine.get_campaign("c")["world_time"]
+    request = [{
+        "type": "check",
+        "parameters": {"ability": "str", "dc": 10},
+        "estimated_minutes": 7,
+    }]
     with patch.object(engine, "advance_world", side_effect=RuntimeError("injected")):
         result = _resolve(
             engine,
-            [{"type": "move", "parameters": {"destination": "b"}}],
+            request,
             idempotency_key="partial-time",
         )
     assert result["status"] == "partial_failed"
@@ -317,12 +483,12 @@ def test_time_commit_failure_reports_partial_action_without_false_charge(engine:
     assert result["steps"][0]["action_time"]["applied_minutes"] == 0
     assert result["steps"][0]["error"]["code"] == "ACTION_TIME_COMMIT_FAILED"
     assert result["action_time"]["recovery_required"] is True
-    assert result["action_time"]["recoveries"][0]["minutes_remaining"] == 90
-    assert engine.get_character("c", "hero")["location"] == "b"
+    assert result["action_time"]["recoveries"][0]["minutes_remaining"] == 7
+    assert engine.get_character("c", "hero")["location"] == "a"
     assert engine.get_campaign("c")["world_time"] == before
     replay = _resolve(
         engine,
-        [{"type": "move", "parameters": {"destination": "b"}}],
+        request,
         idempotency_key="partial-time",
     )
     assert replay["idempotent_replay"] is True
@@ -347,8 +513,45 @@ def test_interrupted_pending_turn_fails_closed_without_reexecution(engine: World
     assert engine.get_campaign("c")["world_time"] == after
 
 
-def test_post_charge_process_exit_persists_unknown_not_false_zero(engine: WorldEngine) -> None:
+def test_post_atomic_travel_exit_fails_closed_without_reexecution(engine: WorldEngine) -> None:
     request = [{"type": "move", "parameters": {"destination": "b"}}]
+    before = engine.get_campaign("c")["world_time"]
+    original_move = engine.move_actor
+
+    def commit_then_exit(*args, **kwargs):
+        original_move(*args, **kwargs)
+        raise SystemExit("injected after atomic travel commit")
+
+    with patch.object(engine, "move_actor", side_effect=commit_then_exit), pytest.raises(SystemExit):
+        _resolve(engine, request, idempotency_key="post-travel-exit")
+
+    after = engine.get_campaign("c")["world_time"]
+    assert _minutes_between(before, after) == 90
+    assert engine.get_character("c", "hero")["location"] == "b"
+    with engine._db() as db:
+        movement_count = db.execute(
+            "SELECT COUNT(*) FROM events WHERE campaign_id=? AND event_type='movement'",
+            ("c",),
+        ).fetchone()[0]
+
+    pending = _resolve(engine, request, idempotency_key="post-travel-exit")
+    assert pending["status"] == "pending_recovery"
+    assert pending["retry_blocked"] is True
+    assert engine.get_campaign("c")["world_time"] == after
+    assert engine.get_character("c", "hero")["location"] == "b"
+    with engine._db() as db:
+        assert db.execute(
+            "SELECT COUNT(*) FROM events WHERE campaign_id=? AND event_type='movement'",
+            ("c",),
+        ).fetchone()[0] == movement_count == 1
+
+
+def test_post_charge_process_exit_persists_unknown_not_false_zero(engine: WorldEngine) -> None:
+    request = [{
+        "type": "check",
+        "parameters": {"ability": "str", "dc": 10},
+        "estimated_minutes": 7,
+    }]
     before = engine.get_campaign("c")["world_time"]
     original = engine.advance_world
 
@@ -356,11 +559,10 @@ def test_post_charge_process_exit_persists_unknown_not_false_zero(engine: WorldE
         original(*args, **kwargs)
         raise SystemExit("injected after commit")
 
-    with patch.object(engine, "advance_world", side_effect=commit_then_exit):
-        with pytest.raises(SystemExit):
-            _resolve(engine, request, idempotency_key="post-charge-exit")
+    with patch.object(engine, "advance_world", side_effect=commit_then_exit), pytest.raises(SystemExit):
+        _resolve(engine, request, idempotency_key="post-charge-exit")
     after = engine.get_campaign("c")["world_time"]
-    assert _minutes_between(before, after) == 90
+    assert _minutes_between(before, after) == 7
     pending = _resolve(engine, request, idempotency_key="post-charge-exit")
     assert pending["status"] == "pending_recovery"
     ledger = pending["action_time"]["entries"][0]

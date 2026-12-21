@@ -245,8 +245,8 @@ def bridge_security_audit() -> dict[str, Any]:
     }
 
 
-def context_capacity_audit() -> dict[str, Any]:
-    path = ROOT / CONTEXT_RECEIPT
+def context_capacity_audit(*, receipt_path: str = CONTEXT_RECEIPT) -> dict[str, Any]:
+    path = ROOT / receipt_path
     receipt = json.loads(path.read_text(encoding="utf-8"))
     qualification = receipt.get("qualification") or {}
     expected_true = (
@@ -289,7 +289,7 @@ def context_capacity_audit() -> dict[str, Any]:
     }
     return {
         "release": RELEASE,
-        "receipt": CONTEXT_RECEIPT,
+        "receipt": receipt_path,
         "qualification": qualification,
         "expected_true_qualification_keys": list(expected_true),
         "measured_code_paths": list(expected_code_paths),

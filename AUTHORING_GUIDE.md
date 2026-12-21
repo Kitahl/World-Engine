@@ -6,6 +6,49 @@
 
 The operator may stage a `world_bible`, NPC archetypes, rules, reactions, recipes, mechanism operators, geography/climate, economy/logistics, settlement/population aggregates, and lazy NPC instances. Runtime decisions remain deterministic and canonical.
 
+### Existing business/farm and voluntary companion connections
+
+The public business adapter can inspect and supervise an existing active,
+character-owned local economy producer. It does not create ownership, an inn,
+employees or customers. Normal scheduled production remains authoritative.
+
+For the finite-extractor farm workflow, explicitly mark a real resource node
+with metadata `farm_public_action_enabled: true` and provide an actual active,
+character-owned local extractor. The adapter advances the normal schedule for
+60 minutes. This is not planting, crop growth stages, livestock, or a new
+weather-driven yield model; existing resource stock/regen rules still apply.
+
+An NPC may explicitly offer voluntary following with a stats object:
+`companion_offer: {version: 1, willing: true, fee: 5, currency_key: "gp"}`.
+This is trusted setting/NPC authoring, never a player-supplied recruit payload.
+Absence or revocation is not consent. At most four active/paused agreements are
+held by one character; fees transfer to the NPC, and resuming a paused agreement
+does not charge again. Following uses accessible direct movement links and
+pauses instead of teleporting. It does not imply combat allegiance or wages.
+
+### Player crafting profiles
+
+Opt in an existing recipe with `metadata.player_craftable: true`. Public callers
+select its ID; they do not supply ingredients, results, prices, skill or tools.
+Inputs/output must reference real campaign items with positive finite quantities;
+duration is `ceil(hours * 60)`, bounded to 1–1440 minutes.
+
+- Optional `station_tag`: a canonical current-location tag or matching active
+  accessible town-service kind. If a service has a constructed/registered
+  interior, the character must enter that interior before using its station.
+- Optional `metadata.required_tool_item_id`: a real campaign item with an enabled
+  equipment profile and a functional character-owned equipment unit. It cannot
+  also be consumed as a recipe input. Maintenance-locked or depleted tools do
+  not qualify; crafting preserves the tool.
+- Optional `skill`: a canonical qualification ID. An existing rule-object ID
+  requires an actual actor grant (including institution teaching); otherwise it
+  requires the matching skill proficiency on the actor's Rules profile.
+
+These are eligibility checks, not quality rolls. Recipe DC does not introduce a
+public random success mechanic. Recipe knowledge acquisition, quality/waste and
+interruptible production remain separate mechanisms. Building a workshop does
+not automatically author its recipes or grant a profession to the character.
+
 ## Trusted local workflow
 
 Authoring is not a public GPT Action. Use the standalone Companion Forge or the authenticated trusted operator API. The core actions are:
@@ -108,3 +151,25 @@ Canon locks are enforced during validation and promotion. Once an NPC is materia
 ## World bible
 
 The world bible is included in trusted context and lazy materialisation briefs, and translated into qualitative constraints in image prompts. It is the stable source for setting tone, technology, naming, magic prevalence and similar generation constants.
+
+## Player discovery targets
+
+`player_discovery_targets` is an optional additive, trusted-authoring array for
+`player.discovery.interact`. A row has an exact ID, an existing or staged
+`location_id`, a target kind (`person`, `object`, `building`, `terrain`,
+`clue`, or `document`), availability (`public`, `search_only`, or `private`),
+allowed actions, and bounded public title/summary. `readable_text` is bounded
+and required when `read` is enabled. A target may anchor to a validated local
+NPC, town service, spatial place, or scene feature.
+
+Only public targets can be explicitly inspected or read. Search-only targets
+can be found only by `search` or `listen`; private targets are stored but never
+projected or discoverable by this provider. Optional `check_policy` contains
+only an allowed server-owned skill and a DC from 1 through 30.
+
+To link a discovery to knowledge, use `linked_fact_id` for an already-existing
+active canonical fact and declare `belief_status`, `belief_confidence`, and
+`claim_kind`. A discovery never creates or edits a canonical fact. Static
+validation rejects missing facts, foreign anchors, unsupported fields, and
+target-ID overwrites; dry-run and promotion remain atomic through the existing
+authoring pipeline.

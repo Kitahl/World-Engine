@@ -9,6 +9,9 @@ from typing import Any, Iterable, Sequence, TYPE_CHECKING
 
 from .environment import EFFECT_TYPES as ENVIRONMENT_EFFECT_TYPES
 from .environment import EnvironmentKernel
+from .mechanism_event_policy import resolve_event_policy, validate_event_policy
+from .mechanism_execution_policy import enforce_execution_policy, validate_execution_policy
+from .sqlite_guard import verify_guarded_schema_once
 
 if TYPE_CHECKING:
     from .engine import WorldEngine
@@ -237,8 +240,18 @@ def prepare_mechanism_schema_db(db: sqlite3.Connection) -> list[dict[str, str]]:
 
 def verify_mechanism_schema_db(db: sqlite3.Connection) -> None:
     invalid = [table for table in _EXPECTED_COLUMNS if not _mechanism_table_shape_ok(db, table)]
-    if invalid:
-        raise RuntimeError(f"mechanism schema verification failed: {', '.join(invalid)}")
+    temp_shadowed = [
+        table
+        for table in _EXPECTED_COLUMNS
+        if db.execute(
+            """SELECT 1 FROM sqlite_temp_master
+               WHERE type IN ('table','view') AND lower(name)=lower(?)""",
+            (table,),
+        ).fetchone()
+    ]
+    if invalid or temp_shadowed:
+        failures = invalid + [f"temp.{table}" for table in temp_shadowed]
+        raise RuntimeError(f"mechanism schema verification failed: {', '.join(failures)}")
     violations = []
     for table in _EXPECTED_COLUMNS:
         violations.extend(db.execute(f'PRAGMA foreign_key_check("{table}")').fetchall())
@@ -270,7 +283,8 @@ _READ_SOURCES = {
 _EFFECT_OPS = {
     "need.adjust", "inventory.adjust", "resource.adjust", "world_state.set",
     "relationship.adjust", "actor.move", "environment.apply", "fact.assert",
-    "belief.set",
+    "belief.set", "employment.reserve", "employment.work", "institution.mission.propose",
+    "organization.office.propose",
 }
 _COST_OPS = {"need.adjust", "inventory.adjust", "resource.adjust"}
 _REL_FIELDS = {"trust", "fear", "respect", "affection"}
@@ -285,6 +299,7 @@ _ENTITY_TABLES: dict[str, tuple[str, str]] = {
     "combat": ("combats", "id"),
     "service": ("town_services", "name"),
     "homestead": ("homesteads", "id"),
+    "job": ("npc_jobs", "title"),
 }
 
 
@@ -382,7 +397,9 @@ class MechanismKernel:
 
     @staticmethod
     def _require_schema_db(db: sqlite3.Connection) -> None:
-        verify_mechanism_schema_db(db)
+        verify_guarded_schema_once(
+            db, "mechanism:MOP-1.0", verify_mechanism_schema_db,
+        )
 
     @staticmethod
     def _binding_refs(context: dict[str, Any]) -> dict[str, Any]:
@@ -557,9 +574,13 @@ class MechanismKernel:
             "world_state.set": common | {"scope_binding", "scope_type", "scope_id", "key", "value"},
             "relationship.adjust": common | {"source_binding", "target_binding", "source_id", "target_id", "trust_delta", "fear_delta", "respect_delta", "affection_delta"},
             "actor.move": common | {"binding", "kind", "actor_id", "location_binding", "location_id"},
+            "employment.reserve": common | {"binding", "job_id"},
+            "employment.work": common | {"binding", "job_id"},
             "environment.apply": common | {"target_binding", "target_key", "target_type", "target_id", "effect_type", "intensity", "amount", "source_key", "state"},
             "fact.assert": common | {"fact_id", "subject_binding", "subject_key", "predicate", "object_type", "value", "confidence", "status", "source_event_id", "valid_from", "valid_to", "provenance"},
             "belief.set": common | {"binding", "believer_key", "fact_id", "value", "confidence", "source_binding", "source_key", "status", "provenance"},
+            "institution.mission.propose": common | {"binding", "policy_id"},
+            "organization.office.propose": common | {"binding", "policy_id"},
         }[op]
         unknown = set(effect) - fields
         if unknown:
@@ -571,13 +592,25 @@ class MechanismKernel:
             "world_state.set": ("key", "value"),
             "relationship.adjust": (),
             "actor.move": (),
+            "employment.reserve": ("binding", "job_id"),
+            "employment.work": ("binding", "job_id"),
             "environment.apply": ("effect_type",),
             "fact.assert": ("fact_id", "predicate", "value"),
             "belief.set": ("fact_id", "value"),
+            "institution.mission.propose": ("binding", "policy_id"),
+            "organization.office.propose": ("binding", "policy_id"),
         }[op]
         for field in required:
             if field not in effect or effect.get(field) in (None, ""):
                 raise ValueError(f"{path}.{field} is required")
+        if op in {"employment.reserve", "employment.work"}:
+            for field in ("binding", "job_id"):
+                if not isinstance(effect[field], str) or not effect[field].strip():
+                    raise ValueError(f"{path}.{field} must be a non-empty string")
+        if op in {"institution.mission.propose", "organization.office.propose"}:
+            for field in ("binding", "policy_id"):
+                if not isinstance(effect[field], str) or not effect[field].strip():
+                    raise ValueError(f"{path}.{field} must be a non-empty string")
         for field in (
             "delta", "trust_delta", "fear_delta", "respect_delta", "affection_delta",
             "intensity", "amount", "confidence",
@@ -701,6 +734,16 @@ class MechanismKernel:
         metadata = document.get("metadata") or {}
         if not isinstance(metadata, dict):
             raise ValueError("operator.metadata must be an object")
+        private_role = validate_event_policy(metadata, normalized_bindings)
+        if private_role is not None and any(
+            effect["op"] not in {"inventory.adjust", "need.adjust"}
+            for effect in costs + effects
+        ):
+            raise ValueError("actor-private event policy supports only inventory and need effects")
+        if validate_execution_policy(metadata) is not None:
+            actor_spec = normalized_bindings.get("actor") or {}
+            if not actor_spec.get("required") or not set(actor_spec.get("kinds") or []).issubset({"npc", "character"}) or not actor_spec.get("kinds"):
+                raise ValueError("Agency execution policy requires an actor binding")
         normalized = {
             "id": operator_id,
             "name": name,
@@ -1302,6 +1345,30 @@ class MechanismKernel:
             raise RuntimeError("mechanism effect callback is unavailable")
         return callback
 
+    def _institution_mission_effect_db(
+        self,
+        db: sqlite3.Connection,
+        campaign_id: str,
+        effect: dict[str, Any],
+        bindings: dict[str, Any],
+        *,
+        phase: str,
+        revision: int | None,
+        world_time: str,
+    ) -> dict[str, Any]:
+        # Import lazily: Agency imports MechanismKernel for its planner.
+        from .agency import AgencyKernel
+
+        return AgencyKernel(self.e)._institution_mission_effect_db(
+            db,
+            campaign_id,
+            effect,
+            bindings,
+            phase=phase,
+            revision=revision,
+            world_time=world_time,
+        )
+
     @staticmethod
     def _private_bindings(context: dict[str, Any]) -> dict[str, Any]:
         return {key: value for key, value in context.items() if key not in {"world_time", "campaign_id"}}
@@ -1317,21 +1384,7 @@ class MechanismKernel:
     ) -> dict[str, Any]:
         if not effects:
             return {"passed": True, "checks": []}
-        try:
-            callback = self._effect_callback()
-        except RuntimeError:
-            return {
-                "passed": False,
-                "checks": [
-                    {
-                        "index": index,
-                        "op": str(effect.get("op") or ""),
-                        "passed": False,
-                        "reason_code": "callback_unavailable",
-                    }
-                    for index, effect in enumerate(effects)
-                ],
-            }
+        callback = None
         overlay: dict[str, Any] = {}
         checks: list[dict[str, Any]] = []
         passed = True
@@ -1339,18 +1392,25 @@ class MechanismKernel:
         for index, raw in enumerate(effects):
             effect = self._resolve_ref(raw, context)
             try:
-                result = callback(
-                    db,
-                    campaign_id,
-                    effect,
-                    bindings,
-                    phase="preflight",
-                    overlay=overlay,
-                    revision=None,
-                    world_time=str(context["world_time"]),
-                    operator_id=operator_id,
-                    execution_id=None,
-                )
+                if str(effect.get("op") or "") == "institution.mission.propose":
+                    result = self._institution_mission_effect_db(
+                        db, campaign_id, effect, bindings, phase="preflight",
+                        revision=None, world_time=str(context["world_time"]),
+                    )
+                elif str(effect.get("op") or "") == "organization.office.propose":
+                    from .organization_offices import OrganizationOfficeKernel
+
+                    result = OrganizationOfficeKernel(self.e).office_effect_db(
+                        db, campaign_id, effect, bindings, phase="preflight",
+                        revision=None, world_time=str(context["world_time"]),
+                    )
+                else:
+                    callback = callback or self._effect_callback()
+                    result = callback(
+                        db, campaign_id, effect, bindings, phase="preflight", overlay=overlay,
+                        revision=None, world_time=str(context["world_time"]), operator_id=operator_id,
+                        execution_id=None,
+                    )
                 ok = isinstance(result, dict) and result.get("passed") is True
                 if ok:
                     reason_code = str(result.get("reason_code") or "ok")
@@ -1381,24 +1441,31 @@ class MechanismKernel:
     ) -> list[dict[str, Any]]:
         if not effects:
             return []
-        callback = self._effect_callback()
+        callback = None
         bindings = self._private_bindings(context)
         overlay: dict[str, Any] = {}
         results: list[dict[str, Any]] = []
         for index, raw in enumerate(effects):
             effect = self._resolve_ref(raw, context)
-            callback_result = callback(
-                db,
-                campaign_id,
-                effect,
-                bindings,
-                phase="apply",
-                overlay=overlay,
-                revision=revision,
-                world_time=world_time,
-                operator_id=operator_id,
-                execution_id=execution_id,
-            )
+            if str(effect.get("op") or "") == "institution.mission.propose":
+                callback_result = self._institution_mission_effect_db(
+                    db, campaign_id, effect, bindings, phase="apply", revision=revision,
+                    world_time=world_time,
+                )
+            elif str(effect.get("op") or "") == "organization.office.propose":
+                from .organization_offices import OrganizationOfficeKernel
+
+                callback_result = OrganizationOfficeKernel(self.e).office_effect_db(
+                    db, campaign_id, effect, bindings, phase="apply",
+                    revision=revision, world_time=world_time,
+                )
+            else:
+                callback = callback or self._effect_callback()
+                callback_result = callback(
+                    db, campaign_id, effect, bindings, phase="apply", overlay=overlay,
+                    revision=revision, world_time=world_time, operator_id=operator_id,
+                    execution_id=execution_id,
+                )
             if not isinstance(callback_result, dict) or callback_result.get("applied") is not True:
                 raise RuntimeError(f"mechanism effect callback did not apply effect {index}")
             public_result = _stable_projection(callback_result.get("result") or {})
@@ -1418,8 +1485,12 @@ class MechanismKernel:
         campaign_id: str,
         operator: dict[str, Any],
         supplied_bindings: dict[str, Any] | None,
+        *,
+        world_time: str | None = None,
     ) -> tuple[dict[str, Any], dict[str, Any]]:
         context = self._bind_operator_db(db, campaign_id, operator, supplied_bindings)
+        if world_time is not None:
+            context["world_time"] = str(world_time)
         predicate_trace = self._evaluate_predicate_db(db, campaign_id, operator["preconditions"], context)
         preflight = self._preflight_effects_db(
             db,
@@ -1471,6 +1542,18 @@ class MechanismKernel:
         }]
         event_ids: list[int] = []
         binding_refs = self._binding_refs(context)
+        event_policy: dict[str, Any] = resolve_event_policy(
+            operator["metadata"], operator["bindings"], context
+        )
+        employment_effects = [effect for effect in operator["effects"] if str(effect.get("op")) in {"employment.reserve", "employment.work"}]
+        if employment_effects:
+            principal = context.get(str(employment_effects[0].get("binding"))) or {}
+            if principal.get("kind") != "npc" or not principal.get("id"):
+                raise ValueError("employment event requires a bound NPC principal")
+            event_policy = {
+                "sensitivity": "PRIVATE", "scope_type": "ENTITY",
+                "principal_kind": "npc", "principal_id": str(principal["id"]),
+            }
         for raw in emits:
             emit = _stable_projection(self._resolve_ref(raw, context))
             payload = {
@@ -1479,6 +1562,8 @@ class MechanismKernel:
                 "bindings": binding_refs,
                 **dict(emit.get("payload") or {}),
             }
+            if event_policy:
+                payload["perceivable"] = False
             _assert_json_limits(payload, "mechanism event payload", max_bytes=MAX_RUNTIME_BYTES)
             event_ids.append(self.e._insert_event(
                 db,
@@ -1491,6 +1576,7 @@ class MechanismKernel:
                 target_id=str(emit.get("target_id")) if emit.get("target_id") is not None else None,
                 payload=payload,
                 world_time_override=str(context["world_time"]),
+                **event_policy,
             ))
         return event_ids
 
@@ -1579,7 +1665,10 @@ class MechanismKernel:
             raise ValueError(
                 f"revision conflict: expected {expected_revision}, current {before_revision}"
             )
-        context, evaluation = self._evaluate_db(db, campaign_id, operator, bindings)
+        context, evaluation = self._evaluate_db(
+            db, campaign_id, operator, bindings,
+            world_time=str(world_time or campaign["world_time"]),
+        )
         if dry_run:
             return {
                 "dry_run": True,
@@ -1594,6 +1683,10 @@ class MechanismKernel:
             raise ValueError(
                 "operator is not eligible: " + ", ".join(evaluation["reasons"])
             )
+        enforce_execution_policy(
+            db, campaign_id, operator, context, execution_scope=scope,
+            step_identity=step_identity, idempotency_key=raw_idempotency_key,
+        )
         if revision is None:
             after_revision = self.e._next_revision(db, campaign_id)
         else:

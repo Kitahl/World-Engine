@@ -75,8 +75,20 @@ def test_source_schema_exposes_exact_bootstrap_shape() -> None:
     api._validate_public_turn_request(request)
     assert request.mode == "bootstrap"
     assert request.actor_kind is None and request.actor_id is None and request.intents == []
+    assert request.campaign_setup is not None
+    assert request.campaign_setup.enable_autonomous_items is True
+    bootstrap = CURRENT_SCHEMA["components"]["schemas"]["CampaignBootstrapRequest"]
+    autonomous_items = bootstrap["properties"]["enable_autonomous_items"]
+    assert autonomous_items["type"] == "boolean"
+    assert autonomous_items["default"] is True
+    spatial_mode = bootstrap["properties"]["spatial_mode"]
+    assert spatial_mode["type"] == "string"
+    assert set(spatial_mode["enum"]) == {"original", "custom", "canonical"}
+    setting = bootstrap["properties"]["setting"]
+    assert {"$ref": "#/components/schemas/CampaignSettingBrief"} in setting["anyOf"]
+    assert {"type": "null"} in setting["anyOf"]
     assert endpoint.action_schema_supports_bootstrap(CURRENT_SCHEMA)
-    assert CURRENT_SCHEMA["info"]["version"] == endpoint.VERSION == "5.5.2"
+    assert CURRENT_SCHEMA["info"]["version"] == endpoint.VERSION == "5.7.0"
     assert len((ROOT / "CUSTOM_GPT_INSTRUCTIONS_V532.txt").read_bytes()) <= 8_000
 
 
@@ -106,7 +118,7 @@ def test_stale_520_schema_is_replaced_and_same_url_requires_reimport(tmp_path: P
     state = json.loads((data / endpoint.ACTION_SCHEMA_STATE).read_text(encoding="utf-8"))
 
     assert generated == persistent
-    assert generated["info"]["version"] == endpoint.VERSION == "5.5.2"
+    assert generated["info"]["version"] == endpoint.VERSION == "5.7.0"
     assert generated["servers"] == [{"url": PUBLIC_URL}]
     assert endpoint.action_schema_supports_bootstrap(generated)
     digest = endpoint.action_schema_sha256(generated)
@@ -181,7 +193,7 @@ def test_companion_copy_regenerates_current_schema_before_clipboard(monkeypatch,
     assert "schema" not in result and "public_url" not in result
     assert len(copied) == 1
     schema = json.loads(copied[0])
-    assert schema["info"]["version"] == endpoint.VERSION == "5.5.2"
+    assert schema["info"]["version"] == endpoint.VERSION == "5.7.0"
     assert endpoint.action_schema_supports_bootstrap(schema)
     assert result["action_reimport_required"] is True
 
@@ -285,6 +297,17 @@ def test_schema_validator_rejects_malformed_mode_and_campaign_setup() -> None:
     unresolved_setup = json.loads(json.dumps(CURRENT_SCHEMA))
     del unresolved_setup["components"]["schemas"]["CampaignBootstrapRequest"]
     assert endpoint.action_schema_supports_bootstrap(unresolved_setup) is False
+
+
+def test_schema_validator_rejects_missing_current_bootstrap_controls() -> None:
+    for field in ("spatial_mode", "setting", "enable_autonomous_items"):
+        stale = json.loads(json.dumps(CURRENT_SCHEMA))
+        stale["components"]["schemas"]["CampaignBootstrapRequest"]["properties"].pop(field)
+        assert endpoint.action_schema_supports_bootstrap(stale) is False
+
+    stale_spatial_mode = json.loads(json.dumps(CURRENT_SCHEMA))
+    stale_spatial_mode["components"]["schemas"]["CampaignBootstrapRequest"]["properties"]["spatial_mode"]["enum"].remove("custom")
+    assert endpoint.action_schema_supports_bootstrap(stale_spatial_mode) is False
 
 
 def test_concurrent_schema_refreshes_use_unique_atomic_files_and_lock(tmp_path: Path) -> None:

@@ -10,20 +10,53 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from .agency import AgencyKernel
+from .crop_lifecycle import (
+    CROP_PROFILE_KEY,
+    CropLifecycleError,
+    CropLifecycleKernel,
+    normalize_starter_farm_profile,
+)
 from .economy import EconomyKernel
 from .incidents import IncidentKernel
+from .institution_mission_setup import (
+    InstitutionFavorSetupError,
+    normalize_institution_favor_profile,
+    normalize_institution_favor_setup,
+    register_institution_favor_setup_db,
+)
 from .mechanisms import MechanismKernel
+from .npc_life import NpcLifeKernel
+from .organizations import OrganizationKernel
+from .organization_office_authoring import (
+    normalize_organization_office_setup,
+    register_organization_office_setup_db,
+)
+from .setting_rules_setup import (
+    normalize_setting_rules_setup,
+    register_setting_rules_setup_db,
+)
+from .player_business import (
+    BUSINESS_SALE_OFFER_KEY,
+    PlayerBusinessError,
+    normalize_business_sale_offer,
+)
+from .business_setup import normalize_starter_business_profile
 from .politics import PoliticsKernel
 from .population import PopulationKernel
 from .procedural import (
     GENERATION_CONTRACT_VERSION,
     SUPPORTED_GENERATION_CONTRACTS,
+    ProceduralWorldGenerator,
     _digest,
 )
 from .quests import QuestRuntimeKernel
 from .rules import RulesKernel
 from .simulation import CADENCE_SECONDS, TARGETS
-from .spatial import promote_spatial_package_db, validate_spatial_package
+from .spatial import (
+    promote_spatial_package_db,
+    semantic_digest,
+    validate_spatial_package,
+)
 from .world_systems import weather_weight_validation_errors
 
 if TYPE_CHECKING:
@@ -147,29 +180,44 @@ _GENERATED_SECTIONS = {
     "economy_markets", "economy_market_items", "economy_extractors",
     "economy_producers", "economy_routes", "economy_supply_links",
     "economy_inventories", "economy_balances", "settlement_profiles",
-    "population_cohorts",
+    "population_cohorts", "town_services", "player_freight_setups",
+    "institution_favor_setups", "organization_office_setups", "setting_rules_setups",
     "operators",
+    # Optional, authored capability grants.  The generator never creates
+    # these itself: arbitrary settings must name their own local build terms.
+    "player_construction_rights",
+    "player_discovery_targets",
     "spatial",
 }
 _GENERATED_ROW_CAPS = {
     "items": 16, "locations": 20, "location_links": 40, "factions": 8,
-    "archetypes": 8, "npcs": 40, "characters": 4, "resource_nodes": 40,
+    # Up to twenty dedicated, role-safe service providers may accompany the
+    # forty configured faction NPCs. They avoid assigning authored characters
+    # jobs their supplied descriptions do not support.
+    "archetypes": 8, "npcs": 60, "characters": 4, "resource_nodes": 40,
     "quests": 8, "faction_relations": 28, "climates": 20, "recipes": 16,
     "rules": 16, "economy_markets": 20, "economy_market_items": 320,
     "economy_extractors": 40, "economy_producers": 20,
     "economy_routes": 96, "economy_supply_links": 96,
     "economy_inventories": 320, "economy_balances": 32,
-    "settlement_profiles": 20, "population_cohorts": 80,
+    "settlement_profiles": 20, "population_cohorts": 80, "town_services": 20,
+    "player_freight_setups": 20, "institution_favor_setups": 1,
+    "organization_office_setups": 8,
+    "setting_rules_setups": 1,
     "operators": 16, "quest_templates": 8, "agency_affordances": 40,
     "agency_goals": 40, "agency_personality_values": 80,
     "politics_controls": 20, "politics_claims": 40,
     "politics_grievances": 28, "incident_definitions": 16,
+    "employment_jobs": 40,
+    "player_construction_rights": 100,
+    "player_discovery_targets": 200,
 }
 
 _RUNTIME_AUTHORING_SECTIONS = (
     "operators", "quest_templates", "agency_affordances", "agency_goals",
     "agency_personality_values", "politics_controls", "politics_claims",
     "politics_grievances", "incident_definitions",
+    "employment_jobs",
 )
 _NESTED_RUNTIME_SECTIONS = tuple(
     section for section in _RUNTIME_AUTHORING_SECTIONS if section != "operators"
@@ -181,6 +229,21 @@ _ECONOMY_AUTHORING_SECTIONS = (
     "economy_inventories", "economy_balances",
 )
 _POPULATION_AUTHORING_SECTIONS = ("settlement_profiles", "population_cohorts")
+
+
+def _registered_service_interior_id(campaign_id: str, service_id: str) -> str:
+    """Mirror ConstructionKernel's stable registered-service interior identity."""
+    from .construction import CONSTRUCTION_INTERIOR_VERSION
+
+    project_id = "registered-service:" + semantic_digest({
+        "version": CONSTRUCTION_INTERIOR_VERSION,
+        "campaign_id": campaign_id,
+        "service_id": service_id,
+    })[:40]
+    return "constructed-interior:" + semantic_digest({
+        "version": CONSTRUCTION_INTERIOR_VERSION,
+        "project_id": project_id,
+    })
 
 
 class AuthoringKernel:
@@ -318,7 +381,7 @@ class AuthoringKernel:
             "npcs", "characters", "resource_nodes", "quests", "faction_relations",
             "regional_climate", "economy_markets", "economy_extractors",
             "economy_producers", "economy_routes", "settlement_profiles",
-            "population_cohorts",
+            "population_cohorts", "town_services",
             "mechanism_operators", "quest_runtime_instances", "agency_affordances",
             "agency_goals", "agency_personality_values", "politics_claims",
             "politics_grievances", "politics_territorial_control",
@@ -402,7 +465,7 @@ class AuthoringKernel:
                 return None
             try:
                 number = float(value)
-            except (TypeError, ValueError):
+            except (TypeError, ValueError, OverflowError):
                 err(path, "must be a finite number")
                 return None
             if not math.isfinite(number):
@@ -421,12 +484,109 @@ class AuthoringKernel:
             existing_locations = {r["id"] for r in db.execute("SELECT id FROM locations WHERE campaign_id=?", (campaign_id,))}
             existing_items = {r["id"] for r in db.execute("SELECT id FROM item_defs WHERE campaign_id=?", (campaign_id,))}
             existing_factions = {r["id"] for r in db.execute("SELECT id FROM factions WHERE campaign_id=?", (campaign_id,))}
-            existing_npcs = {r["id"] for r in db.execute("SELECT id FROM npcs WHERE campaign_id=?", (campaign_id,))}
-            existing_characters = {r["id"] for r in db.execute("SELECT id FROM characters WHERE campaign_id=?", (campaign_id,))}
+            existing_npc_rows = db.execute(
+                "SELECT id,location FROM npcs WHERE campaign_id=?", (campaign_id,)
+            ).fetchall()
+            existing_npcs = {r["id"] for r in existing_npc_rows}
+            existing_npc_locations = {
+                str(r["id"]): str(r["location"]) for r in existing_npc_rows
+            }
+            existing_character_rows = db.execute(
+                "SELECT id,location FROM characters WHERE campaign_id=?", (campaign_id,)
+            ).fetchall()
+            existing_characters = {r["id"] for r in existing_character_rows}
+            existing_character_locations = {
+                str(r["id"]): str(r["location"] or "")
+                for r in existing_character_rows
+            }
             existing_recipes = {r["id"] for r in db.execute("SELECT id FROM recipes WHERE campaign_id=?", (campaign_id,))}
             existing_resource_nodes = {r["id"] for r in db.execute("SELECT id FROM resource_nodes WHERE campaign_id=?", (campaign_id,))}
             existing_markets = {r["id"] for r in db.execute("SELECT id FROM economy_markets WHERE campaign_id=?", (campaign_id,))}
-            existing_routes = {r["id"] for r in db.execute("SELECT id FROM economy_routes WHERE campaign_id=?", (campaign_id,))}
+            existing_market_currency_keys = {
+                str(r["currency_key"])
+                for r in db.execute(
+                    "SELECT currency_key FROM economy_markets WHERE campaign_id=?",
+                    (campaign_id,),
+                )
+            }
+            existing_balance_keys = {
+                (str(r["owner_kind"]), str(r["owner_id"]), str(r["currency_key"]))
+                for r in db.execute(
+                    """SELECT owner_kind,owner_id,currency_key FROM owner_balances
+                       WHERE campaign_id=?""",
+                    (campaign_id,),
+                )
+            }
+            existing_services = {
+                r["id"]
+                for r in db.execute(
+                    "SELECT id FROM town_services WHERE campaign_id=?", (campaign_id,)
+                )
+            }
+            existing_facts = {
+                str(r["fact_id"])
+                for r in db.execute(
+                    "SELECT fact_id FROM we4_facts WHERE campaign_id=? AND status<>'retracted'",
+                    (campaign_id,),
+                )
+            }
+            existing_discovery_target_ids = {
+                str(r["id"])
+                for r in db.execute(
+                    "SELECT id FROM player_discovery_targets WHERE campaign_id=?",
+                    (campaign_id,),
+                )
+            }
+            existing_scene_features = {
+                f"{r['scene_id']}:{r['id']}": str(r["location_id"])
+                for r in db.execute(
+                    """SELECT sf.scene_id,sf.id,s.location_id FROM scene_features sf
+                       JOIN scenes s ON s.campaign_id=sf.campaign_id AND s.id=sf.scene_id
+                       WHERE sf.campaign_id=?""",
+                    (campaign_id,),
+                )
+            }
+            existing_spatial_places = {
+                str(r["location_id"])
+                for r in db.execute(
+                    "SELECT location_id FROM spatial_places WHERE campaign_id=?",
+                    (campaign_id,),
+                )
+            }
+            existing_route_rows = db.execute(
+                "SELECT id,from_location_id,to_location_id,travel_hours,"
+                "capacity_qty_per_day,risk,cost_per_qty,carrier_owner_kind,"
+                "carrier_owner_id,active FROM economy_routes WHERE campaign_id=?",
+                (campaign_id,),
+            ).fetchall()
+            existing_routes = {r["id"] for r in existing_route_rows}
+            existing_route_details = {
+                str(r["id"]): dict(r) for r in existing_route_rows
+            }
+            existing_storage_rows = db.execute(
+                "SELECT id,location_id FROM player_possession_storages "
+                "WHERE campaign_id=?",
+                (campaign_id,),
+            ).fetchall()
+            existing_storages = {str(r["id"]) for r in existing_storage_rows}
+            existing_storage_locations = {
+                str(r["id"]): str(r["location_id"]) for r in existing_storage_rows
+            }
+            existing_market_locations = {
+                str(r["location_id"])
+                for r in db.execute(
+                    "SELECT location_id FROM economy_markets WHERE campaign_id=?",
+                    (campaign_id,),
+                )
+            }
+            existing_stocked_locations = {
+                str(r["owner_id"])
+                for r in db.execute(
+                    "SELECT DISTINCT owner_id FROM inventories WHERE campaign_id=? "
+                    "AND owner_kind='location' AND qty>0",
+                    (campaign_id,),
+                )
+            }
             existing_operator_ids = {r["id"] for r in db.execute("SELECT id FROM mechanism_operators WHERE campaign_id=?", (campaign_id,))}
             existing_quest_runtime_ids = {r["quest_id"] for r in db.execute("SELECT quest_id FROM quest_runtime_instances WHERE campaign_id=?", (campaign_id,))}
             existing_affordance_ids = {r["id"] for r in db.execute("SELECT id FROM agency_affordances WHERE campaign_id=?", (campaign_id,))}
@@ -458,22 +618,65 @@ class AuthoringKernel:
                 {r["id"] for r in db.execute("SELECT id FROM incident_definitions WHERE campaign_id=?", (campaign_id,))}
                 if "incident_definitions" in table_names else set()
             )
+            existing_job_ids = (
+                {r["id"] for r in db.execute("SELECT id FROM npc_jobs WHERE campaign_id=?", (campaign_id,))}
+                if "npc_jobs" in table_names else set()
+            )
             existing_climates = {
                 (str(r["scope_type"]), str(r["scope_id"]))
                 for r in db.execute("SELECT scope_type,scope_id FROM regional_climate WHERE campaign_id=?", (campaign_id,))
             }
             locked = {(r["object_kind"], r["object_id"]) for r in db.execute("SELECT object_kind,object_id FROM canon_locks WHERE campaign_id=?", (campaign_id,))}
-            campaign = db.execute("SELECT revision FROM campaigns WHERE id=?", (campaign_id,)).fetchone()
+            existing_construction_right_rows = db.execute(
+                    """SELECT asset_id,owner_id FROM ownership WHERE campaign_id=?
+                       AND asset_kind='construction_right'""",
+                    (campaign_id,),
+                ).fetchall()
+            existing_construction_rights = {
+                str(r["asset_id"]) for r in existing_construction_right_rows
+            }
+            existing_construction_right_counts: dict[str, int] = {}
+            for _right_row in existing_construction_right_rows:
+                _owner = str(_right_row["owner_id"] or "")
+                existing_construction_right_counts[_owner] = (
+                    existing_construction_right_counts.get(_owner, 0) + 1
+                )
+            existing_controls = {
+                str(r["location_id"]): str(r["controller_faction_id"])
+                for r in db.execute(
+                    """SELECT location_id,controller_faction_id
+                       FROM politics_territorial_control WHERE campaign_id=?""",
+                    (campaign_id,),
+                )
+            } if "politics_territorial_control" in table_names else {}
+            campaign = db.execute(
+                "SELECT revision,world_time FROM campaigns WHERE id=?", (campaign_id,)
+            ).fetchone()
             material_counts = self._campaign_material_counts_db(db, campaign_id)
         staged_items = {str(x.get("id")) for x in payload.get("items", []) if x.get("id")}
         staged_locations = {str(x.get("id")) for x in payload.get("locations", []) if x.get("id")}
         staged_factions = {str(x.get("id")) for x in payload.get("factions", []) if x.get("id")}
         staged_npcs = {str(x.get("id")) for x in payload.get("npcs", []) if x.get("id")}
+        staged_npc_locations = {
+            str(x.get("id")): str(x.get("location"))
+            for x in payload.get("npcs", [])
+            if isinstance(x, dict) and x.get("id") and x.get("location")
+        }
         staged_characters = {str(x.get("id")) for x in payload.get("characters", []) if x.get("id")}
+        staged_character_locations = {
+            str(x.get("id")): str(x.get("location") or "")
+            for x in payload.get("characters", [])
+            if isinstance(x, dict) and x.get("id")
+        }
         staged_recipes = {str(x.get("id")) for x in payload.get("recipes", []) if x.get("id")}
         staged_resource_nodes = {str(x.get("id")) for x in payload.get("resource_nodes", []) if x.get("id")}
         staged_markets = {str(x.get("id")) for x in payload.get("economy_markets", []) if x.get("id")}
         staged_routes = {str(x.get("id")) for x in payload.get("economy_routes", []) if x.get("id")}
+        staged_route_details = {
+            str(x.get("id")): x
+            for x in payload.get("economy_routes", [])
+            if isinstance(x, dict) and x.get("id")
+        }
         locations = existing_locations | staged_locations
         items = existing_items | staged_items
         factions = existing_factions | staged_factions
@@ -482,11 +685,238 @@ class AuthoringKernel:
         resource_nodes = existing_resource_nodes | staged_resource_nodes
         markets = existing_markets | staged_markets
         routes = existing_routes | staged_routes
+        route_details = {**existing_route_details, **staged_route_details}
+        storages = existing_storages
+        storage_locations = existing_storage_locations
+        staged_services = {
+            str(x.get("id")) for x in payload.get("town_services", [])
+            if isinstance(x, dict) and x.get("id")
+        }
+        staged_service_locations = {
+            str(x.get("id")): str(x.get("location_id") or "")
+            for x in payload.get("town_services", [])
+            if isinstance(x, dict) and x.get("id")
+        }
         staged_operator_ids = {
             str(row.get("id")) for row in payload.get("operators", [])
             if isinstance(row, dict) and row.get("id")
         }
         operators = existing_operator_ids | staged_operator_ids
+
+        # Optional player construction rights are a trusted authoring document,
+        # not a player-facing input.  Keep their document deliberately small:
+        # the public provider later accepts only right/blueprint/quote IDs.
+        construction_rights = payload.get("player_construction_rights", [])
+        if not isinstance(construction_rights, list):
+            err("player_construction_rights", "must be an array")
+            construction_rights = []
+        if len(construction_rights) > 100:
+            err("player_construction_rights", "row cap is 100")
+        right_ids: set[str] = set()
+        right_counts: dict[str, int] = {}
+        runtime_controls = {
+            str(row.get("location_id") or ""): str(row.get("controller_faction_id") or "")
+            for row in authored_rows("politics_controls")
+            if isinstance(row, dict)
+        }
+        character_locations = {
+            **existing_character_locations,
+            **staged_character_locations,
+        }
+        try:
+            campaign_world_time = datetime.fromisoformat(str(campaign["world_time"]))
+            if campaign_world_time.tzinfo is None:
+                campaign_world_time = campaign_world_time.replace(tzinfo=timezone.utc)
+        except (TypeError, ValueError):
+            campaign_world_time = datetime.now(timezone.utc)
+        for index, raw_right in enumerate(construction_rights):
+            path = f"player_construction_rights[{index}]"
+            if not isinstance(raw_right, dict):
+                err(path, "must be an object")
+                continue
+            allowed = {
+                "id", "character_id", "sponsor_faction_id", "location_id",
+                "blueprint", "construction", "expires_world_time",
+            }
+            if set(raw_right) != allowed:
+                err(path, "fields must be exactly id, character_id, sponsor_faction_id, location_id, blueprint, construction, expires_world_time")
+                continue
+            right_id = str(raw_right.get("id") or "")
+            try:
+                if self.e._clean_id(right_id) != right_id:
+                    raise ValueError
+            except (TypeError, ValueError):
+                err(path + ".id", "must be a canonical identifier")
+            if not right_id:
+                err(path + ".id", "required")
+            elif right_id in right_ids or right_id in existing_construction_rights:
+                err(path + ".id", "duplicate construction right")
+            right_ids.add(right_id)
+            character_id = str(raw_right.get("character_id") or "")
+            location_id = str(raw_right.get("location_id") or "")
+            sponsor_id = str(raw_right.get("sponsor_faction_id") or "")
+            if character_id not in (existing_characters | staged_characters):
+                err(path + ".character_id", "unknown character")
+            elif character_locations.get(character_id) != location_id:
+                err(path + ".location_id", "must be the character's current location")
+            if location_id not in locations:
+                err(path + ".location_id", "unknown location")
+            if sponsor_id not in factions:
+                err(path + ".sponsor_faction_id", "unknown faction")
+            expected_controller = runtime_controls.get(location_id, existing_controls.get(location_id))
+            if expected_controller != sponsor_id:
+                err(path + ".sponsor_faction_id", "must currently control the construction location")
+            right_counts[character_id] = right_counts.get(character_id, 0) + 1
+            try:
+                from .player_construction import PlayerConstructionKernel
+                blueprint = PlayerConstructionKernel(self.e)._normalize_blueprint(raw_right["blueprint"])
+                for requirement in blueprint["requirements"]:
+                    if requirement["kind"] == "inventory" and requirement["key"] not in items:
+                        err(path + ".blueprint.requirements", f"unknown material item: {requirement['key']}")
+            except (KeyError, TypeError, ValueError) as exc:
+                err(path + ".blueprint", str(exc)[:300])
+                blueprint = None
+            construction = raw_right.get("construction")
+            if not isinstance(construction, dict):
+                err(path + ".construction", "must be an object")
+            else:
+                required = {"map_id", "ward_id", "footprint", "physical", "service"}
+                allowed = required | {"interior"}
+                if not required <= set(construction) or set(construction) - allowed:
+                    err(path + ".construction", "must contain map_id, ward_id, footprint, physical, service and optional interior")
+                physical = construction.get("physical")
+                service = construction.get("service")
+                if not isinstance(physical, dict) or set(physical) != {"map_id", "x", "y", "z", "terrain", "terrain_hp", "material_id"}:
+                    err(path + ".construction.physical", "must contain exact physical map/tile/material fields")
+                elif blueprint is not None:
+                    material_id = str(physical.get("material_id") or "")
+                    if material_id not in items:
+                        err(path + ".construction.physical.material_id", "unknown material item")
+                    if material_id not in blueprint["material_keys"]:
+                        err(path + ".construction.physical.material_id", "must be one of the blueprint's inventory materials")
+                if not isinstance(service, dict) or set(service) != {"kind", "name", "capacity"}:
+                    err(path + ".construction.service", "must contain exactly kind, name, capacity")
+                interior = construction.get("interior")
+                if interior is not None:
+                    interior_allowed = {"name", "description", "storage"}
+                    if not isinstance(interior, dict) or set(interior) - interior_allowed:
+                        err(path + ".construction.interior", "must contain only name, description and optional storage")
+                    elif "storage" in interior:
+                        storage = interior.get("storage")
+                        if not isinstance(storage, dict) or set(storage) != {"kind", "label"}:
+                            err(path + ".construction.interior.storage", "must contain exactly kind and label")
+            try:
+                expires = datetime.fromisoformat(str(raw_right.get("expires_world_time") or ""))
+                if expires.tzinfo is None:
+                    raise ValueError
+                if expires <= campaign_world_time:
+                    err(path + ".expires_world_time", "must be after current campaign world time")
+            except (TypeError, ValueError):
+                err(path + ".expires_world_time", "must be a timezone-aware ISO timestamp")
+        for character_id, count in right_counts.items():
+            existing_count = existing_construction_right_counts.get(character_id, 0)
+            # The precise per-owner existing bound is rechecked at the atomic
+            # issuance seam; this preflight bounds just the staged document.
+            if count > 100 or existing_count + count > 100:
+                err("player_construction_rights", "construction-right limit exceeded")
+
+        # Actor-scoped discovery is authored data, never a generic player
+        # prompt. Keep this document exact so an accidental field cannot become
+        # a hidden DC, caller-controlled result, or content-generation channel.
+        discovery_targets = payload.get("player_discovery_targets", [])
+        if not isinstance(discovery_targets, list):
+            err("player_discovery_targets", "must be an array")
+            discovery_targets = []
+        if len(discovery_targets) > 200:
+            err("player_discovery_targets", "row cap is 200")
+        discovery_ids: set[str] = set()
+        allowed_target_kinds = {"person", "object", "building", "terrain", "clue", "document"}
+        allowed_availability = {"public", "search_only", "private"}
+        allowed_actions = {"inspect", "read", "search", "listen"}
+        allowed_skills = {"acrobatics", "animal_handling", "arcana", "athletics", "deception", "history", "insight", "intimidation", "investigation", "medicine", "nature", "perception", "performance", "persuasion", "religion", "sleight_of_hand", "stealth", "survival"}
+        allowed_belief_status = {"believes", "doubts", "rejects", "unknown"}
+        allowed_anchor_kinds = {"npc", "town_service", "spatial_place", "scene_feature"}
+        allowed_fields = {"id", "location_id", "anchor_kind", "anchor_id", "target_kind", "availability", "actions", "public_title", "public_summary", "readable_text", "check_policy", "linked_fact_id", "belief_status", "belief_confidence", "claim_kind"}
+        for index, row in enumerate(discovery_targets):
+            path = f"player_discovery_targets[{index}]"
+            if not isinstance(row, dict):
+                err(path, "must be an object")
+                continue
+            unknown = sorted(set(row) - allowed_fields)
+            if unknown:
+                err(path, f"unsupported fields: {', '.join(unknown)}")
+            target_id = str(row.get("id") or "")
+            if not target_id or self.e._clean_id(target_id) != target_id:
+                err(path + ".id", "must be a canonical identifier")
+            elif target_id in discovery_ids:
+                err(path + ".id", "duplicate target id")
+            elif target_id in existing_discovery_target_ids:
+                err(path + ".id", "discovery targets are additive and cannot overwrite an existing id")
+            discovery_ids.add(target_id)
+            location_id = str(row.get("location_id") or "")
+            if location_id not in locations:
+                err(path + ".location_id", "must reference an existing or staged location")
+            kind = str(row.get("target_kind") or "")
+            if kind not in allowed_target_kinds:
+                err(path + ".target_kind", "invalid target kind")
+            availability = str(row.get("availability") or "")
+            if availability not in allowed_availability:
+                err(path + ".availability", "must be public, search_only, or private")
+            actions = row.get("actions")
+            if not isinstance(actions, list) or not actions or len(actions) > 4 or any(not isinstance(action, str) or action not in allowed_actions for action in actions) or len(set(actions)) != len(actions):
+                err(path + ".actions", "must be a non-empty unique subset of inspect, read, search, listen")
+            if availability == "public" and isinstance(actions, list) and not set(actions) & {"inspect", "read"}:
+                err(path + ".actions", "public targets require inspect or read")
+            if availability == "search_only" and isinstance(actions, list) and not set(actions) & {"search", "listen"}:
+                err(path + ".actions", "search_only targets require search or listen")
+            for field, maximum in (("public_title", 200), ("public_summary", 500), ("readable_text", 4000)):
+                value = row.get(field)
+                if field != "readable_text" and (not isinstance(value, str) or not value.strip()):
+                    err(path + f".{field}", "required non-empty text")
+                elif value is not None and (not isinstance(value, str) or len(value) > maximum):
+                    err(path + f".{field}", f"must be text of at most {maximum} characters")
+            if "read" in (actions if isinstance(actions, list) else []) and not isinstance(row.get("readable_text"), str):
+                err(path + ".readable_text", "required when read is enabled")
+            anchor_kind, anchor_id = row.get("anchor_kind"), row.get("anchor_id")
+            if (anchor_kind is None) != (anchor_id is None):
+                err(path + ".anchor", "anchor_kind and anchor_id must appear together")
+            elif anchor_kind is not None:
+                if str(anchor_kind) not in allowed_anchor_kinds:
+                    err(path + ".anchor_kind", "invalid anchor kind")
+                elif str(anchor_kind) == "npc":
+                    actual = (existing_npc_locations | staged_npc_locations).get(str(anchor_id))
+                    if actual != location_id:
+                        err(path + ".anchor_id", "must reference an NPC at the target location")
+                elif str(anchor_kind) == "town_service":
+                    actual = ({**{sid: "" for sid in existing_services}, **staged_service_locations}).get(str(anchor_id))
+                    if str(anchor_id) in existing_services:
+                        with self.e._db() as service_db:
+                            service_row = service_db.execute("SELECT location_id FROM town_services WHERE campaign_id=? AND id=?", (campaign_id, str(anchor_id))).fetchone()
+                        actual = str(service_row["location_id"]) if service_row else ""
+                    if actual != location_id:
+                        err(path + ".anchor_id", "must reference a town service at the target location")
+                elif str(anchor_kind) == "scene_feature":
+                    if existing_scene_features.get(str(anchor_id)) != location_id:
+                        err(path + ".anchor_id", "must reference a scene feature at the target location")
+                elif str(anchor_kind) == "spatial_place" and (str(anchor_id) != location_id or str(anchor_id) not in existing_spatial_places):
+                    err(path + ".anchor_id", "must reference an existing spatial place for the target location")
+            policy = row.get("check_policy", {})
+            if not isinstance(policy, dict) or set(policy) - {"skill", "dc"}:
+                err(path + ".check_policy", "must contain only optional skill and dc")
+            elif policy:
+                if set(policy) != {"skill", "dc"} or str(policy.get("skill")) not in allowed_skills or isinstance(policy.get("dc"), bool) or not isinstance(policy.get("dc"), int) or not 1 <= int(policy.get("dc")) <= 30:
+                    err(path + ".check_policy", "requires an allowed skill and integer DC 1..30")
+            fact_id = row.get("linked_fact_id")
+            if fact_id is not None and str(fact_id) not in existing_facts:
+                err(path + ".linked_fact_id", "must reference a pre-existing active fact")
+            if fact_id is None and any(field in row for field in ("belief_status", "belief_confidence", "claim_kind")):
+                err(path, "belief fields require linked_fact_id")
+            if fact_id is not None:
+                if str(row.get("belief_status", "believes")) not in allowed_belief_status:
+                    err(path + ".belief_status", "invalid belief status")
+                confidence = finite(path + ".belief_confidence", row.get("belief_confidence", 0.5), low=0, high=1)
+                if not isinstance(row.get("claim_kind", "discovery"), str) or not str(row.get("claim_kind", "discovery")).strip() or len(str(row.get("claim_kind", "discovery"))) > 80:
+                    err(path + ".claim_kind", "must be bounded text")
 
         generation = payload.get("_generation")
         generated_prefix = ""
@@ -497,12 +927,42 @@ class AuthoringKernel:
                 unknown_sections = sorted(set(payload) - _GENERATED_SECTIONS)
                 if unknown_sections:
                     err("_generation", f"generated payload has unsupported sections: {', '.join(unknown_sections)}")
+                starter_business_allowance = 0
+                if generation.get("starter_business_profile") is not None:
+                    try:
+                        normalize_starter_business_profile(
+                            generation["starter_business_profile"]
+                        )
+                    except (TypeError, ValueError):
+                        pass
+                    else:
+                        # The opt-in profile adds one separate producer without
+                        # reducing the configured per-location baseline.
+                        starter_business_allowance = 1
+                # V1.2 splits (rather than creates) a bounded civilian levy per
+                # faction. Keep the full per-location civilian baseline at the
+                # twenty-location limit, without relaxing older profile caps.
+                levy_cohort_allowance = 0
+                from .civilization_defaults import CIVILIZATION_PROFILE
+                if generation.get("civilization_profile") == {"contract": CIVILIZATION_PROFILE}:
+                    generated_factions = authored_rows("factions")
+                    if isinstance(generated_factions, list):
+                        levy_cohort_allowance = min(
+                            len(generated_factions), _GENERATED_ROW_CAPS["factions"]
+                        )
                 for section, cap in _GENERATED_ROW_CAPS.items():
+                    effective_cap = cap + (
+                        starter_business_allowance
+                        if section == "economy_producers"
+                        else levy_cohort_allowance
+                        if section == "population_cohorts"
+                        else 0
+                    )
                     rows = authored_rows(section)
                     if not isinstance(rows, list):
                         err(section, "must be an array")
-                    elif len(rows) > cap:
-                        err(section, f"generated row cap is {cap}")
+                    elif len(rows) > effective_cap:
+                        err(section, f"generated row cap is {effective_cap}")
                 contract = str(generation.get("contract_version", ""))
                 if contract not in SUPPORTED_GENERATION_CONTRACTS:
                     err("_generation.contract_version", f"must be one of {', '.join(sorted(SUPPORTED_GENERATION_CONTRACTS))}")
@@ -541,8 +1001,106 @@ class AuthoringKernel:
                     if unknown_runtime:
                         err("_generation.runtime", f"unsupported runtime sections: {', '.join(unknown_runtime)}")
                     digest_document["runtime"] = runtime_payload
+                    employment_profile = generation.get("employment_profile")
+                    if employment_profile is not None:
+                        try:
+                            employment_profile = ProceduralWorldGenerator.normalize_employment_profile(employment_profile)
+                            digest_document["employment_profile"] = employment_profile
+                        except (TypeError, ValueError) as exc:
+                            err("_generation.employment_profile", str(exc))
                 elif generation.get("runtime") is not None:
                     err("_generation.runtime", "WEGEN-1.x payloads cannot claim WEGEN-2.0 runtime sections")
+                if contract != GENERATION_CONTRACT_VERSION and generation.get("employment_profile") is not None:
+                    err("_generation.employment_profile", "requires the current generation contract")
+                civilization_profile = generation.get("civilization_profile")
+                if civilization_profile is not None:
+                    try:
+                        from .civilization_defaults import normalize_civilization_profile
+                        if contract != GENERATION_CONTRACT_VERSION or mode != "bootstrap":
+                            raise ValueError("civilization_profile requires current-contract bootstrap")
+                        if (payload.get("spatial") or {}).get("mode") != "original":
+                            raise ValueError("civilization_profile requires an original spatial world")
+                        digest_document["civilization_profile"] = normalize_civilization_profile(civilization_profile)
+                    except (TypeError, ValueError) as exc:
+                        err("_generation.civilization_profile", str(exc))
+                item_profile = generation.get("item_management_profile")
+                if item_profile is not None:
+                    try:
+                        from .item_defaults import normalize_item_profile
+                        if contract != GENERATION_CONTRACT_VERSION or mode != "bootstrap":
+                            raise ValueError("item_management_profile requires current-contract bootstrap")
+                        digest_document["item_management_profile"] = normalize_item_profile(item_profile)
+                    except (TypeError, ValueError) as exc:
+                        err("_generation.item_management_profile", str(exc))
+                survival_profile = generation.get("survival_profile")
+                if survival_profile is not None:
+                    try:
+                        from .survival_defaults import validate_generated_survival_payload
+                        if contract != GENERATION_CONTRACT_VERSION or mode != "bootstrap":
+                            raise ValueError("survival_profile requires current-contract bootstrap")
+                        digest_document["survival_profile"] = validate_generated_survival_payload(
+                            payload, survival_profile
+                        )
+                    except (TypeError, ValueError) as exc:
+                        err("_generation.survival_profile", str(exc))
+                starter_farm_profile = generation.get("starter_farm_profile")
+                if generation.get("wildlife_stock_profile") is not None:
+                    if (generation["wildlife_stock_profile"] != "wild_game_v1"
+                            or contract != GENERATION_CONTRACT_VERSION or mode != "bootstrap"):
+                        err("_generation.wildlife_stock_profile", "unsupported wildlife stock profile")
+                    else:
+                        digest_document["wildlife_stock_profile"] = "wild_game_v1"
+                if starter_farm_profile is not None:
+                    try:
+                        if contract != GENERATION_CONTRACT_VERSION or mode != "bootstrap":
+                            raise ValueError(
+                                "starter_farm_profile requires current-contract bootstrap"
+                            )
+                        digest_document["starter_farm_profile"] = (
+                            normalize_starter_farm_profile(starter_farm_profile)
+                        )
+                    except (TypeError, ValueError) as exc:
+                        err("_generation.starter_farm_profile", str(exc))
+                starter_business_profile = generation.get(
+                    "starter_business_profile"
+                )
+                if starter_business_profile is not None:
+                    try:
+                        if contract != GENERATION_CONTRACT_VERSION or mode != "bootstrap":
+                            raise ValueError(
+                                "starter_business_profile requires current-contract bootstrap"
+                            )
+                        digest_document["starter_business_profile"] = (
+                            normalize_starter_business_profile(
+                                starter_business_profile
+                            )
+                        )
+                    except (TypeError, ValueError) as exc:
+                        err("_generation.starter_business_profile", str(exc))
+                institution_favor_profile = generation.get(
+                    "institution_favor_profile"
+                )
+                if institution_favor_profile is not None:
+                    try:
+                        if contract != GENERATION_CONTRACT_VERSION or mode != "bootstrap":
+                            raise ValueError(
+                                "institution_favor_profile requires current-contract bootstrap"
+                            )
+                        digest_document["institution_favor_profile"] = (
+                            normalize_institution_favor_profile(
+                                institution_favor_profile
+                            )
+                        )
+                    except (TypeError, ValueError) as exc:
+                        err("_generation.institution_favor_profile", str(exc))
+                if "creature_start" in generation:
+                    from .creature_setup import normalize_start
+                    try:
+                        if contract != GENERATION_CONTRACT_VERSION or mode != "bootstrap":
+                            raise ValueError("Creature profiles require a new game.")
+                        digest_document["creature_start"] = normalize_start(generation["creature_start"])
+                    except (TypeError, ValueError) as exc:
+                        err("_generation.creature_start", str(exc))
                 expected_digest = _digest(digest_document)
                 if str(generation.get("content_digest", "")) != expected_digest:
                     err("_generation.content_digest", "generated payload digest mismatch")
@@ -554,6 +1112,8 @@ class AuthoringKernel:
                     "economy_routes", "economy_supply_links", "population_cohorts",
                     "operators", "agency_affordances", "agency_goals",
                     "politics_claims", "politics_grievances", "incident_definitions",
+                    "employment_jobs", "town_services", "player_construction_rights",
+                    "player_discovery_targets", "player_freight_setups",
                 ):
                     for index, row in enumerate(authored_rows(section)):
                         oid = str(row.get("id", "")) if isinstance(row, dict) else ""
@@ -584,6 +1144,7 @@ class AuthoringKernel:
                 "factions": existing_factions,
                 "npcs": existing_npcs,
                 "characters": existing_characters,
+                "town_services": existing_services,
             }
             with self.e._db() as db:
                 existing_by_section["archetypes"] = {r["id"] for r in db.execute("SELECT id FROM npc_archetypes WHERE campaign_id=?", (campaign_id,))}
@@ -608,6 +1169,7 @@ class AuthoringKernel:
                 "economy_routes": "economy_route",
                 "economy_supply_links": "economy_supply_link",
                 "population_cohorts": "population_cohort",
+                "town_services": "service",
             }
             for section, existing_ids in existing_by_section.items():
                 seen: set[str] = set()
@@ -758,11 +1320,30 @@ class AuthoringKernel:
                 err(path + ".location_id", f"unknown location: {location_id}")
             if item_id not in items:
                 err(path + ".item_id", f"unknown item: {item_id}")
-            qty, qty_max = float(node.get("qty", 0)), float(node.get("qty_max", 0))
-            if qty_max <= 0 or not 0 <= qty <= qty_max:
-                err(path + ".qty", "must satisfy 0 <= qty <= qty_max and qty_max > 0")
-            if float(node.get("regen_per_day", 0)) < 0:
-                err(path + ".regen_per_day", "must be >=0")
+            qty = finite(path + ".qty", node.get("qty", 0), low=0)
+            qty_max = finite(path + ".qty_max", node.get("qty_max", 0), positive=True)
+            if qty is not None and qty_max is not None and qty > qty_max:
+                err(path + ".qty", "must be <= qty_max")
+            finite(path + ".regen_per_day", node.get("regen_per_day", 0), low=0)
+            metadata = node.get("metadata", {})
+            if not isinstance(metadata, dict):
+                err(path + ".metadata", "must be an object")
+            elif CROP_PROFILE_KEY in metadata:
+                try:
+                    crop_profile = CropLifecycleKernel.normalize_profile(
+                        metadata[CROP_PROFILE_KEY],
+                        regen_per_day=node.get("regen_per_day", 0),
+                        qty_max=node.get("qty_max", 0),
+                    )
+                except (CropLifecycleError, TypeError, ValueError, OverflowError) as exc:
+                    err(path + f".metadata.{CROP_PROFILE_KEY}", str(exc))
+                else:
+                    for item_field in ("seed_item_id", "water_item_id"):
+                        if crop_profile[item_field] not in items:
+                            err(
+                                path + f".metadata.{CROP_PROFILE_KEY}.{item_field}",
+                                f"unknown item: {crop_profile[item_field]}",
+                            )
 
         for index, quest in enumerate(payload.get("quests", [])):
             path = f"quests[{index}]"
@@ -876,23 +1457,99 @@ class AuthoringKernel:
             kind = str(recipe.get("kind", ""))
             if kind not in _ALLOWED_RECIPE_KINDS:
                 err(p + ".kind", f"must be one of {sorted(_ALLOWED_RECIPE_KINDS)}")
-            if int(recipe.get("dc", 10)) < 1 or int(recipe.get("dc", 10)) > 40:
-                err(p + ".dc", "must be 1..40")
-            if float(recipe.get("hours", 1)) < 0:
-                err(p + ".hours", "must be >=0")
-            for item_id, qty in (recipe.get("inputs") or {}).items():
+            finite(p + ".dc", recipe.get("dc", 10), low=1, high=40)
+            finite(p + ".hours", recipe.get("hours", 1), low=0)
+            recipe_inputs = recipe.get("inputs") or {}
+            if not isinstance(recipe_inputs, dict):
+                err(p + ".inputs", "must be an object")
+                recipe_inputs = {}
+            for item_id, qty in recipe_inputs.items():
                 if str(item_id) not in items:
                     err(p + ".inputs", f"unknown item reference: {item_id}")
-                if float(qty) <= 0:
-                    err(p + ".inputs", f"quantity for {item_id} must be >0")
+                finite(p + ".inputs", qty, positive=True)
             out = recipe.get("output_item_id")
             if out and str(out) not in items:
                 err(p + ".output_item_id", f"unknown item reference: {out}")
+            metadata = recipe.get("metadata") or {}
+            if not isinstance(metadata, dict):
+                err(p + ".metadata", "must be an object")
+            elif "player_craftable" in metadata and not isinstance(
+                metadata["player_craftable"], bool
+            ):
+                err(p + ".metadata.player_craftable", "must be boolean")
+            elif metadata.get("player_craftable") is True:
+                # Public crafting uses canonical stations, tool ownership and
+                # learned qualifications. These are eligibility gates; the
+                # recipe DC does not imply a caller-authored success roll.
+                inputs = recipe.get("inputs")
+                if not isinstance(inputs, dict) or not inputs or len(inputs) > 32:
+                    err(p + ".inputs", "player-craftable recipes require 1..32 inputs")
+                for field in ("station_tag", "skill"):
+                    value = recipe.get(field)
+                    if value is not None:
+                        try:
+                            if not isinstance(value, str) or self.e._clean_id(value) != value:
+                                raise ValueError("not canonical")
+                        except (TypeError, ValueError):
+                            err(p + "." + field, "must be a canonical identifier or null")
+                if "required_tool_item_id" in metadata:
+                    tool_id = metadata["required_tool_item_id"]
+                    if not isinstance(tool_id, str) or tool_id not in items:
+                        err(p + ".metadata.required_tool_item_id", "unknown tool item reference")
+                    elif isinstance(inputs, dict) and tool_id in inputs:
+                        err(p + ".metadata.required_tool_item_id", "required tool cannot also be consumed as an input")
+                try:
+                    duration_minutes = math.ceil(float(recipe.get("hours", 1)) * 60)
+                except (TypeError, ValueError, OverflowError):
+                    duration_minutes = 0
+                if not 1 <= duration_minutes <= 1440:
+                    err(p + ".hours", "player-craftable duration must be 1..1440 minutes")
+                if not out:
+                    err(p + ".output_item_id", "player-craftable output is required")
+                finite(p + ".output_qty", recipe.get("output_qty", 1), positive=True)
 
         arch_ids = seen_arch | {r["id"] for r in self._existing_archetypes(campaign_id)}
+        embedding_requests = [npc for npc in payload.get("npcs", []) if "population_cohort_id" in npc]
+        embedding_cohorts: dict[str, dict[str, Any]] = {}
+        if embedding_requests:
+            if len(embedding_requests) > 40:
+                err("npcs", "at most 40 explicit cohort residents may be materialized in one batch")
+            with self.e._db() as embedding_db:
+                embedding_cohorts = {str(row["id"]): dict(row) for row in embedding_db.execute("SELECT id,location_id,faction_id,count FROM population_cohorts WHERE campaign_id=?", (campaign_id,))}
+            embedding_cohorts.update({str(row["id"]): row for row in payload.get("population_cohorts", []) if isinstance(row, dict) and row.get("id")})
+        embedding_counts: dict[str, int] = {}
+        embedding_ids: set[str] = set()
         for i, npc in enumerate(payload.get("npcs", [])):
             p = f"npcs[{i}]"
             nid = str(npc.get("id", ""))
+            if "population_cohort_id" in npc:
+                cohort_id = npc["population_cohort_id"]
+                if not isinstance(cohort_id, str) or not cohort_id.strip():
+                    err(p + ".population_cohort_id", "must be a canonical cohort identifier")
+                else:
+                    try:
+                        if self.e._clean_id(cohort_id) != cohort_id:
+                            raise ValueError("not canonical")
+                    except ValueError:
+                        err(p + ".population_cohort_id", "must be a canonical cohort identifier")
+                    cohort = embedding_cohorts.get(cohort_id)
+                    if cohort is None:
+                        err(p + ".population_cohort_id", "unknown cohort in this campaign or batch")
+                    else:
+                        if npc.get("location") != cohort.get("location_id") or npc.get("faction_id") != cohort.get("faction_id"):
+                            err(p + ".population_cohort_id", "new resident must match cohort location and faction")
+                        embedding_counts[cohort_id] = embedding_counts.get(cohort_id, 0) + 1
+                        try:
+                            count = float(cohort.get("count", 0))
+                            if not math.isfinite(count) or count < embedding_counts[cohort_id]:
+                                raise ValueError("insufficient whole residents")
+                        except (TypeError, ValueError):
+                            err(p + ".population_cohort_id", "cohort has insufficient whole residents for this batch")
+                if nid in existing_npcs or nid in embedding_ids:
+                    err(p + ".id", "cohort materialization requires a new unique NPC identity")
+                embedding_ids.add(nid)
+                if str(npc.get("status", "alive")) != "alive" or int(npc.get("hp", npc.get("max_hp", 1))) <= 0:
+                    err(p, "new cohort resident must be living and capable at materialization")
             if not nid or not npc.get("name"):
                 err(p, "id and name are required")
             if nid and ("npc", nid) in locked:
@@ -912,6 +1569,466 @@ class AuthoringKernel:
             hp = int(npc.get("hp", max_hp))
             if max_hp < 1 or not 0 <= hp <= max_hp:
                 err(p + ".hp", "must satisfy 0 <= hp <= max_hp and max_hp >= 1")
+
+        existing_link_pairs = set()
+        with self.e._db() as db:
+            for row in db.execute(
+                "SELECT from_id,to_id FROM location_links WHERE campaign_id=?",
+                (campaign_id,),
+            ):
+                existing_link_pairs.add((str(row["from_id"]), str(row["to_id"])))
+        staged_link_pairs = set()
+        for row in payload.get("location_links", []):
+            if not isinstance(row, dict):
+                continue
+            source = str(row.get("from_id") or "")
+            destination = str(row.get("to_id") or "")
+            staged_link_pairs.add((source, destination))
+            if bool(row.get("bidirectional", True)):
+                staged_link_pairs.add((destination, source))
+
+        provider_locations = {**existing_npc_locations, **staged_npc_locations}
+        seen_setup_ids: set[str] = set()
+        staged_materialized_ids: set[str] = set()
+        staged_freight_service_ids: set[str] = set()
+        staged_freight_route_ids: set[str] = set()
+        for index, setup in enumerate(payload.get("player_freight_setups", [])):
+            path = f"player_freight_setups[{index}]"
+            if not isinstance(setup, dict):
+                err(path, "must be an object")
+                continue
+            allowed = {
+                "id", "source_location_id", "destination_location_id",
+                "operator_id", "depot_operator_id", "depot_service_id",
+                "depot_name", "storage_label", "shipping_service_id",
+                "shipping_service_name", "route_id", "item_ids", "max_qty",
+                "currency_key", "rent_amount", "rent_minutes", "travel_hours",
+                "capacity_qty_per_day", "risk", "cost_per_qty",
+            }
+            if set(setup) != allowed:
+                err(path, "must contain exactly the typed freight setup fields")
+                continue
+            identifiers = {
+                field: str(setup.get(field) or "")
+                for field in (
+                    "id", "source_location_id", "destination_location_id",
+                    "operator_id", "depot_operator_id", "depot_service_id",
+                    "shipping_service_id", "route_id",
+                )
+            }
+            for field, value in identifiers.items():
+                try:
+                    canonical = self.e._clean_id(value)
+                except (TypeError, ValueError):
+                    canonical = ""
+                if not value or canonical != value:
+                    err(path + f".{field}", "must be a canonical identifier")
+            setup_id = identifiers["id"]
+            if setup_id in seen_setup_ids:
+                err(path + ".id", "duplicate freight setup id")
+            seen_setup_ids.add(setup_id)
+            source_id = identifiers["source_location_id"]
+            destination_id = identifiers["destination_location_id"]
+            if source_id not in locations:
+                err(path + ".source_location_id", "unknown source location")
+            if destination_id not in locations:
+                err(path + ".destination_location_id", "unknown destination location")
+            if source_id == destination_id:
+                err(path, "freight setup requires distinct source and destination locations")
+            if (source_id, destination_id) not in existing_link_pairs | staged_link_pairs:
+                err(path, "source and destination must share a canonical travel link")
+            operator_id = identifiers["operator_id"]
+            depot_operator_id = identifiers["depot_operator_id"]
+            if provider_locations.get(operator_id) != source_id:
+                err(path + ".operator_id", "shipping operator must be a local NPC")
+            if provider_locations.get(depot_operator_id) != destination_id:
+                err(path + ".depot_operator_id", "depot operator must be a local NPC")
+            for field in ("depot_name", "shipping_service_name"):
+                value = setup.get(field)
+                if not isinstance(value, str) or not value.strip() or len(value) > 200:
+                    err(path + f".{field}", "must be non-empty text up to 200 characters")
+            label = setup.get("storage_label")
+            if not isinstance(label, str) or not label.strip() or len(label) > 120:
+                err(path + ".storage_label", "must be non-empty text up to 120 characters")
+            depot_service_id = identifiers["depot_service_id"]
+            shipping_service_id = identifiers["shipping_service_id"]
+            route_id = identifiers["route_id"]
+            if depot_service_id == shipping_service_id:
+                err(path, "depot and shipping services must have distinct ids")
+            if (
+                depot_service_id in existing_services | staged_services | staged_freight_service_ids
+                or shipping_service_id in existing_services | staged_services | staged_freight_service_ids
+            ):
+                err(path, "freight setup service ids must be new")
+            staged_freight_service_ids.update({depot_service_id, shipping_service_id})
+            if route_id in routes | staged_freight_route_ids:
+                err(path + ".route_id", "freight setup route id must be new")
+            staged_freight_route_ids.add(route_id)
+            expected_storage_id = _registered_service_interior_id(campaign_id, depot_service_id)
+            if expected_storage_id in staged_materialized_ids:
+                err(path + ".depot_service_id", "duplicate derived depot interior")
+            staged_materialized_ids.add(expected_storage_id)
+            if (
+                expected_storage_id in existing_locations
+                or expected_storage_id in staged_locations
+                or expected_storage_id in existing_storages
+                or expected_storage_id in existing_market_locations
+                or expected_storage_id in existing_stocked_locations
+            ):
+                err(path + ".depot_service_id", "derived depot interior collides with existing world material")
+            item_ids = setup.get("item_ids")
+            if (
+                not isinstance(item_ids, list)
+                or not 1 <= len(item_ids) <= 16
+                or any(not isinstance(item_id, str) for item_id in item_ids)
+                or len(set(item_ids)) != len(item_ids)
+            ):
+                err(path + ".item_ids", "must contain 1 to 16 unique item identifiers")
+            elif any(item_id not in items for item_id in item_ids):
+                err(path + ".item_ids", "all shipping items must exist in this campaign or batch")
+            finite(path + ".max_qty", setup.get("max_qty"), positive=True, high=EconomyKernel.MAX_QUANTITY)
+            finite(path + ".rent_amount", setup.get("rent_amount"), positive=True, high=EconomyKernel.MAX_PRICE)
+            finite(path + ".travel_hours", setup.get("travel_hours"), positive=True, high=EconomyKernel.MAX_TRAVEL_HOURS)
+            finite(path + ".capacity_qty_per_day", setup.get("capacity_qty_per_day"), positive=True, high=EconomyKernel.MAX_QUANTITY)
+            finite(path + ".risk", setup.get("risk"), low=0, high=1)
+            finite(path + ".cost_per_qty", setup.get("cost_per_qty"), positive=True, high=EconomyKernel.MAX_PRICE)
+            rent_minutes = setup.get("rent_minutes")
+            if isinstance(rent_minutes, bool) or not isinstance(rent_minutes, int) or not 1 <= rent_minutes <= 525_600:
+                err(path + ".rent_minutes", "must be an integer from 1 to 525600")
+            if setup.get("currency_key") != "gp":
+                err(path + ".currency_key", "authored freight uses gp")
+            if generation is not None:
+                for field in ("id", "depot_service_id", "shipping_service_id", "route_id"):
+                    if not identifiers[field].startswith(generated_prefix):
+                        err(path + f".{field}", f"generated id must use namespace prefix {generated_prefix}")
+
+        # Optional trusted content: this grants no office during authoring.
+        # Live polity/role/control checks remain in the shared DB registrar,
+        # which runs identically inside dry-run and atomic promotion.
+        office_setups = payload.get("organization_office_setups", [])
+        office_policy_ids: set[str] = set()
+        office_objective_ids: set[tuple[str, str]] = set()
+        if not isinstance(office_setups, list):
+            err("organization_office_setups", "must be an array")
+        elif len(office_setups) > 8:
+            err("organization_office_setups", "row cap is 8")
+        else:
+            for index, raw_setup in enumerate(office_setups):
+                path = f"organization_office_setups[{index}]"
+                try:
+                    setup = normalize_organization_office_setup(raw_setup)
+                except (TypeError, ValueError) as exc:
+                    err(path, str(exc))
+                    continue
+                objective_key = (setup["faction_id"], setup["objective_id"])
+                if setup["policy_id"] in office_policy_ids or objective_key in office_objective_ids:
+                    err(path, "policy and faction objective identifiers must be unique")
+                office_policy_ids.add(setup["policy_id"])
+                office_objective_ids.add(objective_key)
+                for field, references in (
+                    ("faction_id", existing_factions | staged_factions),
+                    ("incumbent_npc_id", existing_npcs | staged_npcs),
+                    ("recipient_id", existing_characters | staged_characters),
+                    ("source_region", locations),
+                ):
+                    if setup[field] not in references:
+                        err(path + "." + field, "must reference this campaign or batch")
+                if ("faction", setup["faction_id"]) in locked:
+                    err(path + ".faction_id", "canon-locked faction cannot be modified")
+                npc_location = staged_npc_locations.get(
+                    setup["incumbent_npc_id"], existing_npc_locations.get(setup["incumbent_npc_id"])
+                )
+                character_location = staged_character_locations.get(
+                    setup["recipient_id"], existing_character_locations.get(setup["recipient_id"])
+                )
+                if npc_location != setup["source_region"] or character_location != setup["source_region"]:
+                    err(path, "incumbent and recipient must be local to the source region")
+                if generation is not None:
+                    for field in ("policy_id", "objective_id"):
+                        if not setup[field].startswith(generated_prefix):
+                            err(path + "." + field, f"generated id must use namespace prefix {generated_prefix}")
+
+        # Optional mechanics declarations reuse Rules and Training. These are
+        # trusted setup records, never a player's free-form gameplay mechanics.
+        setting_setups = payload.get("setting_rules_setups", [])
+        if not isinstance(setting_setups, list) or len(setting_setups) > 1:
+            err("setting_rules_setups", "must be an array with at most one setup")
+        else:
+            for index, raw_setup in enumerate(setting_setups):
+                path = f"setting_rules_setups[{index}]"
+                try:
+                    setup = normalize_setting_rules_setup(raw_setup)
+                except (TypeError, ValueError) as exc:
+                    err(path, str(exc))
+                    continue
+                if generation is not None and not setup["setup_id"].startswith(generated_prefix):
+                    err(path + ".setup_id", f"generated id must use namespace prefix {generated_prefix}")
+                for binding in setup["progression_bindings"]:
+                    character_id = binding["character_id"]
+                    if character_id not in existing_characters | staged_characters:
+                        err(path + ".progression_bindings", "character must reference this campaign or batch")
+                    if ("character", character_id) in locked:
+                        err(path + ".progression_bindings", "canon-locked character cannot be modified")
+                for grant in setup["educator_grants"]:
+                    npc_id = grant["educator_id"]
+                    if npc_id not in existing_npcs | staged_npcs:
+                        err(path + ".educator_grants", "educator must reference this campaign or batch")
+                    if ("npc", npc_id) in locked:
+                        err(path + ".educator_grants", "canon-locked NPC cannot be modified")
+                for offering in setup["teaching_offerings"]:
+                    if offering["location_id"] not in locations:
+                        err(path + ".teaching_offerings", "location must reference this campaign or batch")
+                    faction_id = offering["provider_faction_id"]
+                    if faction_id is not None and faction_id not in existing_factions | staged_factions:
+                        err(path + ".teaching_offerings", "provider faction must reference this campaign or batch")
+
+        favor_setups = payload.get("institution_favor_setups", [])
+        if favor_setups and (
+            not isinstance(generation, dict)
+            or generation.get("mode") != "bootstrap"
+            or generation.get("institution_favor_profile") is None
+        ):
+            err(
+                "institution_favor_setups",
+                "requires an explicit generated bootstrap institution favor profile",
+            )
+        staged_npc_rows = {
+            str(row.get("id")): row
+            for row in payload.get("npcs", [])
+            if isinstance(row, dict) and row.get("id")
+        }
+        staged_market_rows = {
+            str(row.get("id")): row
+            for row in payload.get("economy_markets", [])
+            if isinstance(row, dict) and row.get("id")
+        }
+        for index, raw_setup in enumerate(
+            favor_setups if isinstance(favor_setups, list) else []
+        ):
+            path = f"institution_favor_setups[{index}]"
+            try:
+                setup = normalize_institution_favor_setup(raw_setup)
+            except (InstitutionFavorSetupError, TypeError, ValueError) as exc:
+                err(path, str(exc))
+                continue
+            for field in ("template_id", "policy_id", "role_id", "objective_id"):
+                if not setup[field].startswith(generated_prefix):
+                    err(
+                        path + f".{field}",
+                        f"generated id must use namespace prefix {generated_prefix}",
+                    )
+            if setup["faction_id"] not in staged_factions:
+                err(path + ".faction_id", "favor faction must be authored by this batch")
+            if setup["source_region"] not in staged_locations:
+                err(path + ".source_region", "favor location must be authored by this batch")
+            if setup["item_id"] not in staged_items:
+                err(path + ".item_id", "favor item must be authored by this batch")
+            operator = staged_npc_rows.get(setup["operator_npc_id"])
+            if not operator or (
+                str(operator.get("location")) != setup["source_region"]
+                or str(operator.get("faction_id")) != setup["faction_id"]
+            ):
+                err(
+                    path + ".operator_npc_id",
+                    "favor operator must be a local NPC of the authored faction",
+                )
+            beneficiary = staged_npc_rows.get(setup["beneficiary_npc_id"])
+            if not beneficiary or str(beneficiary.get("location")) != setup["source_region"]:
+                err(
+                    path + ".beneficiary_npc_id",
+                    "favor beneficiary must be an authored local NPC",
+                )
+            market = staged_market_rows.get(setup["market_id"])
+            if not market or (
+                str(market.get("location_id")) != setup["source_region"]
+                or str(market.get("currency_key", "gp")) != setup["currency_key"]
+                or str(market.get("visibility", "public")) != "public"
+            ):
+                err(path + ".market_id", "favor market must be authored, public, and local")
+            matching_market_items = [
+                row
+                for row in payload.get("economy_market_items", [])
+                if isinstance(row, dict)
+                and str(row.get("market_id")) == setup["market_id"]
+                and str(row.get("item_id")) == setup["item_id"]
+            ]
+            if len(matching_market_items) != 1:
+                err(path + ".item_id", "favor item requires one authored market quote")
+            balance_key = (
+                "faction",
+                setup["faction_id"],
+                setup["currency_key"],
+            )
+            if balance_key in existing_balance_keys:
+                err(path, "favor setup cannot top up an existing faction purse")
+            matching_balances = [
+                row
+                for row in payload.get("economy_balances", [])
+                if isinstance(row, dict)
+                and (
+                    str(row.get("owner_kind")),
+                    str(row.get("owner_id")),
+                    str(row.get("currency_key", "gp")),
+                )
+                == balance_key
+            ]
+            matching_balance_amount = (
+                finite(
+                    path + ".reward_balance",
+                    matching_balances[0].get("amount"),
+                    low=0,
+                )
+                if len(matching_balances) == 1
+                else None
+            )
+            if (
+                len(matching_balances) != 1
+                or matching_balance_amount is None
+                or matching_balance_amount + 1e-9 < setup["reward_amount"]
+            ):
+                err(
+                    path,
+                    "favor setup requires one new sufficient faction reward purse",
+                )
+
+        for index, service in enumerate(payload.get("town_services", [])):
+            path = f"town_services[{index}]"
+            if not isinstance(service, dict):
+                err(path, "must be an object")
+                continue
+            allowed = {
+                "id", "location_id", "kind", "name", "operator_id",
+                "inventory", "schedule", "state",
+            }
+            unknown = sorted(set(service) - allowed)
+            if unknown:
+                err(path, f"unsupported fields: {', '.join(unknown)}")
+            service_id = str(service.get("id", ""))
+            location_id = str(service.get("location_id", ""))
+            provider_id = str(service.get("operator_id", ""))
+            if not service_id or not service.get("name"):
+                err(path, "id and name are required")
+            if location_id not in locations:
+                err(path + ".location_id", f"unknown location: {location_id}")
+            service_kind = str(service.get("kind", "")).lower()
+            if service_kind not in {"lodging", "freight"}:
+                err(path + ".kind", "authored town service must be lodging or freight")
+            if provider_id not in existing_npcs | staged_npcs:
+                err(path + ".operator_id", f"unknown NPC provider: {provider_id}")
+            elif provider_locations.get(provider_id) != location_id:
+                err(path + ".operator_id", "provider must be local to the service")
+            if service.get("inventory") != []:
+                err(path + ".inventory", "authored service inventory must be empty")
+            if service.get("schedule") != {}:
+                err(path + ".schedule", "authored service schedule must be empty")
+            state = service.get("state")
+            if not isinstance(state, dict):
+                err(path + ".state", "must be an object")
+                continue
+            state_allowed = (
+                {
+                    "generated_namespace", "interaction_seed_version", "active",
+                    "visibility", "provider_npc_id", "lodging", "building",
+                }
+                if service_kind == "lodging"
+                else {
+                    "generated_namespace", "interaction_seed_version", "active",
+                    "visibility", "provider_npc_id", "shipping_offer",
+                }
+            )
+            state_unknown = sorted(set(state) - state_allowed)
+            if state_unknown:
+                err(path + ".state", f"unsupported fields: {', '.join(state_unknown)}")
+            namespace = str((generation or {}).get("namespace", ""))
+            if state.get("generated_namespace") != namespace:
+                err(path + ".state.generated_namespace", "must match generation namespace")
+            if state.get("interaction_seed_version") != 1:
+                err(path + ".state.interaction_seed_version", "must equal 1")
+            if state.get("active") is not True or state.get("visibility") != "public":
+                err(path + ".state", "authored service must be active and public")
+            if state.get("provider_npc_id") != provider_id:
+                err(path + ".state.provider_npc_id", "must match operator_id")
+            if service_kind == "freight":
+                if set(state) != state_allowed:
+                    err(path + ".state", "freight state must contain exactly its typed offer fields")
+                offer = state.get("shipping_offer")
+                offer_keys = {
+                    "version", "route_id", "destination_storage_id", "item_ids",
+                    "max_qty", "currency_key",
+                }
+                if not isinstance(offer, dict) or set(offer) != offer_keys:
+                    err(path + ".state.shipping_offer", "must contain the exact shipping offer fields")
+                    continue
+                if offer.get("version") != "player-shipping-offer.v1":
+                    err(path + ".state.shipping_offer.version", "must equal player-shipping-offer.v1")
+                route_id = str(offer.get("route_id") or "")
+                storage_id = str(offer.get("destination_storage_id") or "")
+                route = route_details.get(route_id)
+                if route_id not in routes or not isinstance(route, dict):
+                    err(path + ".state.shipping_offer.route_id", f"unknown route: {route_id}")
+                if storage_id not in storages:
+                    err(path + ".state.shipping_offer.destination_storage_id", f"unknown storage: {storage_id}")
+                destination_location = storage_locations.get(storage_id)
+                if isinstance(route, dict):
+                    if (
+                        str(route.get("from_location_id") or "") != location_id
+                        or str(route.get("to_location_id") or "") != str(destination_location or "")
+                    ):
+                        err(path + ".state.shipping_offer.route_id", "route must connect the service to the destination storage location")
+                    travel = finite(path + ".state.shipping_offer.route_id.travel_hours", route.get("travel_hours"), positive=True)
+                    cost = finite(path + ".state.shipping_offer.route_id.cost_per_qty", route.get("cost_per_qty"), positive=True)
+                    if travel is not None and travel > EconomyKernel.MAX_TRAVEL_HOURS:
+                        err(path + ".state.shipping_offer.route_id.travel_hours", "exceeds the economy travel bound")
+                    if cost is not None and cost > EconomyKernel.MAX_PRICE:
+                        err(path + ".state.shipping_offer.route_id.cost_per_qty", "exceeds the economy price bound")
+                    if not route.get("carrier_owner_kind") or not route.get("carrier_owner_id"):
+                        err(path + ".state.shipping_offer.route_id", "paid freight route requires a carrier owner")
+                    if route.get("active") is False or route.get("active") == 0:
+                        err(path + ".state.shipping_offer.route_id", "freight route must be active")
+                item_ids = offer.get("item_ids")
+                if (
+                    not isinstance(item_ids, list)
+                    or not 1 <= len(item_ids) <= 16
+                    or any(not isinstance(item_id, str) for item_id in item_ids)
+                    or len(set(item_ids)) != len(item_ids)
+                ):
+                    err(path + ".state.shipping_offer.item_ids", "must contain 1 to 16 unique item identifiers")
+                elif any(item_id not in items for item_id in item_ids):
+                    err(path + ".state.shipping_offer.item_ids", "all shipping items must exist in this campaign or batch")
+                finite(path + ".state.shipping_offer.max_qty", offer.get("max_qty"), positive=True, high=EconomyKernel.MAX_QUANTITY)
+                if offer.get("currency_key") != "gp":
+                    err(path + ".state.shipping_offer.currency_key", "authored freight uses gp")
+                continue
+            lodging = state.get("lodging")
+            lodging_keys = {
+                "price", "currency_key", "capacity", "reservations",
+                "duration_minutes", "credit_owner",
+            }
+            if not isinstance(lodging, dict) or set(lodging) != lodging_keys:
+                err(path + ".state.lodging", "must contain the exact lodging contract fields")
+            else:
+                finite(path + ".state.lodging.price", lodging.get("price"), positive=True)
+                if lodging.get("currency_key") != "gp":
+                    err(path + ".state.lodging.currency_key", "generated lodging uses gp")
+                capacity = lodging.get("capacity")
+                if isinstance(capacity, bool) or not isinstance(capacity, int) or not 1 <= capacity <= 12:
+                    err(path + ".state.lodging.capacity", "must be an integer from 1 to 12")
+                if lodging.get("reservations") != []:
+                    err(path + ".state.lodging.reservations", "must start empty")
+                duration = lodging.get("duration_minutes")
+                if isinstance(duration, bool) or not isinstance(duration, int) or not 1 <= duration <= 1440:
+                    err(path + ".state.lodging.duration_minutes", "must be an integer from 1 to 1440")
+                if lodging.get("credit_owner") != {"kind": "npc", "id": provider_id}:
+                    err(path + ".state.lodging.credit_owner", "must be the local NPC provider")
+            building = state.get("building")
+            if (
+                not isinstance(building, dict)
+                or set(building) != {"kind", "access", "description"}
+                or building.get("access") != "public"
+                or not str(building.get("kind") or "").strip()
+                or not str(building.get("description") or "").strip()
+            ):
+                err(path + ".state.building", "must describe one public service access point")
 
         operator_documents = payload.get("operators", [])
         if not isinstance(operator_documents, list):
@@ -963,6 +2080,15 @@ class AuthoringKernel:
                 err(path + ".sell_discount", "cannot exceed buy_markup")
             if str(market.get("visibility", "public")) not in {"public", "private", "undiscovered"}:
                 err(path + ".visibility", "must be public, private, or undiscovered")
+            market_state = market.get("state") or {}
+            if not isinstance(market_state, dict):
+                err(path + ".state", "must be an object")
+            elif market_state.get("provider_npc_id") is not None:
+                provider_id = str(market_state["provider_npc_id"])
+                if provider_id not in existing_npcs | staged_npcs:
+                    err(path + ".state.provider_npc_id", f"unknown NPC provider: {provider_id}")
+                elif provider_locations.get(provider_id) != location_id:
+                    err(path + ".state.provider_npc_id", "provider must be local to the market")
 
         for index, row in enumerate(payload.get("economy_market_items", [])):
             path = f"economy_market_items[{index}]"
@@ -1005,6 +2131,51 @@ class AuthoringKernel:
                 err(path + ".recipe_id", f"unknown recipe: {row.get('recipe_id')}")
             finite(path + ".batches_per_day", row.get("batches_per_day", 1), low=0)
             finite(path + ".max_batches_per_step", row.get("max_batches_per_step", 24), low=1, high=1000)
+            state = row.get("state", {})
+            if state is None:
+                state = {}
+            if not isinstance(state, dict):
+                err(path + ".state", "must be an object")
+            elif BUSINESS_SALE_OFFER_KEY in state:
+                try:
+                    offer = normalize_business_sale_offer(
+                        state[BUSINESS_SALE_OFFER_KEY],
+                        expected_seller_kind=owner_kind,
+                        expected_seller_id=owner_id,
+                    )
+                except (PlayerBusinessError, TypeError, ValueError) as exc:
+                    err(path + f".state.{BUSINESS_SALE_OFFER_KEY}", str(exc))
+                else:
+                    known_currency_keys = {
+                        currency_key
+                        for _kind, _owner_id, currency_key in existing_balance_keys
+                    }
+                    known_currency_keys.update(existing_market_currency_keys)
+                    known_currency_keys.update(
+                        str(balance.get("currency_key", "gp"))
+                        for balance in payload.get("economy_balances", [])
+                        if isinstance(balance, dict)
+                    )
+                    known_currency_keys.update(
+                        str(market.get("currency_key", "gp"))
+                        for market in payload.get("economy_markets", [])
+                        if isinstance(market, dict)
+                    )
+                    if offer["currency_key"] not in known_currency_keys:
+                        err(
+                            path + f".state.{BUSINESS_SALE_OFFER_KEY}.currency_key",
+                            "sale currency must already exist in an authored market or balance",
+                        )
+                    if owner_kind == "npc" and provider_locations.get(owner_id) != location_id:
+                        err(
+                            path + f".state.{BUSINESS_SALE_OFFER_KEY}.seller_id",
+                            "NPC seller must be local to the producer",
+                        )
+                    if owner_kind == "location" and owner_id != location_id:
+                        err(
+                            path + f".state.{BUSINESS_SALE_OFFER_KEY}.seller_id",
+                            "location seller must own the producer at that location",
+                        )
 
         for index, row in enumerate(payload.get("economy_routes", [])):
             path = f"economy_routes[{index}]"
@@ -1073,6 +2244,115 @@ class AuthoringKernel:
             for key in ("labor_participation", "health", "wealth"):
                 finite(path + f".{key}", row.get(key, 0.5), low=0, high=1)
             finite(path + ".migration_affinity", row.get("migration_affinity", 1), low=0, high=2)
+
+        employment_rows = authored_rows("employment_jobs")
+        employment_profile = None
+        if isinstance(generation, dict) and generation.get("employment_profile") is not None:
+            try:
+                employment_profile = ProceduralWorldGenerator.normalize_employment_profile(
+                    generation["employment_profile"]
+                )
+            except (TypeError, ValueError):
+                pass
+        if employment_rows and employment_profile is None:
+            err("_generation.runtime.employment_jobs", "requires a validated employment_profile")
+        staged_balances: dict[tuple[str, str, str], float] = {}
+        for balance in payload.get("economy_balances", []):
+            if not isinstance(balance, dict):
+                continue
+            try:
+                amount = float(balance.get("amount"))
+            except (TypeError, ValueError):
+                continue
+            if math.isfinite(amount):
+                staged_balances[(str(balance.get("owner_kind")), str(balance.get("owner_id")), str(balance.get("currency_key")))] = amount
+        life = NpcLifeKernel(self.e)
+        seen_jobs: set[str] = set()
+        seen_job_locations: set[str] = set()
+        for index, row in enumerate(employment_rows if isinstance(employment_rows, list) else []):
+            path = f"employment_jobs[{index}]"
+            if not isinstance(row, dict):
+                err(path, "must be an object")
+                continue
+            allowed = {"id", "kind", "title", "location_id", "priority", "capacity", "requirements", "effects", "metadata", "terms"}
+            if set(row) - allowed:
+                err(path, f"unsupported fields: {sorted(set(row) - allowed)}")
+            job_id = str(row.get("id", ""))
+            if not job_id or self.e._clean_id(job_id) != job_id:
+                err(path + ".id", "must be a canonical identifier")
+            if job_id in seen_jobs:
+                err(path + ".id", "duplicate id")
+            seen_jobs.add(job_id)
+            if job_id in existing_job_ids:
+                err(path + ".id", "generated content is additive and cannot overwrite an existing job")
+            if ("npc_job", job_id) in locked:
+                err(path, "canon-locked job cannot be overwritten")
+            location_id = str(row.get("location_id", ""))
+            if location_id not in staged_locations:
+                err(path + ".location_id", f"job requires a generated local location: {location_id}")
+            if location_id in seen_job_locations:
+                err(path + ".location_id", "only one generated paid job is allowed per location")
+            seen_job_locations.add(location_id)
+            if not str(row.get("kind", "")).strip() or not str(row.get("title", "")).strip():
+                err(path, "kind and title are required")
+            finite(path + ".priority", row.get("priority", 0), low=-1000, high=1000)
+            capacity = row.get("capacity")
+            if isinstance(capacity, bool) or not isinstance(capacity, int) or not 1 <= capacity <= 40:
+                err(path + ".capacity", "must be an integer from 1 to 40")
+            if row.get("requirements") != {} or row.get("effects") != []:
+                err(path, "generated paid employment requires empty requirements and effects")
+            metadata = row.get("metadata")
+            if not isinstance(metadata, dict) or set(metadata) != {"generated_namespace", "advertisement"}:
+                err(path + ".metadata", "requires only generated_namespace and advertisement")
+            else:
+                if str(metadata.get("generated_namespace")) != str((generation or {}).get("namespace", "")):
+                    err(path + ".metadata.generated_namespace", "must match generation namespace")
+                try:
+                    advertisement = life._normalized_job_advertisement(metadata.get("advertisement"))
+                    if advertisement != {"visibility": "public"}:
+                        err(path + ".metadata.advertisement", "generated jobs must be public advertisements")
+                except (TypeError, ValueError) as exc:
+                    err(path + ".metadata.advertisement", str(exc))
+            try:
+                terms = life._normalized_employment_terms(row.get("terms"))
+                if terms["employer_kind"] != "location" or terms["employer_id"] != location_id:
+                    err(path + ".terms", "generated job employer must be its local location")
+                if employment_profile is not None:
+                    expected_terms = {
+                        key: employment_profile[key]
+                        for key in ("wage_mode", "wage_amount", "currency_key", "shift_minutes", "max_commute_hours")
+                    }
+                    if any(terms[key] != expected_terms[key] for key in expected_terms):
+                        err(path + ".terms", "must match the generation employment_profile")
+                    if capacity != employment_profile["job_capacity"]:
+                        err(path + ".capacity", "must match employment_profile.job_capacity")
+                funds = staged_balances.get(("location", location_id, terms["currency_key"]))
+                due = terms["wage_amount"] * (capacity if isinstance(capacity, int) and not isinstance(capacity, bool) else 1)
+                if funds is None or funds + 1e-9 < due:
+                    err(path + ".terms", "generated employer lacks one funded shift in the declared currency")
+            except (KeyError, TypeError, ValueError) as exc:
+                err(path + ".terms", str(exc))
+        if employment_profile is not None:
+            populated: set[str] = set()
+            for row in payload.get("locations", []):
+                if not isinstance(row, dict):
+                    continue
+                try:
+                    population = float((row.get("state") or {}).get("population", 0))
+                except (AttributeError, TypeError, ValueError):
+                    population = 0.0
+                if math.isfinite(population) and population > 0:
+                    populated.add(str(row.get("id")))
+            if seen_job_locations != populated:
+                err("_generation.runtime.employment_jobs", "requires exactly one job per generated populated location")
+            citizen = next((row for row in payload.get("archetypes", []) if str(row.get("id", "")).endswith("__archetype_citizen")), None)
+            wealth = ((citizen or {}).get("needs") or {}).get("wealth") if isinstance(citizen, dict) else None
+            try:
+                wealth_value = float((wealth or {}).get("value"))
+            except (TypeError, ValueError):
+                wealth_value = -1
+            if not math.isfinite(wealth_value) or wealth_value < 60 or wealth_value != employment_profile["wealth_need"]:
+                err("archetypes", "generated citizen wealth need must match employment_profile and be >=60")
 
         # Runtime-ready generation sections. Static validation resolves staged
         # references without mutating the campaign; scratch promotion then runs
@@ -1328,7 +2608,7 @@ class AuthoringKernel:
             "valid": not errors,
             "errors": errors,
             "warnings": warnings,
-            "counts": {k: len(authored_rows(k)) if isinstance(authored_rows(k), list) else (1 if k in payload else 0) for k in ("archetypes", "rule_templates", "rules", "reactions", "recipes", "items", "locations", "climates", "location_links", "factions", "npcs", "characters", "resource_nodes", "quests", "faction_relations", *_RUNTIME_AUTHORING_SECTIONS, *_ECONOMY_AUTHORING_SECTIONS, *_POPULATION_AUTHORING_SECTIONS, "world_bible", "spatial")},
+            "counts": {k: len(authored_rows(k)) if isinstance(authored_rows(k), list) else (1 if k in payload else 0) for k in ("archetypes", "rule_templates", "rules", "reactions", "recipes", "items", "locations", "climates", "location_links", "factions", "npcs", "characters", "resource_nodes", "quests", "faction_relations", *_RUNTIME_AUTHORING_SECTIONS, *_ECONOMY_AUTHORING_SECTIONS, *_POPULATION_AUTHORING_SECTIONS, "town_services", "player_freight_setups", "institution_favor_setups", "organization_office_setups", "setting_rules_setups", "world_bible", "spatial")},
         }
 
     def _validate_action(self, action: dict[str, Any], path: str, locations: set[str], err) -> None:
@@ -1387,16 +2667,25 @@ class AuthoringKernel:
             rows = db.execute("SELECT id,name FROM npc_archetypes WHERE campaign_id=? ORDER BY id", (campaign_id,)).fetchall()
         return [dict(r) for r in rows]
 
-    def dry_run(self, campaign_id: str, batch_id: str, *, days: int = 365) -> dict[str, Any]:
+    def dry_run(self, campaign_id: str, batch_id: str, *, days: int = 365, origin=...) -> dict[str, Any]:
+        """Explicit origin input, including None, binds the rehearsal to that choice."""
         requested_days = int(days)
+        rehearse_origin = origin is not ...
         validation = self.validate(campaign_id, batch_id)
         if not validation["valid"]:
             return {"passed": False, "reason": "static_validation_failed", "validation": validation}
         batch = self.get_batch(campaign_id, batch_id)
+        generation = batch["payload"].get("_generation")
+        if rehearse_origin and origin is not None:
+            if not isinstance(generation, dict) or generation.get("mode") != "bootstrap":
+                raise ValueError("Origins require a new campaign")
+            from .origins import OriginProfile, install_origin_db
+
+            origin = OriginProfile.model_validate(origin).model_copy(deep=True)
         # Climate-enabled generated worlds create bounded hourly physics/weather
         # checkpoints. One simulated year is enough for the promotion gate and
         # prevents an interactive request from producing a multi-minute scratch DB.
-        max_days = 365 if isinstance(batch["payload"].get("_generation"), dict) else 18250
+        max_days = 365 if isinstance(generation, dict) else 18250
         days = max(1, min(requested_days, max_days))
         fd, temp_name = tempfile.mkstemp(prefix="world_engine_authoring_", suffix=".sqlite3")
         os.close(fd)
@@ -1410,8 +2699,21 @@ class AuthoringKernel:
             scratch = WorldEngine(temp_path)
             ak = AuthoringKernel(scratch)
             runtime_gate: dict[str, Any] | None = None
+            origin_gate: dict[str, Any] | None = None
             with scratch._write_db() as db:
-                ak._promote_payload_db(db, campaign_id, batch["payload"], allow_locked=True)
+                ak._promote_payload_db(db, campaign_id, batch["payload"], allow_locked=True, authoring_batch_id=batch_id)
+                if rehearse_origin and origin is not None:
+                    db.execute("SAVEPOINT authoring_origin")
+                    origin_gate = {"name": "origin_installable", "passed": True}
+                    try:
+                        rev = scratch._next_revision(db, campaign_id)
+                        actor_id = batch["payload"]["characters"][0]["id"]
+                        install_origin_db(scratch, db, campaign_id, actor_id, origin, rev)
+                    except (KeyError, TypeError, ValueError, sqlite3.IntegrityError):
+                        db.execute("ROLLBACK TO authoring_origin")
+                        origin_gate["passed"] = False
+                    finally:
+                        db.execute("RELEASE authoring_origin")
                 runtime = dict((batch["payload"].get("_generation") or {}).get("runtime") or {})
                 if runtime:
                     quest_kernel = QuestRuntimeKernel(scratch)
@@ -1421,6 +2723,20 @@ class AuthoringKernel:
                     ]
                     for quest_id in quest_ids:
                         quest_kernel.validate_graph_db(db, campaign_id, quest_id)
+                    employment_ids = [
+                        str(row.get("id"))
+                        for row in runtime.get("employment_jobs", [])
+                        if isinstance(row, dict) and row.get("id")
+                    ]
+                    installed_employment = sum(
+                        int(
+                            db.execute(
+                                "SELECT COUNT(*) FROM npc_jobs WHERE campaign_id=? AND id=?",
+                                (campaign_id, job_id),
+                            ).fetchone()[0]
+                        )
+                        for job_id in employment_ids
+                    )
                     runtime_gate = {
                         "name": "runtime_records_installed",
                         "passed": all(
@@ -1430,8 +2746,9 @@ class AuthoringKernel:
                                 "agency_goals", "politics_territorial_control",
                                 "incident_definitions",
                             )
-                        ),
+                        ) and installed_employment == len(employment_ids),
                         "quest_graphs": len(quest_ids),
+                        "employment_jobs": installed_employment,
                     }
                     # The long-horizon authoring gate validates population,
                     # environment and economy stability. Runtime content was
@@ -1448,18 +2765,23 @@ class AuthoringKernel:
                     pp = scratch._loads(rr["params_json"] or "{}")
                     pp["_dry_run_silent"] = True
                     db.execute("UPDATE sim_rules SET params_json=? WHERE campaign_id=? AND id=?", (scratch._dumps(pp), campaign_id, rr["id"]))
-            before = ak.world_digest(campaign_id)
-            remaining = days
-            while remaining:
-                chunk = min(365, remaining)
-                scratch.advance_world(campaign_id, chunk * 1440, reason="authoring dry run", simulate=True)
-                remaining -= chunk
-            after = ak.world_digest(campaign_id)
-            checks = self._dry_run_checks(before, after, days)
-            if runtime_gate is not None:
-                checks.append(runtime_gate)
-            warnings = self._dry_run_warnings(before, after, days)
-            result = {"passed": all(c["passed"] for c in checks), "days": days, "before": before, "after": after, "checks": checks, "warnings": warnings}
+            if origin_gate and not origin_gate["passed"]:
+                result = {"passed": False, "days": 0, "checks": [origin_gate], "warnings": []}
+            else:
+                before = ak.world_digest(campaign_id)
+                remaining = days
+                while remaining:
+                    chunk = min(365, remaining)
+                    scratch.advance_world(campaign_id, chunk * 1440, reason="authoring dry run", simulate=True)
+                    remaining -= chunk
+                after = ak.world_digest(campaign_id)
+                checks = self._dry_run_checks(before, after, days)
+                if runtime_gate is not None:
+                    checks.append(runtime_gate)
+                if origin_gate is not None:
+                    checks.append(origin_gate)
+                warnings = self._dry_run_warnings(before, after, days)
+                result = {"passed": all(c["passed"] for c in checks), "days": days, "before": before, "after": after, "checks": checks, "warnings": warnings}
         finally:
             try:
                 temp_path.unlink(missing_ok=True)
@@ -1467,7 +2789,17 @@ class AuthoringKernel:
                 Path(str(temp_path) + "-shm").unlink(missing_ok=True)
             except Exception:
                 pass
+        if rehearse_origin:
+            result["origin_digest"] = _digest(origin.model_dump(mode="json") if origin is not None else None)
         with self.e._write_db() as db:
+            if rehearse_origin:
+                current = db.execute(
+                    "SELECT status,payload_json FROM authoring_batches WHERE campaign_id=? AND id=?",
+                    (campaign_id, batch_id),
+                ).fetchone()
+                if (current is None or current["status"] == "promoted"
+                        or self.e._loads(current["payload_json"]) != batch["payload"]):
+                    raise ValueError("authoring batch changed during origin rehearsal")
             db.execute("UPDATE authoring_batches SET status=?,dry_run_json=?,updated_at=? WHERE campaign_id=? AND id=?", ("dry_run_passed" if result["passed"] else "dry_run_failed", self.e._dumps(result), self.e._now(), campaign_id, batch_id))
         return result
 
@@ -1512,25 +2844,57 @@ class AuthoringKernel:
             warnings.append({"name": "resource_depletion", "message": "one or more resource stocks ended at zero", "items": depleted[:20]})
         return warnings
 
-    def promote(self, campaign_id: str, batch_id: str) -> dict[str, Any]:
-        batch = self.get_batch(campaign_id, batch_id)
-        if batch["status"] != "dry_run_passed" or not batch.get("dry_run", {}).get("passed"):
-            raise ValueError("batch must pass static validation and dry-run before promotion")
+    def promote(
+        self, campaign_id: str, batch_id: str, *, origin=None, require_origin_rehearsal: bool = False,
+    ) -> dict[str, Any]:
         with self.e._write_db() as db:
-            generation = batch["payload"].get("_generation")
+            batch = db.execute(
+                "SELECT mode,status,payload_json,dry_run_json FROM authoring_batches WHERE campaign_id=? AND id=?",
+                (campaign_id, batch_id),
+            ).fetchone()
+            if batch is None:
+                raise KeyError(f"unknown authoring batch: {batch_id}")
+            dry_run = self.e._loads(batch["dry_run_json"])
+            if batch["status"] != "dry_run_passed" or not dry_run.get("passed"):
+                raise ValueError("batch must pass static validation and dry-run before promotion")
+            if require_origin_rehearsal and "origin_digest" not in dry_run:
+                raise ValueError("promotion requires an origin rehearsal")
+            if "origin_digest" in dry_run:
+                from .origins import OriginProfile
+
+                if origin is not None:
+                    origin = OriginProfile.model_validate(origin).model_copy(deep=True)
+                if dry_run["origin_digest"] != _digest(origin.model_dump(mode="json") if origin is not None else None):
+                    raise ValueError("origin must match its dry-run receipt")
+            payload = self.e._loads(batch["payload_json"])
+            generation = payload.get("_generation")
             if isinstance(generation, dict):
                 campaign = db.execute("SELECT revision FROM campaigns WHERE id=?", (campaign_id,)).fetchone()
                 if int(generation.get("base_revision", -1)) != int(campaign["revision"]):
                     raise ValueError("campaign revision changed after generated content was staged")
                 if generation.get("mode") == "bootstrap" and any(self._campaign_material_counts_db(db, campaign_id).values()):
                     raise ValueError("bootstrap generation requires a materially empty campaign")
-            self._promote_payload_db(db, campaign_id, batch["payload"], allow_locked=False)
+            self._promote_payload_db(db, campaign_id, payload, allow_locked=False, authoring_batch_id=batch_id)
             rev = self.e._next_revision(db, campaign_id)
+            if origin is not None:
+                if not isinstance(generation, dict) or generation.get("mode") != "bootstrap":
+                    raise ValueError("Origins require a new campaign")
+                from .origins import install_origin_db
+                install_origin_db(self.e, db, campaign_id, payload["characters"][0]["id"], origin, rev)
             self.e._insert_event(db, campaign_id, rev, "authoring_promoted", f"Authoring batch {batch_id} promoted", payload={"batch_id": batch_id, "mode": batch["mode"]})
             db.execute("UPDATE authoring_batches SET status='promoted',promoted_at=?,updated_at=? WHERE campaign_id=? AND id=?", (self.e._now(), self.e._now(), campaign_id, batch_id))
         return self.get_batch(campaign_id, batch_id)
 
-    def _promote_payload_db(self, db: sqlite3.Connection, campaign_id: str, payload: dict[str, Any], *, allow_locked: bool) -> None:
+    def _promote_payload_db(self, db: sqlite3.Connection, campaign_id: str, payload: dict[str, Any], *, allow_locked: bool, authoring_batch_id: str | None = None) -> None:
+        embedded_npcs = [npc for npc in payload.get("npcs", []) if "population_cohort_id" in npc]
+        if len(embedded_npcs) > 40:
+            raise ValueError("at most 40 cohort residents per authoring batch")
+        seen_embedded_ids: set[str] = set()
+        for npc in embedded_npcs:
+            npc_id = self.e._clean_id(npc["id"])
+            if npc_id in seen_embedded_ids or db.execute("SELECT 1 FROM npcs WHERE campaign_id=? AND id=?", (campaign_id, npc_id)).fetchone():
+                raise ValueError("cohort materialization requires a new unique NPC identity")
+            seen_embedded_ids.add(npc_id)
         now = self.e._now()
         def unlocked(kind: str, oid: str) -> None:
             if not allow_locked:
@@ -1633,7 +2997,8 @@ class AuthoringKernel:
                    ON CONFLICT(campaign_id,id) DO UPDATE SET name=excluded.name,level=excluded.level,hp=excluded.hp,max_hp=excluded.max_hp,ac=excluded.ac,location=excluded.location,abilities_json=excluded.abilities_json,proficiency_bonus=excluded.proficiency_bonus,conditions_json=excluded.conditions_json,resources_json=excluded.resources_json,inventory_json=excluded.inventory_json,notes_json=excluded.notes_json,status=excluded.status,died_on=excluded.died_on,updated_at=excluded.updated_at""",
                 (campaign_id, character_id, str(character.get("name", character_id))[:200], int(character.get("level", 1)), hp, max_hp, int(character.get("ac", 10)), str(character.get("location", "unknown"))[:200], self.e._dumps(character.get("abilities") or {}), int(character.get("proficiency_bonus", 2)), self.e._dumps(character.get("conditions") or []), self.e._dumps(character.get("resources") or {}), self.e._dumps(character.get("inventory") or []), self.e._dumps(character.get("notes") or {}), str(character.get("status", "alive")), character.get("died_on"), now),
             )
-            if generated_rules is not None:
+            from .creature_setup import player_start
+            if generated_rules is not None and not player_start(payload):
                 generated_rules._install_generated_starter_combat_db(
                     db, campaign_id, character_id
                 )
@@ -1688,10 +3053,13 @@ class AuthoringKernel:
             routine.update(deviations.get("routine") or {})
             hp = int(npc.get("hp", deviations.get("hp", 8))); max_hp = int(npc.get("max_hp", deviations.get("max_hp", max(1, hp))))
             hp = max(0, min(hp, max_hp))
+            stats = self.e._preserve_npc_internal_stats_db(
+                db, campaign_id, nid, npc.get("stats"),
+            )
             db.execute("""INSERT INTO npcs(campaign_id,id,name,hp,max_hp,ac,location,faction_id,attitude,stats_json,conditions_json,beliefs_json,goals_json,routine_json,memory_json,importance,status,died_on,archetype_id,materialized,updated_at)
                         VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,1,?)
                         ON CONFLICT(campaign_id,id) DO UPDATE SET name=excluded.name,hp=excluded.hp,max_hp=excluded.max_hp,ac=excluded.ac,location=excluded.location,faction_id=excluded.faction_id,attitude=excluded.attitude,stats_json=excluded.stats_json,conditions_json=excluded.conditions_json,beliefs_json=excluded.beliefs_json,goals_json=excluded.goals_json,routine_json=excluded.routine_json,memory_json=excluded.memory_json,importance=excluded.importance,status=excluded.status,archetype_id=excluded.archetype_id,materialized=1,updated_at=excluded.updated_at""",
-                       (campaign_id, nid, str(npc["name"])[:200], hp, max_hp, int(npc.get("ac", 10)), str(npc.get("location", "unknown"))[:200], npc.get("faction_id"), int(npc.get("attitude", 0)), self.e._dumps(npc.get("stats") or {}), self.e._dumps(npc.get("conditions") or []), self.e._dumps(npc.get("beliefs") or []), self.e._dumps(npc.get("goals") or []), self.e._dumps(routine), self.e._dumps(npc.get("memory") or []), str(npc.get("importance", "minor")), str(npc.get("status", "alive")), npc.get("died_on"), aid, now))
+                       (campaign_id, nid, str(npc["name"])[:200], hp, max_hp, int(npc.get("ac", 10)), str(npc.get("location", "unknown"))[:200], npc.get("faction_id"), int(npc.get("attitude", 0)), self.e._dumps(stats), self.e._dumps(npc.get("conditions") or []), self.e._dumps(npc.get("beliefs") or []), self.e._dumps(npc.get("goals") or []), self.e._dumps(routine), self.e._dumps(npc.get("memory") or []), str(npc.get("importance", "minor")), str(npc.get("status", "alive")), npc.get("died_on"), aid, now))
             if arow:
                 needs = self.e._loads(arow["needs_json"] or "{}")
                 for need, cfg in needs.items():
@@ -1711,6 +3079,77 @@ class AuthoringKernel:
                     db.execute("""INSERT INTO visual_profiles(campaign_id,entity_kind,entity_id,profile_json,updated_at) VALUES(?,'npc',?,?,?)
                                 ON CONFLICT(campaign_id,entity_kind,entity_id) DO UPDATE SET profile_json=excluded.profile_json,updated_at=excluded.updated_at""",
                                (campaign_id, nid, self.e._dumps(visual), now))
+
+        service_campaign = db.execute(
+            "SELECT revision,world_time FROM campaigns WHERE id=?", (campaign_id,)
+        ).fetchone()
+        service_revision = int(service_campaign["revision"]) + 1
+        service_world_time = datetime.fromisoformat(str(service_campaign["world_time"]))
+        for service in payload.get("town_services", []):
+            service_id = self.e._clean_id(str(service["id"]))
+            unlocked("service", service_id)
+            db.execute(
+                """INSERT INTO town_services(
+                       campaign_id,id,location_id,kind,name,operator_id,
+                       inventory_json,schedule_json,state_json,updated_at)
+                   VALUES(?,?,?,?,?,?,?,?,?,?)""",
+                (
+                    campaign_id,
+                    service_id,
+                    self.e._clean_id(str(service["location_id"])),
+                    str(service["kind"])[:80],
+                    str(service["name"])[:200],
+                    self.e._clean_id(str(service["operator_id"])),
+                    self.e._dumps(service.get("inventory") or []),
+                    self.e._dumps(service.get("schedule") or {}),
+                    self.e._dumps(service.get("state") or {}),
+                    now,
+                ),
+            )
+            from .construction import ConstructionKernel
+
+            ConstructionKernel(self.e).ensure_registered_service_interior_db(
+                db,
+                campaign_id,
+                service_id,
+                revision=service_revision,
+                when=service_world_time,
+            )
+
+        # Discovery targets are installed only from a trusted authored batch.
+        # The optional digest is copied only when the generated payload already
+        # carries one; non-generated batches do not receive invented lineage.
+        generated_metadata = payload.get("_generation")
+        authoring_digest = (
+            str(generated_metadata.get("content_digest"))
+            if isinstance(generated_metadata, dict) and generated_metadata.get("content_digest")
+            else None
+        )
+        for target in payload.get("player_discovery_targets", []):
+            target_id = self.e._clean_id(str(target["id"]))
+            if db.execute(
+                "SELECT 1 FROM player_discovery_targets WHERE campaign_id=? AND id=?",
+                (campaign_id, target_id),
+            ).fetchone():
+                raise ValueError(f"discovery target already exists: {target_id}")
+            db.execute(
+                """INSERT INTO player_discovery_targets(
+                       campaign_id,id,location_id,anchor_kind,anchor_id,target_kind,availability,
+                       actions_json,public_title,public_summary,readable_text,check_policy_json,
+                       linked_fact_id,belief_status,belief_confidence,claim_kind,authoring_batch_id,
+                       authoring_digest,created_at,updated_at)
+                   VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                (
+                    campaign_id, target_id, self.e._clean_id(str(target["location_id"])),
+                    target.get("anchor_kind"), target.get("anchor_id"), str(target["target_kind"]),
+                    str(target["availability"]), self.e._dumps(list(target["actions"])),
+                    str(target["public_title"])[:200], str(target["public_summary"])[:500],
+                    (str(target["readable_text"])[:4000] if target.get("readable_text") is not None else None),
+                    self.e._dumps(dict(target.get("check_policy") or {})), target.get("linked_fact_id"),
+                    str(target.get("belief_status", "believes")), float(target.get("belief_confidence", 0.5)),
+                    str(target.get("claim_kind", "discovery"))[:80], authoring_batch_id, authoring_digest, now, now,
+                ),
+            )
 
         for node in payload.get("resource_nodes", []):
             node_id = self.e._clean_id(str(node["id"])); unlocked("resource_node", node_id)
@@ -1747,6 +3186,24 @@ class AuthoringKernel:
                 (campaign_id, faction_a, faction_b, str(relation.get("stance", "neutral"))[:80], float(relation.get("tension", 0)), float(relation.get("trust", 0)), self.e._dumps(relation.get("state") or {}), now),
             )
 
+        favor_setups = [
+            normalize_institution_favor_setup(setup)
+            for setup in payload.get("institution_favor_setups", [])
+        ]
+        for setup in favor_setups:
+            if db.execute(
+                """SELECT 1 FROM owner_balances WHERE campaign_id=?
+                   AND owner_kind='faction' AND owner_id=? AND currency_key=?""",
+                (
+                    campaign_id,
+                    setup["faction_id"],
+                    setup["currency_key"],
+                ),
+            ).fetchone():
+                raise ValueError(
+                    "institution favor promotion cannot top up an existing faction purse"
+                )
+
         economy_records = {
             section: list(payload.get(section, []))
             for section in _ECONOMY_AUTHORING_SECTIONS
@@ -1755,6 +3212,247 @@ class AuthoringKernel:
         if economy_records:
             EconomyKernel(self.e).promote_records_db(db, campaign_id, economy_records)
 
+        if favor_setups:
+            organization = OrganizationKernel(self.e)
+            campaign_row = db.execute(
+                "SELECT revision,world_time FROM campaigns WHERE id=?",
+                (campaign_id,),
+            ).fetchone()
+            favor_revision = int(campaign_row["revision"]) + 1
+            favor_world_time = str(campaign_row["world_time"])
+            for setup in favor_setups:
+                if db.execute(
+                    """SELECT 1 FROM organization_profiles
+                       WHERE campaign_id=? AND faction_id=?""",
+                    (campaign_id, setup["faction_id"]),
+                ).fetchone():
+                    raise ValueError(
+                        "institution favor promotion cannot replace an existing organization"
+                    )
+                organization._save_profile_db(
+                    db,
+                    campaign_id,
+                    setup["faction_id"],
+                    kind="local_institution",
+                    visibility="public",
+                    state={},
+                    revision=favor_revision,
+                    world_time=favor_world_time,
+                )
+                organization._save_role_db(
+                    db,
+                    campaign_id,
+                    setup["faction_id"],
+                    setup["role_id"],
+                    title="Local Favor Steward",
+                    revision=favor_revision,
+                    world_time=favor_world_time,
+                )
+                organization._set_membership_db(
+                    db,
+                    campaign_id,
+                    setup["faction_id"],
+                    "npc",
+                    setup["operator_npc_id"],
+                    eligible_role_ids=[setup["role_id"]],
+                    visibility="public",
+                    revision=favor_revision,
+                    world_time=favor_world_time,
+                )
+                organization._assign_role_db(
+                    db,
+                    campaign_id,
+                    setup["faction_id"],
+                    setup["role_id"],
+                    "npc",
+                    setup["operator_npc_id"],
+                    revision=favor_revision,
+                    world_time=favor_world_time,
+                )
+                organization._save_profile_db(
+                    db,
+                    campaign_id,
+                    setup["faction_id"],
+                    kind="local_institution",
+                    visibility="public",
+                    state={
+                        "agency_objectives": [
+                            {
+                                "id": setup["objective_id"],
+                                "role_id": setup["role_id"],
+                                "priority": 100.0,
+                                "desired_state": {
+                                    AgencyKernel._institution_mission_goal_key(
+                                        setup["policy_id"]
+                                    ): True
+                                },
+                            }
+                        ]
+                    },
+                    revision=favor_revision,
+                    world_time=favor_world_time,
+                )
+                register_institution_favor_setup_db(
+                    self.e,
+                    db,
+                    campaign_id,
+                    setup,
+                )
+
+        freight_setups = payload.get("player_freight_setups", [])
+        if freight_setups:
+            if not isinstance(freight_setups, list):
+                raise ValueError("player_freight_setups must be an array")
+            from .construction import ConstructionKernel
+            from .player_possessions import PlayerPossessionKernel
+
+            possession_kernel = PlayerPossessionKernel(self.e)
+            construction_kernel = ConstructionKernel(self.e)
+            campaign_row = db.execute(
+                "SELECT revision,world_time FROM campaigns WHERE id=?",
+                (campaign_id,),
+            ).fetchone()
+            service_revision = int(campaign_row["revision"]) + 1
+            service_world_time = datetime.fromisoformat(str(campaign_row["world_time"]))
+            generated_metadata = payload.get("_generation")
+            generated_namespace = (
+                str(generated_metadata.get("namespace"))
+                if isinstance(generated_metadata, dict)
+                else ""
+            )
+            for setup in freight_setups:
+                setup_id = self.e._clean_id(str(setup["id"]))
+                depot_service_id = self.e._clean_id(str(setup["depot_service_id"]))
+                shipping_service_id = self.e._clean_id(str(setup["shipping_service_id"]))
+                route_id = self.e._clean_id(str(setup["route_id"]))
+                source_location_id = self.e._clean_id(str(setup["source_location_id"]))
+                destination_location_id = self.e._clean_id(str(setup["destination_location_id"]))
+                operator_id = self.e._clean_id(str(setup["operator_id"]))
+                depot_operator_id = self.e._clean_id(str(setup["depot_operator_id"]))
+                unlocked("player_freight_setup", setup_id)
+                unlocked("service", depot_service_id)
+                unlocked("service", shipping_service_id)
+                unlocked("economy_route", route_id)
+                service_metadata = (
+                    {
+                        "generated_namespace": generated_namespace,
+                        "interaction_seed_version": 1,
+                    }
+                    if generated_namespace
+                    else {}
+                )
+                depot_state = {
+                    **service_metadata,
+                    "active": True,
+                    "visibility": "public",
+                    "provider_npc_id": depot_operator_id,
+                    "freight_depot": {
+                        "version": "player-freight-depot.v1",
+                        "currency_key": str(setup["currency_key"]),
+                        "rent_amount": float(setup["rent_amount"]),
+                        "rent_minutes": int(setup["rent_minutes"]),
+                    },
+                    "building": {
+                        "kind": "freight_depot",
+                        "access": "public",
+                        "description": "Public access to a dedicated paid freight warehouse.",
+                    },
+                }
+                db.execute(
+                    """INSERT INTO town_services(
+                           campaign_id,id,location_id,kind,name,operator_id,
+                           inventory_json,schedule_json,state_json,updated_at)
+                       VALUES(?,?,?,?,?,?,?,?,?,?)""",
+                    (
+                        campaign_id, depot_service_id, destination_location_id,
+                        "freight_depot", str(setup["depot_name"])[:200],
+                        depot_operator_id, "[]", "{}", self.e._dumps(depot_state), now,
+                    ),
+                )
+                receipt = construction_kernel.ensure_registered_service_interior_db(
+                    db,
+                    campaign_id,
+                    depot_service_id,
+                    revision=service_revision,
+                    when=service_world_time,
+                )
+                if receipt is None:
+                    raise ValueError("freight depot did not materialize its registered interior")
+                storage_id = self.e._clean_id(str(receipt["location_id"]))
+                expected_storage_id = _registered_service_interior_id(
+                    campaign_id, depot_service_id
+                )
+                if storage_id != expected_storage_id:
+                    raise ValueError("freight depot interior binding changed during promotion")
+                unlocked("player_possession_storage", storage_id)
+                possession_kernel.save_storage_db(
+                    db,
+                    campaign_id,
+                    storage_id,
+                    location_id=storage_id,
+                    kind="warehouse",
+                    label=str(setup["storage_label"]),
+                    visibility="public",
+                    controller_character_id=None,
+                    terms={
+                        "rent_amount": float(setup["rent_amount"]),
+                        "rent_minutes": int(setup["rent_minutes"]),
+                        "currency_key": str(setup["currency_key"]),
+                    },
+                    state={
+                        "active": True,
+                        "authored_public_rental": True,
+                        "freight_setup_id": setup_id,
+                        "depot_service_id": depot_service_id,
+                    },
+                )
+                EconomyKernel(self.e).save_route_db(
+                    db,
+                    campaign_id,
+                    route_id,
+                    source_location_id,
+                    storage_id,
+                    travel_hours=float(setup["travel_hours"]),
+                    capacity_qty_per_day=float(setup["capacity_qty_per_day"]),
+                    risk=float(setup["risk"]),
+                    cost_per_qty=float(setup["cost_per_qty"]),
+                    carrier_owner_kind="npc",
+                    carrier_owner_id=operator_id,
+                    active=True,
+                    state={
+                        **({"generated_namespace": generated_namespace} if generated_namespace else {}),
+                        "public_player_freight": True,
+                        "freight_setup_id": setup_id,
+                    },
+                    revision=service_revision,
+                    when=service_world_time,
+                )
+                shipping_state = {
+                    **service_metadata,
+                    "active": True,
+                    "visibility": "public",
+                    "provider_npc_id": operator_id,
+                    "shipping_offer": {
+                        "version": "player-shipping-offer.v1",
+                        "route_id": route_id,
+                        "destination_storage_id": storage_id,
+                        "item_ids": list(setup["item_ids"]),
+                        "max_qty": float(setup["max_qty"]),
+                        "currency_key": str(setup["currency_key"]),
+                    },
+                }
+                db.execute(
+                    """INSERT INTO town_services(
+                           campaign_id,id,location_id,kind,name,operator_id,
+                           inventory_json,schedule_json,state_json,updated_at)
+                       VALUES(?,?,?,?,?,?,?,?,?,?)""",
+                    (
+                        campaign_id, shipping_service_id, source_location_id,
+                        "freight", str(setup["shipping_service_name"])[:200],
+                        operator_id, "[]", "{}", self.e._dumps(shipping_state), now,
+                    ),
+                )
+
         population_records = {
             section: list(payload.get(section, []))
             for section in _POPULATION_AUTHORING_SECTIONS
@@ -1762,6 +3460,14 @@ class AuthoringKernel:
         }
         if population_records:
             PopulationKernel(self.e).promote_records_db(db, campaign_id, population_records)
+
+        if embedded_npcs:
+            campaign = db.execute("SELECT revision,world_time FROM campaigns WHERE id=?", (campaign_id,)).fetchone()
+            for npc in embedded_npcs:
+                PopulationKernel(self.e)._embed_newly_authored_npc_from_cohort_db(
+                    db, campaign_id, npc["population_cohort_id"], npc["id"],
+                    revision=int(campaign["revision"]) + 1, world_time=str(campaign["world_time"]),
+                )
 
         if "spatial" in payload:
             # The validator and this DB-only promoter are the same closed
@@ -1774,6 +3480,124 @@ class AuthoringKernel:
         self._promote_runtime_records_db(
             db, campaign_id, payload, allow_locked=allow_locked
         )
+        # This is the sole document-to-right bridge.  It runs only after
+        # spatial maps and runtime territorial control have been installed,
+        # while the outer promotion transaction can still roll back all prior
+        # rows.  It does not invent a blueprint for any setting.
+        construction_rights = payload.get("player_construction_rights", [])
+        if construction_rights:
+            from .player_construction import PlayerConstructionKernel
+
+            if not isinstance(construction_rights, list):
+                raise ValueError("player_construction_rights must be an array")
+            current = db.execute(
+                "SELECT revision,world_time FROM campaigns WHERE id=?", (campaign_id,)
+            ).fetchone()
+            if current is None:
+                raise KeyError("unknown campaign")
+            kernel = PlayerConstructionKernel(self.e)
+            for raw_right in construction_rights:
+                if not isinstance(raw_right, dict):
+                    raise ValueError("player construction right must be an object")
+                character_id = str(raw_right.get("character_id") or "")
+                kernel.issue_right_db(
+                    db,
+                    campaign_id,
+                    character_id,
+                    right_id=str(raw_right.get("id") or ""),
+                    sponsor_faction_id=str(raw_right.get("sponsor_faction_id") or ""),
+                    location_id=str(raw_right.get("location_id") or ""),
+                    blueprint=dict(raw_right.get("blueprint") or {}),
+                    construction=dict(raw_right.get("construction") or {}),
+                    revision=int(current["revision"]) + 1,
+                    expires_world_time=str(raw_right.get("expires_world_time") or ""),
+                )
+        if (payload.get("_generation") or {}).get("civilization_profile") is not None:
+            from .civilization_defaults import install_generated_civilization_db
+            current = db.execute("SELECT revision,world_time FROM campaigns WHERE id=?", (campaign_id,)).fetchone()
+            install_generated_civilization_db(
+                self.e, db, campaign_id, payload, revision=int(current["revision"]) + 1,
+                when=datetime.fromisoformat(current["world_time"]),
+            )
+            # New-world rights only: retain old saves and low-level authoring
+            # semantics. This grants a build opportunity, not a free property.
+            from .player_housing import install_generated_housing_db
+            from .creature_setup import player_start
+            if not player_start(payload):
+                install_generated_housing_db(
+                    self.e, db, campaign_id, payload,
+                    revision=int(current["revision"]) + 1,
+                    when=datetime.fromisoformat(current["world_time"]),
+                )
+
+        # Install after generated civilization has formed any referenced polity.
+        # No goal or appointment is written here: the existing NPC planner
+        # considers the authored objective at its next normal scheduling boundary.
+        office_setups = payload.get("organization_office_setups", [])
+        if not isinstance(office_setups, list) or len(office_setups) > 8:
+            raise ValueError("organization_office_setups must contain at most 8 rows")
+        if office_setups:
+            current = db.execute(
+                "SELECT revision,world_time FROM campaigns WHERE id=?", (campaign_id,)
+            ).fetchone()
+            for raw_setup in office_setups:
+                setup = normalize_organization_office_setup(raw_setup)
+                unlocked("faction", setup["faction_id"])
+                register_organization_office_setup_db(
+                    self.e, db, campaign_id, setup,
+                    revision=int(current["revision"]) + 1,
+                    world_time=str(current["world_time"]),
+                )
+
+        if (payload.get("_generation") or {}).get("item_management_profile") is not None:
+            from .item_defaults import install_generated_items_db
+            current = db.execute("SELECT revision,world_time FROM campaigns WHERE id=?", (campaign_id,)).fetchone()
+            install_generated_items_db(
+                self.e, db, campaign_id, payload, revision=int(current["revision"]) + 1,
+                when=datetime.fromisoformat(current["world_time"]),
+            )
+
+        if (payload.get("_generation") or {}).get("survival_profile") is not None:
+            from .survival_defaults import install_generated_survival_db
+            current = db.execute("SELECT revision,world_time FROM campaigns WHERE id=?", (campaign_id,)).fetchone()
+            install_generated_survival_db(
+                self.e, db, campaign_id, payload, revision=int(current["revision"]) + 1,
+                when=datetime.fromisoformat(current["world_time"]),
+            )
+
+        generation = payload.get("_generation")
+        if isinstance(generation, dict):
+            namespace = str(generation.get("namespace") or "")
+            generated_rules = RulesKernel(self.e)
+            for npc in sorted(
+                (row for row in payload.get("npcs", []) if isinstance(row, dict)),
+                key=lambda row: str(row.get("id") or ""),
+            ):
+                generated_rules._install_generated_npc_combat_db(
+                    db, campaign_id, str(npc["id"]), namespace
+                )
+
+        if isinstance(generation, dict) and "creature_start" in generation:
+            from .creature_setup import install_db as install_creatures
+            install_creatures(self.e, db, campaign_id, payload)
+        setting_setups = payload.get("setting_rules_setups", [])
+        if not isinstance(setting_setups, list) or len(setting_setups) > 1:
+            raise ValueError("setting_rules_setups must contain at most one setup")
+        if setting_setups:
+            current = db.execute(
+                "SELECT revision,world_time FROM campaigns WHERE id=?", (campaign_id,)
+            ).fetchone()
+            for raw_setup in setting_setups:
+                setup = normalize_setting_rules_setup(raw_setup)
+                for binding in setup["progression_bindings"]:
+                    unlocked("character", binding["character_id"])
+                for grant in setup["educator_grants"]:
+                    unlocked("npc", grant["educator_id"])
+                register_setting_rules_setup_db(
+                    self.e, db, campaign_id, setup,
+                    revision=int(current["revision"]) + 1,
+                    world_time=str(current["world_time"]),
+                )
 
     def _promote_runtime_records_db(
         self,
@@ -1815,6 +3639,28 @@ class AuthoringKernel:
                 (campaign_id,),
             ).fetchone()[0]
         )
+
+        employment = NpcLifeKernel(self.e)
+        employment_rows = rows("employment_jobs")
+        for row in employment_rows:
+            job_id = self.e._clean_id(str(row["id"]))
+            unlocked("npc_job", job_id)
+            if db.execute(
+                "SELECT 1 FROM npc_jobs WHERE campaign_id=? AND id=?", (campaign_id, job_id),
+            ).fetchone():
+                raise ValueError(f"generated employment job already exists: {job_id}")
+            employment._create_job_db(
+                db, campaign_id, job_id, str(row["kind"]), str(row["title"]),
+                location_id=str(row["location_id"]), priority=row.get("priority", 0),
+                capacity=row["capacity"], requirements=dict(row.get("requirements") or {}),
+                effects=list(row.get("effects") or []), metadata=dict(row["metadata"]),
+                world_time=when.isoformat(),
+            )
+            employment._save_employment_terms_db(
+                db, campaign_id, job_id, dict(row["terms"]),
+            )
+        if employment_rows:
+            employment._ensure_employment_operators_db(db, campaign_id)
 
         quests = QuestRuntimeKernel(self.e)
         for template in rows("quest_templates"):

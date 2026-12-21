@@ -489,7 +489,7 @@ class AutomaticTunnelTests(unittest.TestCase):
         source = Path(startup.__file__).read_text(encoding="utf-8")
         self.assertIn("Temporary public HTTPS URL", source)
         self.assertIn("Stable public HTTPS URL", source)
-        self.assertIn("automatic backend + public HTTPS startup", source)
+        self.assertIn("Later starts are automatic.", source)
         self.assertNotIn("automatic backend + permanent HTTPS startup", source)
 
 if __name__ == "__main__":

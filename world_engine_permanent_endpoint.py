@@ -30,7 +30,7 @@ from world_engine.process_guard import (
 )
 from world_engine_connection_guard import normalize_install_root
 
-VERSION = "5.5.2"
+VERSION = "5.7.0"
 PERMANENT_CONFIG = "permanent_endpoint.json"
 ACTION_SCHEMA_STATE = "action_schema_state.json"
 ACTION_SCHEMA_DIGEST_FIELD = "x-world-engine-action-schema-sha256"
@@ -152,11 +152,17 @@ def action_schema_supports_bootstrap(schema: dict[str, Any]) -> bool:
     except (KeyError, TypeError):
         return False
     expected_ref = "#/components/schemas/CampaignBootstrapRequest"
+    setting_ref = "#/components/schemas/CampaignSettingBrief"
     bootstrap_properties = bootstrap.get("properties")
     required_fields = {
         "seed", "namespace", "title", "premise", "tone", "magic",
-        "player_name", "player_concept", "config",
+        "player_name", "player_concept", "config", "spatial_mode",
+        "setting", "enable_autonomous_items",
     }
+    spatial_mode = bootstrap_properties.get("spatial_mode", {}) if isinstance(bootstrap_properties, dict) else {}
+    setting = bootstrap_properties.get("setting", {}) if isinstance(bootstrap_properties, dict) else {}
+    setting_variants = setting.get("anyOf", []) if isinstance(setting, dict) else []
+    autonomous_items = bootstrap_properties.get("enable_autonomous_items", {}) if isinstance(bootstrap_properties, dict) else {}
     return (
         schema.get("openapi") == "3.1.0"
         and schema.get("info", {}).get("version") == VERSION
@@ -181,6 +187,13 @@ def action_schema_supports_bootstrap(schema: dict[str, Any]) -> bool:
         and bootstrap.get("additionalProperties") is False
         and isinstance(bootstrap_properties, dict)
         and required_fields <= set(bootstrap_properties)
+        and spatial_mode.get("type") == "string"
+        and "custom" in spatial_mode.get("enum", [])
+        and isinstance(setting_variants, list)
+        and any(isinstance(item, dict) and item.get("$ref") == setting_ref for item in setting_variants)
+        and any(isinstance(item, dict) and item.get("type") == "null" for item in setting_variants)
+        and autonomous_items.get("type") == "boolean"
+        and autonomous_items.get("default") is True
     )
 
 
@@ -731,7 +744,7 @@ def find_ngrok() -> str | None:
     cleanup = _remove_legacy_portable_ngrok()
     if cleanup["failed"] or cleanup["refused"]:
         print(
-            "[5.5.2-SAFE] Obsolete portable ngrok cache could not be fully removed; "
+            "[5.7.0-SAFE] Obsolete portable ngrok cache could not be fully removed; "
             "it remains disabled and will not be executed.",
             file=sys.stderr,
         )
@@ -764,7 +777,7 @@ def download_portable_ngrok_windows() -> str:
             "Engine will not download a standalone ngrok.exe."
         )
     command = [str(winget), *NGROK_WINDOWS_INSTALL_COMMAND[1:]]
-    print("[5.5.2-SAFE] Installing the pinned ngrok package from Microsoft Store via WinGet...")
+    print("[5.7.0-SAFE] Installing the pinned ngrok package from Microsoft Store via WinGet...")
     try:
         cp = _run_packaged(command, WINGET_WINDOWS_STORE_PACKAGE_FAMILY, timeout=600)
     except subprocess.TimeoutExpired as exc:

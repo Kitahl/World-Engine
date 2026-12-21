@@ -1,0 +1,86 @@
+{
+  "contract": "WE-ACTION-CONTRACT-2.27",
+  "groups": [
+    "operation-recheck-226-1",
+    "operation-recheck-226-2"
+  ],
+  "runs": {
+    "reports/checklist_runs/20261221T072015Z_bd81c8e6/checks/report.json": {
+      "units": 10,
+      "files": 54,
+      "elapsed_seconds": 541.61,
+      "test_counts": {
+        "total": 105,
+        "passed": 105,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      }
+    }
+  },
+  "receipt_sha256": {
+    "reports/checklist_runs/20261221T072015Z_bd81c8e6/checks/report.json": "37bdc010ff848e63638280d3059c915baf32d3fd5a45c2ef9c9200f7295e74ea"
+  },
+  "mapped_rows": [
+    14
+  ],
+  "slowest_units": [
+    {
+      "file": "tests/test_c2_late_choices.py, tests/test_c2_rest_choices.py, tests/test_checklist_civic_cascades.py, tests/test_commission_blockers.py, tests/test_desktop_civic_access_226.py, tests/test_households_223.py",
+      "seconds": 312.62
+    },
+    {
+      "file": "tests/test_animal_husbandry.py, tests/test_c12_business_operations.py, tests/test_c12_case_outcomes.py, tests/test_c12_group_operations.py, tests/test_c12_interruptions.py, tests/test_c12_outdoor_operations.py",
+      "seconds": 225.15
+    },
+    {
+      "file": "tests/test_c12_public_reads.py, tests/test_c2_presentation_families.py, tests/test_c4_player.py, tests/test_construction_management.py, tests/test_desktop_supply.py, tests/test_desktop_trade_access_226.py",
+      "seconds": 215.88
+    },
+    {
+      "file": "tests/test_c12_interaction_offers.py, tests/test_c12_rules_operations.py, tests/test_c12_visual_routes.py, tests/test_c1_engine_safety.py, tests/test_c1_legacy_paths.py, tests/test_c2_action_language.py",
+      "seconds": 208.24
+    },
+    {
+      "file": "tests/test_desktop_world_controls.py, tests/test_employment_222.py, tests/test_institution_favor_bootstrap.py, tests/test_knowledge_222.py, tests/test_player_companion_duties.py, tests/test_player_farming.py",
+      "seconds": 139.29
+    },
+    {
+      "file": "tests/test_social_lifecycle.py, tests/test_standalone_building.py, tests/test_standalone_production.py, tests/test_wildlife_behavior.py",
+      "seconds": 120.59
+    },
+    {
+      "file": "tests/test_player_storage_ownership.py, tests/test_player_wilderness.py, tests/test_public_crime_reporting.py, tests/test_public_job_adversarial.py, tests/test_public_justice_settlement.py, tests/test_public_registered_justice.py",
+      "seconds": 112.61
+    },
+    {
+      "file": "tests/test_mission_lifecycle.py, tests/test_observation_choices.py, tests/test_party_logistics.py, tests/test_player_organizations.py, tests/test_player_powers_223.py, tests/test_player_shipping.py",
+      "seconds": 100.45
+    },
+    {
+      "file": "tests/test_player_knowledge.py, tests/test_player_recipe_learning.py, tests/test_property_223.py, tests/test_public_market_barter.py, tests/test_public_mission_lifecycle.py, tests/test_setting_rules_setup_integration.py",
+      "seconds": 95.41
+    },
+    {
+      "file": "tests/test_travel_settlement.py, tests/test_wildlife_encounter.py",
+      "seconds": 44.77
+    }
+  ],
+  "observed": 258,
+  "inventory": 258,
+  "unknown": [],
+  "by_controller": {
+    "desktop": 76,
+    "http": 5,
+    "router": 195
+  },
+  "unmapped_rows": [
+    79,
+    95,
+    96,
+    146,
+    148,
+    153
+  ],
+  "scope": "Public execution samples. Review gameplay, live client and checklist status separately."
+}

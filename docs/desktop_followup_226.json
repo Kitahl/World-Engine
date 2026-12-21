@@ -1,0 +1,925 @@
+{
+  "source_sha256": "ff8dd883afdc79191b950534a057819125025eb22105adbe96d4f335b4b60cdb",
+  "missing": [],
+  "scope": "Mission, association, civic, freight and survival recheck after fixes. Published choice, exact-label search, staging, approval, sampled state, receipt, retry. Input hash precedes runtime report regeneration.",
+  "observations": {
+    "institutions.interact:abandon_mission": {
+      "operation": "institutions.interact:abandon_mission",
+      "test": "tests/test_mission_lifecycle.py::test_refusal_is_private_and_other_actor_can_accept_then_abandon",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "preview_unchanged": true,
+      "minutes": 0,
+      "changed_in_sample": [
+        "clock",
+        "events",
+        "owner_balances"
+      ],
+      "retry_unchanged": true,
+      "event_kinds": [
+        "institution_mission_refunded"
+      ]
+    },
+    "institutions.interact:accept_mission": {
+      "operation": "institutions.interact:accept_mission",
+      "test": "tests/test_mission_lifecycle.py::test_refusal_is_private_and_other_actor_can_accept_then_abandon",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "preview_unchanged": true,
+      "minutes": 0,
+      "changed_in_sample": [
+        "clock",
+        "events"
+      ],
+      "retry_unchanged": true,
+      "event_kinds": [
+        "institution_mission_accepted"
+      ]
+    },
+    "institutions.interact:cancel_mission": {
+      "operation": "institutions.interact:cancel_mission",
+      "test": "tests/test_public_mission_lifecycle.py::test_public_turn_accept_status_cancel_refunds_and_replays_after_migration",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "preview_unchanged": true,
+      "minutes": 0,
+      "changed_in_sample": [
+        "clock",
+        "events",
+        "owner_balances"
+      ],
+      "retry_unchanged": true,
+      "event_kinds": [
+        "institution_mission_refunded"
+      ]
+    },
+    "institutions.interact:mission_offers": {
+      "operation": "institutions.interact:mission_offers",
+      "test": "tests/test_mission_lifecycle.py::test_refusal_is_private_and_other_actor_can_accept_then_abandon",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "preview_unchanged": true,
+      "minutes": 0,
+      "changed_in_sample": [],
+      "retry_unchanged": true,
+      "event_kinds": []
+    },
+    "institutions.interact:mission_status": {
+      "operation": "institutions.interact:mission_status",
+      "test": "tests/test_mission_lifecycle.py::test_negotiated_deadline_allows_both_authored_routes_and_one_payment",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "preview_unchanged": true,
+      "minutes": 0,
+      "changed_in_sample": [],
+      "retry_unchanged": true,
+      "event_kinds": []
+    },
+    "institutions.interact:negotiate_mission": {
+      "operation": "institutions.interact:negotiate_mission",
+      "test": "tests/test_mission_lifecycle.py::test_negotiated_deadline_allows_both_authored_routes_and_one_payment",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "preview_unchanged": true,
+      "minutes": 0,
+      "changed_in_sample": [
+        "clock"
+      ],
+      "retry_unchanged": true,
+      "event_kinds": []
+    },
+    "institutions.interact:refuse_mission": {
+      "operation": "institutions.interact:refuse_mission",
+      "test": "tests/test_mission_lifecycle.py::test_refusal_is_private_and_other_actor_can_accept_then_abandon",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "preview_unchanged": true,
+      "minutes": 0,
+      "changed_in_sample": [
+        "clock"
+      ],
+      "retry_unchanged": true,
+      "event_kinds": []
+    },
+    "player.organization_civic.interact:accept_dependency": {
+      "operation": "player.organization_civic.interact:accept_dependency",
+      "test": "tests/test_state_formation.py::test_public_state_dependency_and_rivalry_keep_real_governments_and_costs",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "preview_unchanged": true,
+      "minutes": 0,
+      "changed_in_sample": [
+        "clock",
+        "owner_balances"
+      ],
+      "retry_unchanged": true,
+      "event_kinds": []
+    },
+    "player.organization_civic.interact:approve_project": {
+      "operation": "player.organization_civic.interact:approve_project",
+      "test": "tests/test_state_formation.py::test_postwar_reconstruction_after_autonomous_decline",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "preview_unchanged": true,
+      "minutes": 0,
+      "changed_in_sample": [
+        "clock",
+        "events",
+        "inventories",
+        "owner_balances"
+      ],
+      "retry_unchanged": true,
+      "event_kinds": [
+        "settlement_project_started"
+      ]
+    },
+    "player.organization_civic.interact:campaign": {
+      "operation": "player.organization_civic.interact:campaign",
+      "test": "tests/test_campaign_endorsements.py::test_campaign_requires_a_willing_local_signer",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "preview_unchanged": true,
+      "minutes": 30,
+      "changed_in_sample": [
+        "clock",
+        "events",
+        "random"
+      ],
+      "retry_unchanged": true,
+      "event_kinds": [
+        "world_advance"
+      ]
+    },
+    "player.organization_civic.interact:donate_item": {
+      "operation": "player.organization_civic.interact:donate_item",
+      "test": "tests/test_checklist_civic_cascades.py::test_public_association_donations_feed_autonomous_capacity_migration_and_development",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": false,
+      "searchable": true,
+      "preview_unchanged": true,
+      "minutes": 5,
+      "changed_in_sample": [
+        "clock",
+        "events",
+        "inventories"
+      ],
+      "retry_unchanged": true,
+      "event_kinds": [
+        "civic_donation",
+        "world_advance"
+      ]
+    },
+    "player.organization_civic.interact:donate_money": {
+      "operation": "player.organization_civic.interact:donate_money",
+      "test": "tests/test_checklist_civic_cascades.py::test_public_association_donations_feed_autonomous_capacity_migration_and_development",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": false,
+      "searchable": true,
+      "preview_unchanged": true,
+      "minutes": 5,
+      "changed_in_sample": [
+        "clock",
+        "events",
+        "owner_balances"
+      ],
+      "retry_unchanged": true,
+      "event_kinds": [
+        "civic_donation",
+        "world_advance"
+      ]
+    },
+    "player.organization_civic.interact:enact_law": {
+      "operation": "player.organization_civic.interact:enact_law",
+      "test": "tests/test_campaign_endorsements.py::test_campaign_requires_a_willing_local_signer",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "preview_unchanged": true,
+      "minutes": 0,
+      "changed_in_sample": [
+        "clock",
+        "events"
+      ],
+      "retry_unchanged": true,
+      "event_kinds": [
+        "civic_law_enacted"
+      ]
+    },
+    "player.organization_civic.interact:establish_state": {
+      "operation": "player.organization_civic.interact:establish_state",
+      "test": "tests/test_state_formation.py::test_public_state_dependency_and_rivalry_keep_real_governments_and_costs",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "preview_unchanged": true,
+      "minutes": 0,
+      "changed_in_sample": [
+        "clock",
+        "events",
+        "owner_balances"
+      ],
+      "retry_unchanged": true,
+      "event_kinds": [
+        "civilization_polity_founded",
+        "organization_membership_set",
+        "organization_profile_saved",
+        "organization_role_assigned",
+        "organization_role_saved"
+      ]
+    },
+    "player.organization_civic.interact:negotiate": {
+      "operation": "player.organization_civic.interact:negotiate",
+      "test": "tests/test_civic_expansion.py::test_frontier_transfer",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "preview_unchanged": true,
+      "minutes": 0,
+      "changed_in_sample": [
+        "clock"
+      ],
+      "retry_unchanged": true,
+      "event_kinds": []
+    },
+    "player.organization_civic.interact:options": {
+      "operation": "player.organization_civic.interact:options",
+      "test": "tests/test_state_formation.py::test_public_state_dependency_and_rivalry_keep_real_governments_and_costs",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "preview_unchanged": true,
+      "minutes": 0,
+      "changed_in_sample": [],
+      "retry_unchanged": true,
+      "event_kinds": []
+    },
+    "player.organization_civic.interact:petition": {
+      "operation": "player.organization_civic.interact:petition",
+      "test": "tests/test_campaign_endorsements.py::test_campaign_requires_a_willing_local_signer",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "preview_unchanged": true,
+      "minutes": 0,
+      "changed_in_sample": [
+        "clock"
+      ],
+      "retry_unchanged": true,
+      "event_kinds": []
+    },
+    "player.organization_civic.interact:recognize_rivalry": {
+      "operation": "player.organization_civic.interact:recognize_rivalry",
+      "test": "tests/test_state_formation.py::test_public_state_dependency_and_rivalry_keep_real_governments_and_costs",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "preview_unchanged": true,
+      "minutes": 0,
+      "changed_in_sample": [
+        "clock",
+        "events"
+      ],
+      "retry_unchanged": true,
+      "event_kinds": [
+        "civic_rivalry_recognized"
+      ]
+    },
+    "player.organizations.interact:assign_role": {
+      "operation": "player.organizations.interact:assign_role",
+      "test": "tests/test_checklist_civic_cascades.py::test_public_association_donations_feed_autonomous_capacity_migration_and_development",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "preview_unchanged": true,
+      "minutes": 0,
+      "changed_in_sample": [
+        "clock",
+        "events"
+      ],
+      "retry_unchanged": true,
+      "event_kinds": [
+        "organization_membership_set",
+        "organization_role_assigned"
+      ]
+    },
+    "player.organizations.interact:contribute_item": {
+      "operation": "player.organizations.interact:contribute_item",
+      "test": "tests/test_checklist_civic_cascades.py::test_public_association_donations_feed_autonomous_capacity_migration_and_development",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": false,
+      "searchable": true,
+      "preview_unchanged": true,
+      "minutes": 0,
+      "changed_in_sample": [
+        "clock",
+        "events",
+        "inventories"
+      ],
+      "retry_unchanged": true,
+      "event_kinds": [
+        "organization_item_contributed"
+      ]
+    },
+    "player.organizations.interact:contribute_labor": {
+      "operation": "player.organizations.interact:contribute_labor",
+      "test": "tests/test_c12_group_operations.py::test_member_labor_and_grants_balance_after_reopening",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "preview_unchanged": true,
+      "minutes": 30,
+      "changed_in_sample": [
+        "clock",
+        "events",
+        "random"
+      ],
+      "retry_unchanged": true,
+      "event_kinds": [
+        "organization_labor_contributed",
+        "world_advance"
+      ]
+    },
+    "player.organizations.interact:contribute_money": {
+      "operation": "player.organizations.interact:contribute_money",
+      "test": "tests/test_checklist_civic_cascades.py::test_public_association_donations_feed_autonomous_capacity_migration_and_development",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": false,
+      "searchable": true,
+      "preview_unchanged": true,
+      "minutes": 0,
+      "changed_in_sample": [
+        "clock",
+        "events",
+        "owner_balances"
+      ],
+      "retry_unchanged": true,
+      "event_kinds": [
+        "organization_money_contributed"
+      ]
+    },
+    "player.organizations.interact:create_role": {
+      "operation": "player.organizations.interact:create_role",
+      "test": "tests/test_checklist_civic_cascades.py::test_public_association_donations_feed_autonomous_capacity_migration_and_development",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": false,
+      "searchable": true,
+      "preview_unchanged": true,
+      "minutes": 0,
+      "changed_in_sample": [
+        "clock",
+        "events"
+      ],
+      "retry_unchanged": true,
+      "event_kinds": [
+        "organization_role_saved"
+      ]
+    },
+    "player.organizations.interact:delegate_objective": {
+      "operation": "player.organizations.interact:delegate_objective",
+      "test": "tests/test_player_collective_goals.py::test_public_collective_goal_publishes_real_funded_mission",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "preview_unchanged": true,
+      "minutes": 0,
+      "changed_in_sample": [
+        "clock",
+        "events"
+      ],
+      "retry_unchanged": true,
+      "event_kinds": [
+        "organization_profile_saved"
+      ]
+    },
+    "player.organizations.interact:disband": {
+      "operation": "player.organizations.interact:disband",
+      "test": "tests/test_player_organizations.py::test_public_join_leave_form_and_disband_are_actor_bound_and_persist",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "preview_unchanged": true,
+      "minutes": 0,
+      "changed_in_sample": [
+        "clock",
+        "events"
+      ],
+      "retry_unchanged": true,
+      "event_kinds": [
+        "organization_dissolved",
+        "organization_membership_ended"
+      ]
+    },
+    "player.organizations.interact:form": {
+      "operation": "player.organizations.interact:form",
+      "test": "tests/test_checklist_civic_cascades.py::test_public_association_donations_feed_autonomous_capacity_migration_and_development",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": false,
+      "searchable": true,
+      "preview_unchanged": true,
+      "minutes": 0,
+      "changed_in_sample": [
+        "clock",
+        "events"
+      ],
+      "retry_unchanged": true,
+      "event_kinds": [
+        "organization_membership_set",
+        "organization_profile_saved",
+        "organization_role_assigned",
+        "organization_role_saved"
+      ]
+    },
+    "player.organizations.interact:grant_item": {
+      "operation": "player.organizations.interact:grant_item",
+      "test": "tests/test_c12_group_operations.py::test_member_labor_and_grants_balance_after_reopening",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "preview_unchanged": true,
+      "minutes": 0,
+      "changed_in_sample": [
+        "clock",
+        "events",
+        "inventories"
+      ],
+      "retry_unchanged": true,
+      "event_kinds": [
+        "organization_item_benefit_granted"
+      ]
+    },
+    "player.organizations.interact:grant_money": {
+      "operation": "player.organizations.interact:grant_money",
+      "test": "tests/test_c12_group_operations.py::test_member_labor_and_grants_balance_after_reopening",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": false,
+      "searchable": true,
+      "preview_unchanged": true,
+      "minutes": 0,
+      "changed_in_sample": [
+        "clock",
+        "events",
+        "owner_balances"
+      ],
+      "retry_unchanged": true,
+      "event_kinds": [
+        "organization_money_benefit_granted"
+      ]
+    },
+    "player.organizations.interact:hold_ceremony": {
+      "operation": "player.organizations.interact:hold_ceremony",
+      "test": "tests/test_gatherings_223.py::test_gatherings_public_costs_participation_memory_replay_and_reopen",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "preview_unchanged": true,
+      "minutes": 30,
+      "changed_in_sample": [
+        "clock",
+        "events",
+        "npcs",
+        "owner_balances"
+      ],
+      "retry_unchanged": true,
+      "event_kinds": [
+        "organization_gathering",
+        "world_advance"
+      ]
+    },
+    "player.organizations.interact:hold_festival": {
+      "operation": "player.organizations.interact:hold_festival",
+      "test": "tests/test_gatherings_223.py::test_gatherings_public_costs_participation_memory_replay_and_reopen",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "preview_unchanged": true,
+      "minutes": 120,
+      "changed_in_sample": [
+        "clock",
+        "events",
+        "npcs",
+        "owner_balances"
+      ],
+      "retry_unchanged": true,
+      "event_kinds": [
+        "organization_gathering",
+        "world_advance"
+      ]
+    },
+    "player.organizations.interact:hold_meeting": {
+      "operation": "player.organizations.interact:hold_meeting",
+      "test": "tests/test_gatherings_223.py::test_gatherings_public_costs_participation_memory_replay_and_reopen",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "preview_unchanged": true,
+      "minutes": 15,
+      "changed_in_sample": [
+        "clock",
+        "events",
+        "npcs",
+        "owner_balances"
+      ],
+      "retry_unchanged": true,
+      "event_kinds": [
+        "organization_gathering",
+        "world_advance"
+      ]
+    },
+    "player.organizations.interact:hold_performance": {
+      "operation": "player.organizations.interact:hold_performance",
+      "test": "tests/test_gatherings_223.py::test_gatherings_public_costs_participation_memory_replay_and_reopen",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "preview_unchanged": true,
+      "minutes": 60,
+      "changed_in_sample": [
+        "clock",
+        "events",
+        "npcs",
+        "owner_balances"
+      ],
+      "retry_unchanged": true,
+      "event_kinds": [
+        "organization_gathering",
+        "world_advance"
+      ]
+    },
+    "player.organizations.interact:invite": {
+      "operation": "player.organizations.interact:invite",
+      "test": "tests/test_checklist_civic_cascades.py::test_public_association_donations_feed_autonomous_capacity_migration_and_development",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "preview_unchanged": true,
+      "minutes": 5,
+      "changed_in_sample": [
+        "clock",
+        "events",
+        "random"
+      ],
+      "retry_unchanged": true,
+      "event_kinds": [
+        "organization_membership_set",
+        "world_advance"
+      ]
+    },
+    "player.organizations.interact:join": {
+      "operation": "player.organizations.interact:join",
+      "test": "tests/test_player_organizations.py::test_public_join_leave_form_and_disband_are_actor_bound_and_persist",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "preview_unchanged": true,
+      "minutes": 0,
+      "changed_in_sample": [
+        "clock",
+        "events"
+      ],
+      "retry_unchanged": true,
+      "event_kinds": [
+        "organization_membership_set"
+      ]
+    },
+    "player.organizations.interact:leave": {
+      "operation": "player.organizations.interact:leave",
+      "test": "tests/test_player_organizations.py::test_public_join_leave_form_and_disband_are_actor_bound_and_persist",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "preview_unchanged": true,
+      "minutes": 0,
+      "changed_in_sample": [
+        "clock",
+        "events"
+      ],
+      "retry_unchanged": true,
+      "event_kinds": [
+        "organization_membership_ended"
+      ]
+    },
+    "player.organizations.interact:members": {
+      "operation": "player.organizations.interact:members",
+      "test": "tests/test_c12_public_reads.py::test_members_use_the_discovered_association",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "preview_unchanged": true,
+      "minutes": 0,
+      "changed_in_sample": [],
+      "retry_unchanged": true,
+      "event_kinds": []
+    },
+    "player.organizations.interact:objective_options": {
+      "operation": "player.organizations.interact:objective_options",
+      "test": "tests/test_player_collective_goals.py::test_public_collective_goal_publishes_real_funded_mission",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "preview_unchanged": true,
+      "minutes": 0,
+      "changed_in_sample": [],
+      "retry_unchanged": true,
+      "event_kinds": []
+    },
+    "player.organizations.interact:objective_status": {
+      "operation": "player.organizations.interact:objective_status",
+      "test": "tests/test_player_collective_goals.py::test_public_collective_goal_publishes_real_funded_mission",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "preview_unchanged": true,
+      "minutes": 0,
+      "changed_in_sample": [],
+      "retry_unchanged": true,
+      "event_kinds": []
+    },
+    "player.organizations.interact:options": {
+      "operation": "player.organizations.interact:options",
+      "test": "tests/test_gatherings_223.py::test_gatherings_public_costs_participation_memory_replay_and_reopen",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "preview_unchanged": true,
+      "minutes": 0,
+      "changed_in_sample": [],
+      "retry_unchanged": true,
+      "event_kinds": []
+    },
+    "player.organizations.interact:resource_status": {
+      "operation": "player.organizations.interact:resource_status",
+      "test": "tests/test_checklist_civic_cascades.py::test_public_association_donations_feed_autonomous_capacity_migration_and_development",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "preview_unchanged": true,
+      "minutes": 0,
+      "changed_in_sample": [],
+      "retry_unchanged": true,
+      "event_kinds": []
+    },
+    "player.organizations.interact:set_resource_policy": {
+      "operation": "player.organizations.interact:set_resource_policy",
+      "test": "tests/test_checklist_civic_cascades.py::test_public_association_donations_feed_autonomous_capacity_migration_and_development",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": false,
+      "searchable": true,
+      "preview_unchanged": true,
+      "minutes": 0,
+      "changed_in_sample": [
+        "clock",
+        "events"
+      ],
+      "retry_unchanged": true,
+      "event_kinds": [
+        "organization_resource_policy_saved"
+      ]
+    },
+    "player.organizations.interact:set_rules": {
+      "operation": "player.organizations.interact:set_rules",
+      "test": "tests/test_player_organizations.py::test_public_role_rules_and_step_down_preserve_members_and_authority",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": false,
+      "searchable": true,
+      "preview_unchanged": true,
+      "minutes": 0,
+      "changed_in_sample": [
+        "clock",
+        "events"
+      ],
+      "retry_unchanged": true,
+      "event_kinds": [
+        "organization_profile_saved"
+      ]
+    },
+    "player.organizations.interact:step_down": {
+      "operation": "player.organizations.interact:step_down",
+      "test": "tests/test_player_organizations.py::test_public_role_rules_and_step_down_preserve_members_and_authority",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "preview_unchanged": true,
+      "minutes": 0,
+      "changed_in_sample": [
+        "clock",
+        "events"
+      ],
+      "retry_unchanged": true,
+      "event_kinds": [
+        "organization_membership_set",
+        "organization_role_assigned"
+      ]
+    },
+    "player.organizations.interact:supply_pause": {
+      "operation": "player.organizations.interact:supply_pause",
+      "test": "tests/test_player_organization_supply_controls.py::test_public_status_pause_resume_drives_real_remote_procurement_and_delivery",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "preview_unchanged": true,
+      "minutes": 0,
+      "changed_in_sample": [
+        "clock",
+        "events"
+      ],
+      "retry_unchanged": true,
+      "event_kinds": [
+        "player_organization_supply_control"
+      ]
+    },
+    "player.organizations.interact:supply_resume": {
+      "operation": "player.organizations.interact:supply_resume",
+      "test": "tests/test_player_organization_supply_controls.py::test_public_status_pause_resume_drives_real_remote_procurement_and_delivery",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "preview_unchanged": true,
+      "minutes": 0,
+      "changed_in_sample": [
+        "clock",
+        "events"
+      ],
+      "retry_unchanged": true,
+      "event_kinds": [
+        "player_organization_supply_control"
+      ]
+    },
+    "player.organizations.interact:supply_status": {
+      "operation": "player.organizations.interact:supply_status",
+      "test": "tests/test_player_organization_supply_controls.py::test_public_status_pause_resume_drives_real_remote_procurement_and_delivery",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "preview_unchanged": true,
+      "minutes": 0,
+      "changed_in_sample": [],
+      "retry_unchanged": true,
+      "event_kinds": []
+    },
+    "player.organizations.interact:withdraw_objective": {
+      "operation": "player.organizations.interact:withdraw_objective",
+      "test": "tests/test_player_collective_goals.py::test_public_collective_goal_publishes_real_funded_mission",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "preview_unchanged": true,
+      "minutes": 0,
+      "changed_in_sample": [
+        "clock",
+        "events"
+      ],
+      "retry_unchanged": true,
+      "event_kinds": [
+        "organization_profile_saved"
+      ]
+    },
+    "player.possessions.interact:dispatch": {
+      "operation": "player.possessions.interact:dispatch",
+      "test": "tests/test_player_shipping.py::test_shipping_loss_is_terminal_idempotent_and_does_not_create_title",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": false,
+      "searchable": true,
+      "preview_unchanged": true,
+      "minutes": 1,
+      "changed_in_sample": [
+        "clock",
+        "events",
+        "inventories",
+        "owner_balances",
+        "random"
+      ],
+      "retry_unchanged": true,
+      "event_kinds": [
+        "player_possessions",
+        "world_advance"
+      ]
+    },
+    "player.possessions.interact:rent": {
+      "operation": "player.possessions.interact:rent",
+      "test": "tests/test_c2_action_guidance.py::test_storage_offer_and_approved_receipt_separate_access_from_action_time",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "preview_unchanged": true,
+      "minutes": 1,
+      "changed_in_sample": [
+        "clock",
+        "events",
+        "owner_balances",
+        "random"
+      ],
+      "retry_unchanged": true,
+      "event_kinds": [
+        "player_possessions",
+        "world_advance"
+      ]
+    },
+    "player.possessions.interact:shipment_status": {
+      "operation": "player.possessions.interact:shipment_status",
+      "test": "tests/test_player_shipping.py::test_shipping_loss_is_terminal_idempotent_and_does_not_create_title",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "preview_unchanged": true,
+      "minutes": 0,
+      "changed_in_sample": [],
+      "retry_unchanged": true,
+      "event_kinds": []
+    },
+    "player.survival.interact:consume": {
+      "operation": "player.survival.interact:consume",
+      "test": "tests/test_c2_late_choices.py::test_late_owned_good_usable_but_private_inventory_absent",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "preview_unchanged": true,
+      "minutes": 1,
+      "changed_in_sample": [
+        "characters",
+        "clock",
+        "events",
+        "inventories",
+        "random"
+      ],
+      "retry_unchanged": true,
+      "event_kinds": [
+        "player_survival_consumed",
+        "world_advance"
+      ]
+    },
+    "player.survival.interact:status": {
+      "operation": "player.survival.interact:status",
+      "test": "tests/test_c12_public_reads.py::test_character_options_status_and_local_discovery",
+      "stage": "completed",
+      "published": true,
+      "exact_parameters": true,
+      "searchable": true,
+      "preview_unchanged": true,
+      "minutes": 0,
+      "changed_in_sample": [],
+      "retry_unchanged": true,
+      "event_kinds": []
+    }
+  }
+}

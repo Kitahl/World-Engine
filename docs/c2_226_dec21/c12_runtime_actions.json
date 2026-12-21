@@ -1,0 +1,1913 @@
+{
+  "contract_version": "WE-ACTION-CONTRACT-2.26",
+  "index_sha256": "2063968427b8e40cc8752c762c06a08fe6351668792168d1bbee540142f28eb5",
+  "accepted_source_fingerprints": {
+    "reports/checklist_runs/20261221T041252Z_c2ab156e/checks/report.json": "001ba301bc246adca0a56572455c65113c04a9929a4a2ff1cf9245f6f6678270"
+  },
+  "observed_count": 257,
+  "scope": "Completed public steps in the listed fixtures. Empty lists mean unknown.",
+  "execution_by_operation": {
+    "actor.move": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_c2_action_language.py::test_public_workshop_stage_prices_and_times_match_approved_turns",
+        "tests/test_party_logistics.py::test_custody_travels_and_return_is_bounded_by_entrusted_stock",
+        "tests/test_player_companion_duties.py::test_public_exact_duty_plan_accept_work_pay_once_replay_and_reopen",
+        "tests/test_travel_settlement.py::test_public_map_leg_preview_and_committed_arrival"
+      ]
+    },
+    "agency.affordance.execute": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_c1_legacy_paths.py::test_investigate_visible_affordance_once"
+      ]
+    },
+    "combat.end": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_c1_legacy_paths.py::test_duel_response_and_controlled_withdrawal"
+      ]
+    },
+    "combat.next": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_c1_legacy_paths.py::test_duel_response_and_controlled_withdrawal"
+      ]
+    },
+    "combat.start": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_c1_legacy_paths.py::test_duel_response_and_controlled_withdrawal"
+      ]
+    },
+    "economy.interact:inspect": {
+      "desktop": [
+        "tests/test_desktop_trade_access_226.py::test_desktop_market_reads_and_trade"
+      ],
+      "http": [],
+      "router": [
+        "tests/test_c1_legacy_paths.py::test_local_population_environment_market_and_private_market"
+      ]
+    },
+    "economy.interact:browse": {
+      "desktop": [
+        "tests/test_desktop_trade_access_226.py::test_desktop_market_reads_and_trade"
+      ],
+      "http": [],
+      "router": []
+    },
+    "economy.interact:market": {
+      "desktop": [
+        "tests/test_desktop_trade_access_226.py::test_desktop_market_reads_and_trade"
+      ],
+      "http": [],
+      "router": []
+    },
+    "economy.interact:quote": {
+      "desktop": [
+        "tests/test_desktop_trade_access_226.py::test_desktop_market_reads_and_trade"
+      ],
+      "http": [],
+      "router": []
+    },
+    "economy.interact:buy": {
+      "desktop": [
+        "tests/test_desktop_trade_access_226.py::test_desktop_market_reads_and_trade",
+        "tests/test_standalone_production.py::test_standalone_harvest_to_public_sale"
+      ],
+      "http": [],
+      "router": []
+    },
+    "economy.interact:sell": {
+      "desktop": [
+        "tests/test_desktop_trade_access_226.py::test_desktop_market_reads_and_trade",
+        "tests/test_standalone_production.py::test_standalone_harvest_to_public_sale"
+      ],
+      "http": [],
+      "router": []
+    },
+    "economy.interact:barter": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_public_market_barter.py::test_public_fractional_barter_is_atomic_timed_and_idempotent"
+      ]
+    },
+    "economy.interact:finances": {
+      "desktop": [
+        "tests/test_desktop_trade_access_226.py::test_desktop_finance_choices_match_the_current_account"
+      ],
+      "http": [],
+      "router": []
+    },
+    "economy.interact:borrow": {
+      "desktop": [
+        "tests/test_desktop_trade_access_226.py::test_desktop_finance_choices_match_the_current_account"
+      ],
+      "http": [],
+      "router": []
+    },
+    "economy.interact:lend": {
+      "desktop": [
+        "tests/test_desktop_trade_access_226.py::test_desktop_finance_choices_match_the_current_account"
+      ],
+      "http": [],
+      "router": []
+    },
+    "economy.interact:repay": {
+      "desktop": [
+        "tests/test_desktop_trade_access_226.py::test_desktop_finance_choices_match_the_current_account"
+      ],
+      "http": [],
+      "router": []
+    },
+    "economy.interact:collect": {
+      "desktop": [
+        "tests/test_desktop_trade_access_226.py::test_desktop_finance_choices_match_the_current_account"
+      ],
+      "http": [],
+      "router": []
+    },
+    "economy.interact:pay_tax": {
+      "desktop": [
+        "tests/test_desktop_trade_access_226.py::test_desktop_finance_choices_match_the_current_account"
+      ],
+      "http": [],
+      "router": []
+    },
+    "environment.interact:inspect": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_c1_legacy_paths.py::test_local_population_environment_market_and_private_market"
+      ]
+    },
+    "environment.interact:ignite": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_c12_outdoor_operations.py::test_public_environment_uses_owned_items_and_persists_the_effect"
+      ]
+    },
+    "environment.interact:extinguish": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_c12_outdoor_operations.py::test_public_environment_uses_owned_items_and_persists_the_effect"
+      ]
+    },
+    "environment.interact:douse": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_c12_outdoor_operations.py::test_public_environment_uses_owned_items_and_persists_the_effect"
+      ]
+    },
+    "equipment.interact:snapshot": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_c1_legacy_paths.py::test_local_inspections_and_rules_are_bound_to_hero"
+      ]
+    },
+    "equipment.interact:equip": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_c12_interruptions.py::test_public_maintenance_resume_then_cancel_preserves_material_accounting"
+      ]
+    },
+    "equipment.interact:unequip": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_c12_interruptions.py::test_public_maintenance_resume_then_cancel_preserves_material_accounting"
+      ]
+    },
+    "equipment.interact:use": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_c12_interruptions.py::test_public_maintenance_resume_then_cancel_preserves_material_accounting"
+      ]
+    },
+    "equipment.interact:repair": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_c12_interruptions.py::test_public_maintenance_resume_then_cancel_preserves_material_accounting"
+      ]
+    },
+    "equipment.interact:recharge": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_c12_interruptions.py::test_public_maintenance_resume_then_cancel_preserves_material_accounting"
+      ]
+    },
+    "equipment.interact:cancel_maintenance": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_c12_interruptions.py::test_public_maintenance_resume_then_cancel_preserves_material_accounting"
+      ]
+    },
+    "equipment.interact:resume_maintenance": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_c12_interruptions.py::test_public_maintenance_resume_then_cancel_preserves_material_accounting"
+      ]
+    },
+    "institutions.interact:mission_offers": {
+      "desktop": [
+        "tests/test_desktop_trade_access_226.py::test_preview_and_approve_mission_from_published_offer"
+      ],
+      "http": [],
+      "router": [
+        "tests/test_mission_lifecycle.py::test_refusal_is_private_and_other_actor_can_accept_then_abandon"
+      ]
+    },
+    "institutions.interact:accept_mission": {
+      "desktop": [
+        "tests/test_desktop_trade_access_226.py::test_preview_and_approve_mission_from_published_offer"
+      ],
+      "http": [],
+      "router": [
+        "tests/test_mission_lifecycle.py::test_refusal_is_private_and_other_actor_can_accept_then_abandon",
+        "tests/test_public_mission_lifecycle.py::test_public_turn_accept_status_cancel_refunds_and_replays_after_migration"
+      ]
+    },
+    "institutions.interact:refuse_mission": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_mission_lifecycle.py::test_refusal_is_private_and_other_actor_can_accept_then_abandon"
+      ]
+    },
+    "institutions.interact:negotiate_mission": {
+      "desktop": [
+        "tests/test_desktop_trade_access_226.py::test_preview_and_approve_mission_from_published_offer"
+      ],
+      "http": [],
+      "router": []
+    },
+    "institutions.interact:mission_status": {
+      "desktop": [
+        "tests/test_desktop_trade_access_226.py::test_preview_and_approve_mission_from_published_offer"
+      ],
+      "http": [],
+      "router": [
+        "tests/test_public_mission_lifecycle.py::test_public_turn_accept_status_cancel_refunds_and_replays_after_migration"
+      ]
+    },
+    "institutions.interact:cancel_mission": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_public_mission_lifecycle.py::test_public_turn_accept_status_cancel_refunds_and_replays_after_migration"
+      ]
+    },
+    "institutions.interact:abandon_mission": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_mission_lifecycle.py::test_refusal_is_private_and_other_actor_can_accept_then_abandon"
+      ]
+    },
+    "institutions.interact:training_offerings": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_player_recipe_learning.py::test_existing_public_teaching_unlocks_same_recipe_gate_without_source_overwrite"
+      ]
+    },
+    "institutions.interact:start_teaching": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_c12_interruptions.py::test_public_teaching_cancel_refunds_once_and_prevents_late_settlement",
+        "tests/test_player_recipe_learning.py::test_existing_public_teaching_unlocks_same_recipe_gate_without_source_overwrite",
+        "tests/test_setting_rules_setup_integration.py::test_generated_level_one_rules_teaching_and_earned_advancement"
+      ]
+    },
+    "institutions.interact:cancel_teaching": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_c12_interruptions.py::test_public_teaching_cancel_refunds_once_and_prevents_late_settlement"
+      ]
+    },
+    "institutions.interact:get_teaching": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_setting_rules_setup_integration.py::test_generated_level_one_rules_teaching_and_earned_advancement"
+      ]
+    },
+    "institutions.interact:work_offers": {
+      "desktop": [
+        "tests/test_desktop_trade_access_226.py::test_desktop_work_offers_shift_and_paid_history"
+      ],
+      "http": [],
+      "router": [
+        "tests/test_employment_222.py::test_unfinished_contract_reopens_and_releases_capacity"
+      ]
+    },
+    "institutions.interact:work_shift": {
+      "desktop": [
+        "tests/test_desktop_trade_access_226.py::test_desktop_work_offers_shift_and_paid_history"
+      ],
+      "http": [],
+      "router": [
+        "tests/test_public_job_adversarial.py::test_root_turn_interruption_then_resume_pays_once_for_exact_residual"
+      ]
+    },
+    "institutions.interact:accept_work_terms": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_employment_222.py::test_unfinished_contract_reopens_and_releases_capacity"
+      ]
+    },
+    "institutions.interact:resume_work_shift": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_employment_222.py::test_unfinished_contract_reopens_and_releases_capacity",
+        "tests/test_public_job_adversarial.py::test_root_turn_interruption_then_resume_pays_once_for_exact_residual"
+      ]
+    },
+    "institutions.interact:get_work_shift": {
+      "desktop": [
+        "tests/test_desktop_trade_access_226.py::test_desktop_work_offers_shift_and_paid_history"
+      ],
+      "http": [],
+      "router": [
+        "tests/test_employment_222.py::test_unfinished_contract_reopens_and_releases_capacity"
+      ]
+    },
+    "institutions.interact:cancel_work_shift": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_employment_222.py::test_unfinished_contract_reopens_and_releases_capacity"
+      ]
+    },
+    "npc.dialogue.context": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_c1_legacy_paths.py::test_cue_dialogue_and_server_owned_roll"
+      ]
+    },
+    "player.advancement.interact:options": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_c12_public_reads.py::test_character_options_status_and_local_discovery"
+      ]
+    },
+    "player.advancement.interact:status": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_c12_public_reads.py::test_character_options_status_and_local_discovery"
+      ]
+    },
+    "player.advancement.interact:advance": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_setting_rules_setup_integration.py::test_generated_level_one_rules_teaching_and_earned_advancement"
+      ]
+    },
+    "player.business.interact:options": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_c12_business_operations.py::test_paid_commission_cancellation_and_workshop_acquisition_receipts",
+        "tests/test_c2_action_language.py::test_public_workshop_stage_prices_and_times_match_approved_turns",
+        "tests/test_commission_blockers.py::test_requote_funding_lapse_and_reopened_road"
+      ]
+    },
+    "player.business.interact:status": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_c12_business_operations.py::test_overhead_recovery_pays_once_before_disabling_future_costs",
+        "tests/test_c12_business_operations.py::test_production_and_vacancy_receipts_follow_owned_producer"
+      ]
+    },
+    "player.business.interact:operate": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_c12_business_operations.py::test_production_and_vacancy_receipts_follow_owned_producer"
+      ]
+    },
+    "player.business.interact:pause": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_c12_business_operations.py::test_production_and_vacancy_receipts_follow_owned_producer"
+      ]
+    },
+    "player.business.interact:resume": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_c12_business_operations.py::test_production_and_vacancy_receipts_follow_owned_producer"
+      ]
+    },
+    "player.business.interact:enable_lifecycle": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_c12_business_operations.py::test_overhead_recovery_pays_once_before_disabling_future_costs"
+      ]
+    },
+    "player.business.interact:disable_lifecycle": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_c12_business_operations.py::test_overhead_recovery_pays_once_before_disabling_future_costs"
+      ]
+    },
+    "player.business.interact:recover": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_c12_business_operations.py::test_overhead_recovery_pays_once_before_disabling_future_costs"
+      ]
+    },
+    "player.business.interact:quote": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_c12_business_operations.py::test_paid_commission_cancellation_and_workshop_acquisition_receipts"
+      ]
+    },
+    "player.business.interact:purchase": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_c12_business_operations.py::test_paid_commission_cancellation_and_workshop_acquisition_receipts"
+      ]
+    },
+    "player.business.interact:post_vacancy": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_c12_business_operations.py::test_production_and_vacancy_receipts_follow_owned_producer"
+      ]
+    },
+    "player.business.interact:close_vacancy": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_c12_business_operations.py::test_production_and_vacancy_receipts_follow_owned_producer"
+      ]
+    },
+    "player.business.interact:set_market_prices": {
+      "desktop": [
+        "tests/test_desktop_world_controls.py::test_desktop_owner_price_choice"
+      ],
+      "http": [],
+      "router": []
+    },
+    "player.business.interact:set_service_terms": {
+      "desktop": [
+        "tests/test_desktop_world_controls.py::test_desktop_inn"
+      ],
+      "http": [],
+      "router": []
+    },
+    "player.business.interact:set_supply_agreement": {
+      "desktop": [
+        "tests/test_desktop_supply.py::test_desktop_supply_toggle"
+      ],
+      "http": [],
+      "router": []
+    },
+    "player.business.interact:place_commission": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_c12_business_operations.py::test_paid_commission_cancellation_and_workshop_acquisition_receipts",
+        "tests/test_c2_action_language.py::test_public_workshop_stage_prices_and_times_match_approved_turns",
+        "tests/test_commission_blockers.py::test_requote_funding_lapse_and_reopened_road"
+      ]
+    },
+    "player.business.interact:prepare_commission": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_c12_business_operations.py::test_paid_commission_cancellation_and_workshop_acquisition_receipts",
+        "tests/test_c2_action_language.py::test_public_workshop_stage_prices_and_times_match_approved_turns",
+        "tests/test_commission_blockers.py::test_requote_funding_lapse_and_reopened_road"
+      ]
+    },
+    "player.business.interact:finish_commission": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_c2_action_language.py::test_public_workshop_stage_prices_and_times_match_approved_turns",
+        "tests/test_commission_blockers.py::test_requote_funding_lapse_and_reopened_road"
+      ]
+    },
+    "player.business.interact:dispatch_commission": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_c2_action_language.py::test_public_workshop_stage_prices_and_times_match_approved_turns",
+        "tests/test_commission_blockers.py::test_requote_funding_lapse_and_reopened_road"
+      ]
+    },
+    "player.business.interact:collect_commission": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_c2_action_language.py::test_public_workshop_stage_prices_and_times_match_approved_turns"
+      ]
+    },
+    "player.business.interact:cancel_commission": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_c12_business_operations.py::test_paid_commission_cancellation_and_workshop_acquisition_receipts"
+      ]
+    },
+    "player.companions.interact:options": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_c12_public_reads.py::test_character_options_status_and_local_discovery"
+      ]
+    },
+    "player.companions.interact:status": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_c12_group_operations.py::test_combat_consent_can_end_without_dismissing_the_companion",
+        "tests/test_c12_group_operations.py::test_companion_ends_duty_then_leaves_without_a_second_payment",
+        "tests/test_player_companion_duties.py::test_public_exact_duty_plan_accept_work_pay_once_replay_and_reopen"
+      ]
+    },
+    "player.companions.interact:recruit": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_c12_group_operations.py::test_combat_consent_can_end_without_dismissing_the_companion",
+        "tests/test_c12_group_operations.py::test_companion_ends_duty_then_leaves_without_a_second_payment",
+        "tests/test_party_logistics.py::test_custody_travels_and_return_is_bounded_by_entrusted_stock",
+        "tests/test_player_companion_duties.py::test_public_exact_duty_plan_accept_work_pay_once_replay_and_reopen"
+      ]
+    },
+    "player.companions.interact:dismiss": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_c12_group_operations.py::test_companion_ends_duty_then_leaves_without_a_second_payment"
+      ]
+    },
+    "player.companions.interact:end_duty": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_c12_group_operations.py::test_companion_ends_duty_then_leaves_without_a_second_payment"
+      ]
+    },
+    "player.companions.interact:accept_combat_role": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_c12_group_operations.py::test_combat_consent_can_end_without_dismissing_the_companion"
+      ]
+    },
+    "player.companions.interact:end_combat_role": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_c12_group_operations.py::test_combat_consent_can_end_without_dismissing_the_companion"
+      ]
+    },
+    "player.companions.interact:duty_options": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_player_companion_duties.py::test_public_exact_duty_plan_accept_work_pay_once_replay_and_reopen"
+      ]
+    },
+    "player.companions.interact:accept_duty": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_c12_group_operations.py::test_companion_ends_duty_then_leaves_without_a_second_payment",
+        "tests/test_player_companion_duties.py::test_public_exact_duty_plan_accept_work_pay_once_replay_and_reopen"
+      ]
+    },
+    "player.companions.interact:negotiate_terms": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_party_logistics.py::test_custody_travels_and_return_is_bounded_by_entrusted_stock"
+      ]
+    },
+    "player.companions.interact:share_supply": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_party_logistics.py::test_custody_travels_and_return_is_bounded_by_entrusted_stock"
+      ]
+    },
+    "player.companions.interact:return_supply": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_party_logistics.py::test_custody_travels_and_return_is_bounded_by_entrusted_stock"
+      ]
+    },
+    "player.construction.interact:options": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_c12_public_reads.py::test_construction_status_matches_the_discovered_project"
+      ]
+    },
+    "player.construction.interact:quote": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_construction_management.py::test_pause_and_paid_maintenance_use_the_original_project_and_bound_assets",
+        "tests/test_standalone_building.py::test_building_offers_use_real_quotes_and_advance_projects"
+      ]
+    },
+    "player.construction.interact:start": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_construction_management.py::test_pause_and_paid_maintenance_use_the_original_project_and_bound_assets",
+        "tests/test_standalone_building.py::test_building_offers_use_real_quotes_and_advance_projects"
+      ]
+    },
+    "player.construction.interact:status": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_c12_public_reads.py::test_construction_status_matches_the_discovered_project"
+      ]
+    },
+    "player.construction.interact:work": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_construction_management.py::test_pause_and_paid_maintenance_use_the_original_project_and_bound_assets",
+        "tests/test_standalone_building.py::test_building_offers_use_real_quotes_and_advance_projects"
+      ]
+    },
+    "player.construction.interact:pause": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_construction_management.py::test_pause_and_paid_maintenance_use_the_original_project_and_bound_assets"
+      ]
+    },
+    "player.construction.interact:resume": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_construction_management.py::test_pause_and_paid_maintenance_use_the_original_project_and_bound_assets"
+      ]
+    },
+    "player.construction.interact:repair": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_construction_management.py::test_pause_and_paid_maintenance_use_the_original_project_and_bound_assets"
+      ]
+    },
+    "player.construction.interact:renovate": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_construction_management.py::test_pause_and_paid_maintenance_use_the_original_project_and_bound_assets"
+      ]
+    },
+    "player.construction.interact:expand": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_construction_management.py::test_pause_and_paid_maintenance_use_the_original_project_and_bound_assets"
+      ]
+    },
+    "player.crafting.interact:options": {
+      "desktop": [
+        "tests/test_desktop_trade_access_226.py::test_desktop_crafting_uses_the_inputs_and_shows_missing_knowledge"
+      ],
+      "http": [],
+      "router": [
+        "tests/test_player_recipe_learning.py::test_existing_public_teaching_unlocks_same_recipe_gate_without_source_overwrite"
+      ]
+    },
+    "player.crafting.interact:craft": {
+      "desktop": [
+        "tests/test_desktop_trade_access_226.py::test_desktop_crafting_uses_the_inputs_and_shows_missing_knowledge"
+      ],
+      "http": [],
+      "router": []
+    },
+    "player.discovery.interact:options": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_c12_public_reads.py::test_character_options_status_and_local_discovery"
+      ]
+    },
+    "player.discovery.interact:journal": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_observation_choices.py::test_desktop_discovery_choices_execute_and_journal_is_actor_local"
+      ]
+    },
+    "player.discovery.interact:search": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_observation_choices.py::test_desktop_discovery_choices_execute_and_journal_is_actor_local"
+      ]
+    },
+    "player.discovery.interact:listen": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_observation_choices.py::test_desktop_discovery_choices_execute_and_journal_is_actor_local"
+      ]
+    },
+    "player.discovery.interact:actions": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_c12_public_reads.py::test_character_options_status_and_local_discovery"
+      ]
+    },
+    "player.discovery.interact:inspect": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_observation_choices.py::test_desktop_discovery_choices_execute_and_journal_is_actor_local"
+      ]
+    },
+    "player.discovery.interact:read": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_knowledge_222.py::test_discovered_fact_secret_and_rumor_stay_distinct",
+        "tests/test_observation_choices.py::test_desktop_discovery_choices_execute_and_journal_is_actor_local",
+        "tests/test_player_recipe_learning.py::test_existing_public_teaching_unlocks_same_recipe_gate_without_source_overwrite"
+      ]
+    },
+    "player.farming.interact:status": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_c12_public_reads.py::test_farm_status_lists_only_owned_finite_stock"
+      ]
+    },
+    "player.farming.interact:work": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_player_farming.py::test_public_farm_pause_resume_preserves_stock_and_never_backfills_paused_time"
+      ]
+    },
+    "player.farming.interact:pause": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_player_farming.py::test_public_farm_pause_resume_preserves_stock_and_never_backfills_paused_time"
+      ]
+    },
+    "player.farming.interact:resume": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_player_farming.py::test_public_farm_pause_resume_preserves_stock_and_never_backfills_paused_time"
+      ]
+    },
+    "player.farming.interact:prepare_soil": {
+      "desktop": [
+        "tests/test_c2_presentation_families.py::test_farm_quote_agrees_across_menu_bridge_and_approval",
+        "tests/test_standalone_production.py::test_standalone_harvest_to_public_sale"
+      ],
+      "http": [],
+      "router": []
+    },
+    "player.farming.interact:plant": {
+      "desktop": [
+        "tests/test_standalone_production.py::test_standalone_harvest_to_public_sale"
+      ],
+      "http": [],
+      "router": []
+    },
+    "player.farming.interact:irrigate": {
+      "desktop": [
+        "tests/test_standalone_production.py::test_standalone_harvest_to_public_sale"
+      ],
+      "http": [],
+      "router": []
+    },
+    "player.farming.interact:harvest": {
+      "desktop": [
+        "tests/test_standalone_production.py::test_standalone_harvest_to_public_sale"
+      ],
+      "http": [],
+      "router": []
+    },
+    "player.housing.interact:options": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_c12_public_reads.py::test_housing_status_matches_the_discovered_property"
+      ]
+    },
+    "player.housing.interact:quote": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_standalone_building.py::test_building_offers_use_real_quotes_and_advance_projects"
+      ]
+    },
+    "player.housing.interact:start": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_standalone_building.py::test_building_offers_use_real_quotes_and_advance_projects"
+      ]
+    },
+    "player.housing.interact:status": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_c12_public_reads.py::test_housing_status_matches_the_discovered_property"
+      ]
+    },
+    "player.housing.interact:work": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_standalone_building.py::test_building_offers_use_real_quotes_and_advance_projects"
+      ]
+    },
+    "player.housing.interact:occupy": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_standalone_building.py::test_building_offers_use_real_quotes_and_advance_projects"
+      ]
+    },
+    "player.housing.interact:vacate": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_standalone_building.py::test_building_offers_use_real_quotes_and_advance_projects"
+      ]
+    },
+    "player.interact:options": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_c1_legacy_paths.py::test_local_inspections_and_rules_are_bound_to_hero"
+      ]
+    },
+    "player.interact:gift": {
+      "desktop": [
+        "tests/test_c12_interaction_offers.py::test_late_and_ambiguous_targets_and_transferable_goods"
+      ],
+      "http": [],
+      "router": [
+        "tests/test_institution_favor_bootstrap.py::test_acceptance_binds_only_selected_character_and_foreign_gift_cannot_pay"
+      ]
+    },
+    "player.interact:sneak": {
+      "desktop": [
+        "tests/test_c12_interaction_offers.py::test_late_and_ambiguous_targets_and_transferable_goods"
+      ],
+      "http": [],
+      "router": []
+    },
+    "player.interact:pickpocket": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_property_223.py::test_stolen_quantity_is_not_owned_or_giftable"
+      ]
+    },
+    "player.interact:report_crime": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_public_crime_reporting.py::test_public_investigation_identifies_only_recorded_suspect_and_pays_real_bounty"
+      ]
+    },
+    "player.interact:investigate_crime": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_public_crime_reporting.py::test_public_investigation_identifies_only_recorded_suspect_and_pays_real_bounty"
+      ]
+    },
+    "player.interact:claim_bounty": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_public_crime_reporting.py::test_public_investigation_identifies_only_recorded_suspect_and_pays_real_bounty"
+      ]
+    },
+    "player.interact:surrender_crime": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_public_crime_reporting.py::test_public_surrender_persists_a_lawful_case_state_without_forging_penalty"
+      ]
+    },
+    "player.interact:rent_lodging": {
+      "desktop": [
+        "tests/test_desktop_world_controls.py::test_desktop_inn"
+      ],
+      "http": [],
+      "router": []
+    },
+    "player.interact:inspect": {
+      "desktop": [
+        "tests/test_c12_interaction_offers.py::test_real_object_choices_follow_world_state_and_player_direction"
+      ],
+      "http": [],
+      "router": []
+    },
+    "player.interact:open": {
+      "desktop": [
+        "tests/test_c12_interaction_offers.py::test_real_object_choices_follow_world_state_and_player_direction"
+      ],
+      "http": [],
+      "router": []
+    },
+    "player.interact:close": {
+      "desktop": [
+        "tests/test_c12_interaction_offers.py::test_real_object_choices_follow_world_state_and_player_direction"
+      ],
+      "http": [],
+      "router": []
+    },
+    "player.interact:carry": {
+      "desktop": [
+        "tests/test_c12_interaction_offers.py::test_real_object_choices_follow_world_state_and_player_direction"
+      ],
+      "http": [],
+      "router": []
+    },
+    "player.interact:activate": {
+      "desktop": [
+        "tests/test_c12_interaction_offers.py::test_real_object_choices_follow_world_state_and_player_direction"
+      ],
+      "http": [],
+      "router": []
+    },
+    "player.interact:push": {
+      "desktop": [
+        "tests/test_c12_interaction_offers.py::test_real_object_choices_follow_world_state_and_player_direction"
+      ],
+      "http": [],
+      "router": []
+    },
+    "player.interact:pull": {
+      "desktop": [
+        "tests/test_c12_interaction_offers.py::test_real_object_choices_follow_world_state_and_player_direction"
+      ],
+      "http": [],
+      "router": []
+    },
+    "player.interact:place": {
+      "desktop": [
+        "tests/test_c12_interaction_offers.py::test_real_object_choices_follow_world_state_and_player_direction"
+      ],
+      "http": [],
+      "router": []
+    },
+    "player.justice.interact:status": {
+      "desktop": [],
+      "http": [
+        "tests/test_public_registered_justice.py::test_registered_justice_public_contract_time_custody_replay_and_reopen"
+      ],
+      "router": []
+    },
+    "player.justice.interact:options": {
+      "desktop": [],
+      "http": [
+        "tests/test_public_registered_justice.py::test_registered_justice_public_contract_time_custody_replay_and_reopen"
+      ],
+      "router": []
+    },
+    "player.justice.interact:surrender": {
+      "desktop": [
+        "tests/test_c12_case_outcomes.py::test_attempt_outcomes_are_visible_without_private_rolls"
+      ],
+      "http": [
+        "tests/test_public_registered_justice.py::test_registered_justice_public_contract_time_custody_replay_and_reopen"
+      ],
+      "router": [
+        "tests/test_public_justice_settlement.py::test_public_surrender_negotiate_pay_release_and_reopen"
+      ]
+    },
+    "player.justice.interact:comply": {
+      "desktop": [],
+      "http": [
+        "tests/test_public_registered_justice.py::test_registered_justice_public_contract_time_custody_replay_and_reopen"
+      ],
+      "router": [
+        "tests/test_public_justice_settlement.py::test_public_surrender_negotiate_pay_release_and_reopen"
+      ]
+    },
+    "player.justice.interact:negotiate": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_public_justice_settlement.py::test_public_surrender_negotiate_pay_release_and_reopen"
+      ]
+    },
+    "player.justice.interact:attempt_escape": {
+      "desktop": [
+        "tests/test_c12_case_outcomes.py::test_attempt_outcomes_are_visible_without_private_rolls"
+      ],
+      "http": [],
+      "router": []
+    },
+    "player.justice.interact:attempt_conceal": {
+      "desktop": [
+        "tests/test_c12_case_outcomes.py::test_attempt_outcomes_are_visible_without_private_rolls"
+      ],
+      "http": [],
+      "router": []
+    },
+    "player.knowledge.interact:options": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_player_knowledge.py::test_journal_and_options_are_actor_scoped_belief_views"
+      ]
+    },
+    "player.knowledge.interact:journal": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_knowledge_222.py::test_discovered_fact_secret_and_rumor_stay_distinct",
+        "tests/test_knowledge_222.py::test_lie_does_not_change_sender_or_world_and_correction_is_listener_scoped",
+        "tests/test_observation_choices.py::test_desktop_discovery_choices_execute_and_journal_is_actor_local",
+        "tests/test_observation_choices.py::test_tell_menu_and_receipts_exclude_hidden_people_foreign_truth_and_doubts",
+        "tests/test_player_knowledge.py::test_journal_and_options_are_actor_scoped_belief_views"
+      ]
+    },
+    "player.knowledge.interact:tell": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_observation_choices.py::test_tell_menu_and_receipts_exclude_hidden_people_foreign_truth_and_doubts"
+      ]
+    },
+    "player.knowledge.interact:share_secret": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_knowledge_222.py::test_discovered_fact_secret_and_rumor_stay_distinct"
+      ]
+    },
+    "player.knowledge.interact:spread_rumor": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_knowledge_222.py::test_discovered_fact_secret_and_rumor_stay_distinct"
+      ]
+    },
+    "player.knowledge.interact:lie": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_knowledge_222.py::test_lie_does_not_change_sender_or_world_and_correction_is_listener_scoped"
+      ]
+    },
+    "player.knowledge.interact:contradict": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_knowledge_222.py::test_lie_does_not_change_sender_or_world_and_correction_is_listener_scoped"
+      ]
+    },
+    "player.organization_civic.interact:options": {
+      "desktop": [
+        "tests/test_desktop_civic_access_226.py::test_donations_to_current_settlement"
+      ],
+      "http": [],
+      "router": []
+    },
+    "player.organization_civic.interact:donate_money": {
+      "desktop": [
+        "tests/test_desktop_civic_access_226.py::test_donations_to_current_settlement"
+      ],
+      "http": [],
+      "router": [
+        "tests/test_checklist_civic_cascades.py::test_public_association_donations_feed_autonomous_capacity_migration_and_development"
+      ]
+    },
+    "player.organization_civic.interact:donate_item": {
+      "desktop": [
+        "tests/test_desktop_civic_access_226.py::test_donations_to_current_settlement"
+      ],
+      "http": [],
+      "router": [
+        "tests/test_checklist_civic_cascades.py::test_public_association_donations_feed_autonomous_capacity_migration_and_development"
+      ]
+    },
+    "player.organization_civic.interact:approve_project": {
+      "desktop": [
+        "tests/test_desktop_civic_access_226.py::test_office_project_and_public_campaign"
+      ],
+      "http": [],
+      "router": []
+    },
+    "player.organization_civic.interact:enact_law": {
+      "desktop": [
+        "tests/test_desktop_civic_access_226.py::test_office_project_and_public_campaign"
+      ],
+      "http": [],
+      "router": []
+    },
+    "player.organization_civic.interact:negotiate": {
+      "desktop": [
+        "tests/test_desktop_civic_access_226.py::test_state_diplomacy_and_rivalry"
+      ],
+      "http": [],
+      "router": []
+    },
+    "player.organization_civic.interact:petition": {
+      "desktop": [
+        "tests/test_desktop_civic_access_226.py::test_office_project_and_public_campaign"
+      ],
+      "http": [],
+      "router": []
+    },
+    "player.organization_civic.interact:campaign": {
+      "desktop": [
+        "tests/test_desktop_civic_access_226.py::test_office_project_and_public_campaign"
+      ],
+      "http": [],
+      "router": []
+    },
+    "player.organization_civic.interact:establish_state": {
+      "desktop": [
+        "tests/test_desktop_civic_access_226.py::test_state_diplomacy_and_rivalry"
+      ],
+      "http": [],
+      "router": []
+    },
+    "player.organization_civic.interact:accept_dependency": {
+      "desktop": [
+        "tests/test_desktop_civic_access_226.py::test_state_diplomacy_and_rivalry"
+      ],
+      "http": [],
+      "router": []
+    },
+    "player.organization_civic.interact:recognize_rivalry": {
+      "desktop": [
+        "tests/test_desktop_civic_access_226.py::test_state_diplomacy_and_rivalry"
+      ],
+      "http": [],
+      "router": []
+    },
+    "player.organization_office.interact:options": {
+      "desktop": [
+        "tests/test_desktop_civic_access_226.py::test_office_project_and_public_campaign"
+      ],
+      "http": [],
+      "router": [
+        "tests/test_desktop_civic_access_226.py::test_military_command_and_order"
+      ]
+    },
+    "player.organization_office.interact:respond": {
+      "desktop": [
+        "tests/test_desktop_civic_access_226.py::test_office_project_and_public_campaign",
+        "tests/test_desktop_civic_access_226.py::test_state_diplomacy_and_rivalry"
+      ],
+      "http": [],
+      "router": [
+        "tests/test_desktop_civic_access_226.py::test_military_command_and_order"
+      ]
+    },
+    "player.organization_warfare.interact:options": {
+      "desktop": [
+        "tests/test_desktop_civic_access_226.py::test_military_command_and_order"
+      ],
+      "http": [],
+      "router": []
+    },
+    "player.organization_warfare.interact:take_command": {
+      "desktop": [
+        "tests/test_desktop_civic_access_226.py::test_military_command_and_order"
+      ],
+      "http": [],
+      "router": []
+    },
+    "player.organization_warfare.interact:release_command": {
+      "desktop": [
+        "tests/test_desktop_civic_access_226.py::test_military_command_and_order"
+      ],
+      "http": [],
+      "router": []
+    },
+    "player.organization_warfare.interact:issue_order": {
+      "desktop": [
+        "tests/test_desktop_civic_access_226.py::test_military_command_and_order"
+      ],
+      "http": [],
+      "router": []
+    },
+    "player.organizations.interact:options": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_c12_public_reads.py::test_members_use_the_discovered_association"
+      ]
+    },
+    "player.organizations.interact:form": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_checklist_civic_cascades.py::test_public_association_donations_feed_autonomous_capacity_migration_and_development",
+        "tests/test_desktop_civic_access_226.py::test_existing_supply_target_only",
+        "tests/test_desktop_civic_access_226.py::test_no_supply_pause_in_transit",
+        "tests/test_player_organizations.py::test_public_join_leave_form_and_disband_are_actor_bound_and_persist",
+        "tests/test_player_organizations.py::test_public_role_rules_and_step_down_preserve_members_and_authority"
+      ]
+    },
+    "player.organizations.interact:invite": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_checklist_civic_cascades.py::test_public_association_donations_feed_autonomous_capacity_migration_and_development",
+        "tests/test_player_organizations.py::test_public_role_rules_and_step_down_preserve_members_and_authority"
+      ]
+    },
+    "player.organizations.interact:join": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_player_organizations.py::test_public_join_leave_form_and_disband_are_actor_bound_and_persist"
+      ]
+    },
+    "player.organizations.interact:create_role": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_checklist_civic_cascades.py::test_public_association_donations_feed_autonomous_capacity_migration_and_development",
+        "tests/test_player_organizations.py::test_public_role_rules_and_step_down_preserve_members_and_authority"
+      ]
+    },
+    "player.organizations.interact:assign_role": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_checklist_civic_cascades.py::test_public_association_donations_feed_autonomous_capacity_migration_and_development",
+        "tests/test_player_organizations.py::test_public_role_rules_and_step_down_preserve_members_and_authority"
+      ]
+    },
+    "player.organizations.interact:set_rules": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_player_organizations.py::test_public_role_rules_and_step_down_preserve_members_and_authority"
+      ]
+    },
+    "player.organizations.interact:step_down": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_player_organizations.py::test_public_role_rules_and_step_down_preserve_members_and_authority"
+      ]
+    },
+    "player.organizations.interact:objective_options": {
+      "desktop": [
+        "tests/test_desktop_civic_access_226.py::test_delegate_and_withdraw_only_provider_objective"
+      ],
+      "http": [],
+      "router": []
+    },
+    "player.organizations.interact:objective_status": {
+      "desktop": [
+        "tests/test_desktop_civic_access_226.py::test_delegate_and_withdraw_only_provider_objective"
+      ],
+      "http": [],
+      "router": []
+    },
+    "player.organizations.interact:delegate_objective": {
+      "desktop": [
+        "tests/test_desktop_civic_access_226.py::test_delegate_and_withdraw_only_provider_objective"
+      ],
+      "http": [],
+      "router": []
+    },
+    "player.organizations.interact:withdraw_objective": {
+      "desktop": [
+        "tests/test_desktop_civic_access_226.py::test_delegate_and_withdraw_only_provider_objective"
+      ],
+      "http": [],
+      "router": []
+    },
+    "player.organizations.interact:members": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_c12_public_reads.py::test_members_use_the_discovered_association"
+      ]
+    },
+    "player.organizations.interact:leave": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_player_organizations.py::test_public_join_leave_form_and_disband_are_actor_bound_and_persist"
+      ]
+    },
+    "player.organizations.interact:disband": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_player_organizations.py::test_public_join_leave_form_and_disband_are_actor_bound_and_persist"
+      ]
+    },
+    "player.organizations.interact:hold_meeting": {
+      "desktop": [
+        "tests/test_desktop_civic_access_226.py::test_consent_and_host_funds"
+      ],
+      "http": [],
+      "router": []
+    },
+    "player.organizations.interact:hold_ceremony": {
+      "desktop": [
+        "tests/test_desktop_civic_access_226.py::test_consent_and_host_funds"
+      ],
+      "http": [],
+      "router": []
+    },
+    "player.organizations.interact:hold_performance": {
+      "desktop": [
+        "tests/test_desktop_civic_access_226.py::test_consent_and_host_funds"
+      ],
+      "http": [],
+      "router": []
+    },
+    "player.organizations.interact:hold_festival": {
+      "desktop": [
+        "tests/test_desktop_civic_access_226.py::test_consent_and_host_funds"
+      ],
+      "http": [],
+      "router": []
+    },
+    "player.organizations.interact:resource_status": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_c12_group_operations.py::test_member_labor_and_grants_balance_after_reopening",
+        "tests/test_checklist_civic_cascades.py::test_public_association_donations_feed_autonomous_capacity_migration_and_development"
+      ]
+    },
+    "player.organizations.interact:set_resource_policy": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_c12_group_operations.py::test_member_labor_and_grants_balance_after_reopening",
+        "tests/test_checklist_civic_cascades.py::test_public_association_donations_feed_autonomous_capacity_migration_and_development"
+      ]
+    },
+    "player.organizations.interact:contribute_money": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_c12_group_operations.py::test_member_labor_and_grants_balance_after_reopening",
+        "tests/test_checklist_civic_cascades.py::test_public_association_donations_feed_autonomous_capacity_migration_and_development"
+      ]
+    },
+    "player.organizations.interact:contribute_item": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_c12_group_operations.py::test_member_labor_and_grants_balance_after_reopening",
+        "tests/test_checklist_civic_cascades.py::test_public_association_donations_feed_autonomous_capacity_migration_and_development"
+      ]
+    },
+    "player.organizations.interact:contribute_labor": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_c12_group_operations.py::test_member_labor_and_grants_balance_after_reopening"
+      ]
+    },
+    "player.organizations.interact:grant_money": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_c12_group_operations.py::test_member_labor_and_grants_balance_after_reopening"
+      ]
+    },
+    "player.organizations.interact:grant_item": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_c12_group_operations.py::test_member_labor_and_grants_balance_after_reopening"
+      ]
+    },
+    "player.organizations.interact:supply_status": {
+      "desktop": [
+        "tests/test_desktop_civic_access_226.py::test_existing_supply_target_only"
+      ],
+      "http": [],
+      "router": []
+    },
+    "player.organizations.interact:supply_pause": {
+      "desktop": [
+        "tests/test_desktop_civic_access_226.py::test_existing_supply_target_only"
+      ],
+      "http": [],
+      "router": []
+    },
+    "player.organizations.interact:supply_resume": {
+      "desktop": [
+        "tests/test_desktop_civic_access_226.py::test_existing_supply_target_only"
+      ],
+      "http": [],
+      "router": []
+    },
+    "player.possessions.interact:options": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_player_storage_ownership.py::test_minimum_rental_starts_at_action_completion",
+        "tests/test_property_223.py::test_shared_retrieval_keeps_remaining_title"
+      ]
+    },
+    "player.possessions.interact:status": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_property_223.py::test_lending_partial_recovery_conserves_title_and_stock",
+        "tests/test_property_223.py::test_stolen_quantity_is_not_owned_or_giftable"
+      ]
+    },
+    "player.possessions.interact:store": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_property_223.py::test_shared_retrieval_keeps_remaining_title"
+      ]
+    },
+    "player.possessions.interact:retrieve": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_property_223.py::test_shared_retrieval_keeps_remaining_title"
+      ]
+    },
+    "player.possessions.interact:rent": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_player_storage_ownership.py::test_minimum_rental_starts_at_action_completion"
+      ]
+    },
+    "player.possessions.interact:gift": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_property_223.py::test_stolen_quantity_is_not_owned_or_giftable"
+      ]
+    },
+    "player.possessions.interact:lend": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_property_223.py::test_lending_partial_recovery_conserves_title_and_stock"
+      ]
+    },
+    "player.possessions.interact:reclaim": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_property_223.py::test_lending_partial_recovery_conserves_title_and_stock"
+      ]
+    },
+    "player.possessions.interact:restitute": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_property_223.py::test_stolen_quantity_is_not_owned_or_giftable"
+      ]
+    },
+    "player.possessions.interact:mark": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_property_223.py::test_shared_retrieval_keeps_remaining_title"
+      ]
+    },
+    "player.possessions.interact:dispatch": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_player_shipping.py::test_shipping_loss_is_terminal_idempotent_and_does_not_create_title"
+      ]
+    },
+    "player.possessions.interact:shipment_status": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_player_shipping.py::test_shipping_loss_is_terminal_idempotent_and_does_not_create_title"
+      ]
+    },
+    "player.social.interact:options": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_households_223.py::test_consent_age_family_support_and_separation"
+      ]
+    },
+    "player.social.interact:attempt": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_social_lifecycle.py::test_deception_reassurance_and_apology_change_directed_metrics"
+      ]
+    },
+    "player.social.interact:court": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_households_223.py::test_consent_age_family_support_and_separation"
+      ]
+    },
+    "player.social.interact:marry": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_households_223.py::test_consent_age_family_support_and_separation"
+      ]
+    },
+    "player.social.interact:separate": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_households_223.py::test_consent_age_family_support_and_separation"
+      ]
+    },
+    "player.social.interact:form_household": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_households_223.py::test_consent_age_family_support_and_separation"
+      ]
+    },
+    "player.social.interact:accept_dependent": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_households_223.py::test_consent_age_family_support_and_separation"
+      ]
+    },
+    "player.social.interact:support_dependent": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_households_223.py::test_consent_age_family_support_and_separation"
+      ]
+    },
+    "player.social.interact:retire": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_households_223.py::test_succession_settles_obligations_and_excludes_disputed_stock"
+      ]
+    },
+    "player.social.interact:continue_successor": {
+      "desktop": [
+        "tests/test_households_223.py::test_desktop_death_continues_as_heir_and_refreshes_identity"
+      ],
+      "http": [],
+      "router": []
+    },
+    "player.survival.interact:status": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_c12_public_reads.py::test_character_options_status_and_local_discovery"
+      ]
+    },
+    "player.survival.interact:consume": {
+      "desktop": [
+        "tests/test_c2_late_choices.py::test_late_owned_good_usable_but_private_inventory_absent"
+      ],
+      "http": [],
+      "router": []
+    },
+    "player.wilderness.interact:options": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_animal_husbandry.py::test_domestic_husbandry_uses_finite_feed_space_and_products",
+        "tests/test_c1_engine_safety.py::test_lone_patch_has_one_winner_and_stable_failure_after_reopen",
+        "tests/test_player_wilderness.py::test_public_harvest_requires_authorized_tool_and_labor_then_persists",
+        "tests/test_wildlife_behavior.py::test_habitat_damage_stops_regrowth_and_protection_restores_it",
+        "tests/test_wildlife_encounter.py::test_authorized_approach_runs_one_hostile_wildlife_reaction"
+      ]
+    },
+    "player.wilderness.interact:observe": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_c12_outdoor_operations.py::test_public_wilderness_receipt_keeps_one_hour_and_one_transfer_after_reopen",
+        "tests/test_c1_engine_safety.py::test_lone_patch_has_one_winner_and_stable_failure_after_reopen",
+        "tests/test_player_wilderness.py::test_public_harvest_requires_authorized_tool_and_labor_then_persists"
+      ]
+    },
+    "player.wilderness.interact:observe_wildlife": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_animal_husbandry.py::test_domestic_husbandry_uses_finite_feed_space_and_products",
+        "tests/test_wildlife_behavior.py::test_habitat_damage_stops_regrowth_and_protection_restores_it"
+      ]
+    },
+    "player.wilderness.interact:forage": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_c1_engine_safety.py::test_lone_patch_has_one_winner_and_stable_failure_after_reopen"
+      ]
+    },
+    "player.wilderness.interact:harvest": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_player_wilderness.py::test_public_harvest_requires_authorized_tool_and_labor_then_persists"
+      ]
+    },
+    "player.wilderness.interact:hunt": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_c12_outdoor_operations.py::test_public_wilderness_receipt_keeps_one_hour_and_one_transfer_after_reopen"
+      ]
+    },
+    "player.wilderness.interact:fish": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_c12_outdoor_operations.py::test_public_wilderness_receipt_keeps_one_hour_and_one_transfer_after_reopen"
+      ]
+    },
+    "player.wilderness.interact:trap": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_c12_outdoor_operations.py::test_public_wilderness_receipt_keeps_one_hour_and_one_transfer_after_reopen"
+      ]
+    },
+    "player.wilderness.interact:approach_wildlife": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_wildlife_encounter.py::test_authorized_approach_runs_one_hostile_wildlife_reaction"
+      ]
+    },
+    "player.wilderness.interact:protect_habitat": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_wildlife_behavior.py::test_habitat_damage_stops_regrowth_and_protection_restores_it"
+      ]
+    },
+    "player.wilderness.interact:damage_habitat": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_wildlife_behavior.py::test_habitat_damage_stops_regrowth_and_protection_restores_it"
+      ]
+    },
+    "player.wilderness.interact:tame_animal": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_animal_husbandry.py::test_domestic_husbandry_uses_finite_feed_space_and_products"
+      ]
+    },
+    "player.wilderness.interact:feed_animal": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_animal_husbandry.py::test_domestic_husbandry_uses_finite_feed_space_and_products"
+      ]
+    },
+    "player.wilderness.interact:train_animal": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_animal_husbandry.py::test_domestic_husbandry_uses_finite_feed_space_and_products"
+      ]
+    },
+    "player.wilderness.interact:collect_animal_product": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_animal_husbandry.py::test_domestic_husbandry_uses_finite_feed_space_and_products"
+      ]
+    },
+    "player.wilderness.interact:house_animal": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_animal_husbandry.py::test_domestic_husbandry_uses_finite_feed_space_and_products"
+      ]
+    },
+    "player.wilderness.interact:breed_animals": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_animal_husbandry.py::test_domestic_husbandry_uses_finite_feed_space_and_products"
+      ]
+    },
+    "player.wilderness.interact:maintain_pasture": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_animal_husbandry.py::test_domestic_husbandry_uses_finite_feed_space_and_products"
+      ]
+    },
+    "population.inspect": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_c1_legacy_paths.py::test_local_population_environment_market_and_private_market"
+      ]
+    },
+    "rules.check:skill": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_c12_rules_operations.py::test_skill_and_fpc_derive_modifier_and_difficulty_on_the_public_turn"
+      ]
+    },
+    "rules.check:ability": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_c1_legacy_paths.py::test_cue_dialogue_and_server_owned_roll"
+      ]
+    },
+    "rules.check:pbem_fpc (skill or ability)": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_c12_rules_operations.py::test_skill_and_fpc_derive_modifier_and_difficulty_on_the_public_turn"
+      ]
+    },
+    "rules.generic:resolve_activity": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_player_powers_223.py::test_investigate_counter_and_resist",
+        "tests/test_setting_rules_setup_integration.py::test_generated_level_one_rules_teaching_and_earned_advancement"
+      ]
+    },
+    "rules.generic:move": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_c12_rules_operations.py::test_tactical_move_spends_the_controlled_actors_saved_movement_once"
+      ]
+    },
+    "rules.generic:rest / short": {
+      "desktop": [
+        "tests/test_c2_rest_choices.py::test_rest_selects_the_same_offer_by_menu_text_and_bridge_and_recovers_once"
+      ],
+      "http": [],
+      "router": []
+    },
+    "rules.generic:rest / long": {
+      "desktop": [
+        "tests/test_c2_rest_choices.py::test_rest_selects_the_same_offer_by_menu_text_and_bridge_and_recovers_once"
+      ],
+      "http": [],
+      "router": []
+    },
+    "rules.generic:death_save": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_c12_rules_operations.py::test_death_save_roll_persists_for_the_bound_character"
+      ]
+    },
+    "rules.generic:list_effects": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_player_powers_223.py::test_investigate_counter_and_resist"
+      ]
+    },
+    "rules.generic:get_actor_rules": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_c1_legacy_paths.py::test_local_inspections_and_rules_are_bound_to_hero"
+      ]
+    },
+    "space.route:map": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_c12_rules_operations.py::test_map_route_is_read_only_and_cannot_include_a_hidden_map"
+      ]
+    },
+    "space.route:travel": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_travel_settlement.py::test_public_map_leg_preview_and_committed_arrival"
+      ]
+    },
+    "visual.cue:scene_start": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_c1_legacy_paths.py::test_cue_dialogue_and_server_owned_roll"
+      ]
+    },
+    "visual.cue:new_location": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_c12_visual_routes.py::test_visual_triggers_hide_scene_features_and_stacks"
+      ]
+    },
+    "visual.cue:battle_start": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_c12_visual_routes.py::test_visual_triggers_hide_scene_features_and_stacks"
+      ]
+    },
+    "visual.cue:event_choice": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_c12_visual_routes.py::test_visual_triggers_hide_scene_features_and_stacks"
+      ]
+    },
+    "visual.cue:character_reference": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_c12_visual_routes.py::test_visual_triggers_hide_scene_features_and_stacks"
+      ]
+    },
+    "visual.cue:npc_reference": {
+      "desktop": [],
+      "http": [],
+      "router": [
+        "tests/test_c12_visual_routes.py::test_visual_triggers_hide_scene_features_and_stacks"
+      ]
+    },
+    "world.advance": {
+      "desktop": [
+        "tests/test_standalone_production.py::test_standalone_harvest_to_public_sale"
+      ],
+      "http": [
+        "tests/test_public_registered_justice.py::test_registered_justice_public_contract_time_custody_replay_and_reopen"
+      ],
+      "router": [
+        "tests/test_animal_husbandry.py::test_domestic_husbandry_uses_finite_feed_space_and_products",
+        "tests/test_c12_business_operations.py::test_overhead_recovery_pays_once_before_disabling_future_costs",
+        "tests/test_c12_interruptions.py::test_public_maintenance_resume_then_cancel_preserves_material_accounting",
+        "tests/test_c12_interruptions.py::test_public_teaching_cancel_refunds_once_and_prevents_late_settlement",
+        "tests/test_c2_action_language.py::test_public_workshop_stage_prices_and_times_match_approved_turns",
+        "tests/test_desktop_civic_access_226.py::test_no_supply_pause_in_transit",
+        "tests/test_player_companion_duties.py::test_public_exact_duty_plan_accept_work_pay_once_replay_and_reopen",
+        "tests/test_player_farming.py::test_public_farm_pause_resume_preserves_stock_and_never_backfills_paused_time",
+        "tests/test_player_recipe_learning.py::test_existing_public_teaching_unlocks_same_recipe_gate_without_source_overwrite",
+        "tests/test_player_shipping.py::test_shipping_loss_is_terminal_idempotent_and_does_not_create_title",
+        "tests/test_setting_rules_setup_integration.py::test_generated_level_one_rules_teaching_and_earned_advancement",
+        "tests/test_wildlife_behavior.py::test_habitat_damage_stops_regrowth_and_protection_restores_it"
+      ]
+    }
+  }
+}

@@ -2,8 +2,10 @@ from __future__ import annotations
 
 import heapq
 import math
+from datetime import datetime
 from typing import Any
 
+from .public_visibility import is_publicly_visible, public_location
 
 ALLOWED_WEATHER_CONDITIONS = frozenset({
     "clear", "cloudy", "rain", "storm", "snow", "fog", "wind",
@@ -109,6 +111,11 @@ CREATE TABLE IF NOT EXISTS crimes (
     campaign_id TEXT NOT NULL,id TEXT NOT NULL,offender_kind TEXT NOT NULL,offender_id TEXT NOT NULL,jurisdiction TEXT NOT NULL,offense TEXT NOT NULL,severity REAL NOT NULL DEFAULT 1,evidence REAL NOT NULL DEFAULT 0,witnesses_json TEXT NOT NULL DEFAULT '[]',bounty REAL NOT NULL DEFAULT 0,status TEXT NOT NULL DEFAULT 'open',metadata_json TEXT NOT NULL DEFAULT '{}',world_time TEXT NOT NULL,updated_at TEXT NOT NULL,
     PRIMARY KEY(campaign_id,id),FOREIGN KEY(campaign_id) REFERENCES campaigns(id) ON DELETE CASCADE
 );
+-- Justice intake scans crimes in campaign clock order.  This must be a
+-- physical index rather than relying on the primary key (which is ordered by
+-- id), because the intake cursor is (world_time,id).
+CREATE INDEX IF NOT EXISTS idx_crimes_campaign_world_time_id
+    ON crimes(campaign_id,world_time,id);
 CREATE TABLE IF NOT EXISTS rumors (
     campaign_id TEXT NOT NULL,id TEXT NOT NULL,claim TEXT NOT NULL,origin_event_id INTEGER,origin_location TEXT,truth_confidence REAL NOT NULL DEFAULT 0.5,distortion REAL NOT NULL DEFAULT 0,heard_by_json TEXT NOT NULL DEFAULT '[]',state_json TEXT NOT NULL DEFAULT '{}',created_world_time TEXT NOT NULL,updated_at TEXT NOT NULL,
     PRIMARY KEY(campaign_id,id),FOREIGN KEY(campaign_id) REFERENCES campaigns(id) ON DELETE CASCADE
@@ -170,6 +177,33 @@ class WorldSystemsKernel:
         r=db.execute("SELECT world_time FROM campaigns WHERE id=?",(c,)).fetchone()
         if not r: raise KeyError(f"unknown campaign: {c}")
         return str(r["world_time"])
+    def prepare_surface_db(self,db,campaign_id,location_id,*,map_id=None):
+        """Create the explicit tactical surface paired with one WESPACE local map.
+
+        This DB-scoped bootstrap helper never commits and is deliberately not
+        called by runtime settlement planning. Existing maps replay only when
+        their location, bounds, and local-map binding are exact.
+        """
+        import hashlib
+
+        campaign_id=self.e._clean_id(campaign_id);location_id=self.e._clean_id(location_id)
+        if not db.execute("SELECT 1 FROM campaigns WHERE id=?",(campaign_id,)).fetchone(): raise KeyError(f"unknown campaign: {campaign_id}")
+        if not db.execute("SELECT 1 FROM locations WHERE campaign_id=? AND id=?",(campaign_id,location_id)).fetchone(): raise KeyError(f"unknown location: {location_id}")
+        local=db.execute("SELECT map_id,width_units,height_units FROM spatial_local_maps WHERE campaign_id=? AND location_id=?",(campaign_id,location_id)).fetchone()
+        if not local: raise KeyError(f"location has no WESPACE local map: {location_id}")
+        expected_id=str(map_id or ("surface:"+hashlib.sha256(f"{campaign_id}\0{location_id}".encode("utf-8")).hexdigest()[:24]))
+        expected_id=self.e._clean_id(expected_id)
+        bounds=(0,int(local["width_units"])-1,0,int(local["height_units"])-1,0,0)
+        existing=db.execute("SELECT * FROM spatial_maps WHERE campaign_id=? AND id=?",(campaign_id,expected_id)).fetchone()
+        binding={"contract":"settlement-surface.v1","local_map_id":str(local["map_id"]),"location_id":location_id}
+        if existing:
+            metadata=self.e._loads(existing["metadata_json"] or "{}")
+            actual=(int(existing["min_x"]),int(existing["max_x"]),int(existing["min_y"]),int(existing["max_y"]),int(existing["min_z"]),int(existing["max_z"]))
+            if str(existing["scope_type"])!="location" or str(existing["scope_id"] or "")!=location_id or actual!=bounds or metadata!=binding:
+                raise ValueError("existing settlement surface conflicts with WESPACE binding")
+            return {"campaign_id":campaign_id,"map_id":expected_id,"location_id":location_id,"local_map_id":str(local["map_id"]),"created":False,"bounds":{"min_x":bounds[0],"max_x":bounds[1],"min_y":bounds[2],"max_y":bounds[3],"min_z":0,"max_z":0}}
+        db.execute("""INSERT INTO spatial_maps(campaign_id,id,name,scope_type,scope_id,min_x,max_x,min_y,max_y,min_z,max_z,default_terrain,default_walkable,metadata_json,updated_at) VALUES(?,?,?,'location',?,?,?,?,?,?,?,'open',1,?,?)""",(campaign_id,expected_id,f"{location_id} settlement surface",location_id,*bounds,self.e._dumps(binding),self.e._now()))
+        return {"campaign_id":campaign_id,"map_id":expected_id,"location_id":location_id,"local_map_id":str(local["map_id"]),"created":True,"bounds":{"min_x":bounds[0],"max_x":bounds[1],"min_y":bounds[2],"max_y":bounds[3],"min_z":0,"max_z":0}}
     def save_map(self,campaign_id,map_id,name,*,scope_type="location",scope_id=None,bounds=None,default_terrain="open",default_walkable=True,metadata=None):
         map_id=self.e._clean_id(map_id); b=bounds or {}; vals=[int(b.get(k,0)) for k in ("min_x","max_x","min_y","max_y","min_z","max_z")]
         if vals[0]>vals[1] or vals[2]>vals[3] or vals[4]>vals[5]: raise ValueError("invalid map bounds")
@@ -189,6 +223,9 @@ class WorldSystemsKernel:
         state["_base_move_cost"]=move_cost
         if terrain_hp is not None: state.setdefault("_max_terrain_hp",float(terrain_hp))
         with self.e._write_db() as db:
+            existing = db.execute("SELECT state_json FROM spatial_tiles WHERE campaign_id=? AND map_id=? AND x=? AND y=? AND z=?", (campaign_id,map_id,x,y,z)).fetchone()
+            if "construction" in state or (existing and "construction" in self.e._loads(existing["state_json"] or "{}")):
+                raise ValueError("construction-bound terrain requires its owning construction/damage operation")
             m=db.execute("SELECT * FROM spatial_maps WHERE campaign_id=? AND id=?",(campaign_id,map_id)).fetchone()
             if not (m["min_x"]<=x<=m["max_x"] and m["min_y"]<=y<=m["max_y"] and m["min_z"]<=z<=m["max_z"]): raise ValueError("tile outside map bounds")
             db.execute("""INSERT INTO spatial_tiles(campaign_id,map_id,x,y,z,terrain,walkable,move_cost,blocks_los,terrain_hp,state_json,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)
@@ -212,29 +249,115 @@ class WorldSystemsKernel:
         if not m: raise KeyError(f"unknown map: {map_id}")
         tiles={(int(r["x"]),int(r["y"]),int(r["z"])):r for r in db.execute("SELECT * FROM spatial_tiles WHERE campaign_id=? AND map_id=?",(campaign_id,map_id))}
         return m,tiles
-    def find_path(self,campaign_id,start,goal,*,max_expanded=50000,allow_diagonal=False):
+    @staticmethod
+    def _route_metadata_hidden(metadata):
+        return not is_publicly_visible(metadata) or metadata.get("private") is True
+
+    @staticmethod
+    def _route_point_inbounds(map_row, point):
+        return all(map_row[f"min_{axis}"] <= value <= map_row[f"max_{axis}"]
+                   for axis, value in zip("xyz", point))
+
+    def validate_public_route_endpoints_db(self, db, campaign_id, actor_id, start, goal):
+        maps = {
+            row["id"]: row for row in db.execute(
+                "SELECT * FROM spatial_maps WHERE campaign_id=? AND id IN (?,?)",
+                (campaign_id, start["map_id"], goal["map_id"]),
+            )
+        }
+        visible = self._viewer_route_maps_db(db, campaign_id, maps, "character", actor_id)
+        for endpoint in (start, goal):
+            map_id = endpoint["map_id"]
+            point = (endpoint["x"], endpoint["y"], endpoint.get("z", 0))
+            if map_id not in visible or not self._route_point_inbounds(visible[map_id], point):
+                raise KeyError("route is not available")
+            tile = db.execute(
+                "SELECT state_json FROM spatial_tiles WHERE campaign_id=? AND map_id=? AND x=? AND y=? AND z=?",
+                (campaign_id, map_id, *point),
+            ).fetchone()
+            if tile is not None and self._route_metadata_hidden(self.e._loads(tile["state_json"])):
+                raise KeyError("route is not available")
+
+    def _viewer_route_maps_db(self,db,campaign_id,maps,viewer_kind,viewer_id):
+        table={"character":"characters","npc":"npcs"}.get(str(viewer_kind or ""))
+        if table is None or not viewer_id: raise KeyError("route is not available")
+        actor=db.execute(f"SELECT location FROM {table} WHERE campaign_id=? AND id=?",(campaign_id,viewer_id)).fetchone()
+        if actor is None: raise KeyError("route is not available")
+        current = str(actor["location"] or "")
+        known = {str(row["id"]) for row in db.execute(
+            """SELECT l.id,l.state_json FROM locations l
+               JOIN spatial_discoveries d ON d.campaign_id=l.campaign_id AND d.location_id=l.id
+               WHERE l.campaign_id=? AND d.viewer_id=?""",
+            (campaign_id, viewer_id),
+        ) if public_location(self.e._loads(row["state_json"]))}
+        if db.execute("SELECT 1 FROM locations WHERE campaign_id=? AND id=?", (campaign_id, current)).fetchone():
+            known.add(current)
+        access_cache = {}
+        visible={}
+        for map_id,row in maps.items():
+            metadata=self.e._loads(row["metadata_json"] or "{}")
+            if not isinstance(metadata,dict) or self._route_metadata_hidden(metadata): continue
+            scope_type=str(row["scope_type"] or "")
+            raw_scope_id=str(row["scope_id"] or "")
+            if raw_scope_id and scope_type!="location": continue
+            scope_id=raw_scope_id if scope_type=="location" else ""
+            fallback=str(metadata.get("location_id") or "")
+            if scope_id and fallback and scope_id!=fallback: continue
+            location_id=scope_id or fallback
+            if location_id and location_id in known and (
+                location_id == current or self.e._actor_can_enter_location_db(
+                    db, campaign_id, viewer_kind, viewer_id, location_id, _access_cache=access_cache
+                )
+            ):
+                visible[map_id]=row
+        return visible
+    def find_path(self,campaign_id,start,goal,*,max_expanded=50000,allow_diagonal=False,viewer_kind=None,viewer_id=None):
         smap=str(start["map_id"]);gmap=str(goal["map_id"]);s=(int(start["x"]),int(start["y"]),int(start.get("z",0)));g=(int(goal["x"]),int(goal["y"]),int(goal.get("z",0)))
+        if isinstance(max_expanded,bool) or not isinstance(max_expanded,int) or not 1<=max_expanded<=50000: raise ValueError("max_expanded must be in 1..50000")
+        if not isinstance(allow_diagonal,bool): raise TypeError("allow_diagonal must be boolean")
+        if (viewer_kind is None)!=(viewer_id is None): raise ValueError("route viewer must include kind and id")
         with self.e._db() as db:
             maps={r["id"]:r for r in db.execute("SELECT * FROM spatial_maps WHERE campaign_id=?",(campaign_id,))};
-            if smap not in maps or gmap not in maps: raise KeyError("unknown spatial map")
+            if viewer_id is not None: maps=self._viewer_route_maps_db(db,campaign_id,maps,viewer_kind,viewer_id)
+            if smap not in maps or gmap not in maps: raise KeyError("route is not available" if viewer_id is not None else "unknown spatial map")
             tile_rows=db.execute("SELECT * FROM spatial_tiles WHERE campaign_id=?",(campaign_id,)).fetchall();tiles={(r["map_id"],int(r["x"]),int(r["y"]),int(r["z"])):r for r in tile_rows}
             portals=list(db.execute("SELECT * FROM spatial_portals WHERE campaign_id=? AND enabled=1 ORDER BY id",(campaign_id,)))
+        hidden_tiles = {
+            key for key, row in tiles.items() if key[0] in maps
+            and self._route_metadata_hidden(self.e._loads(row["state_json"]))
+        } if viewer_id is not None else set()
         def props(mid,p):
-            m=maps[mid];r=tiles.get((mid,*p));walk=bool(r["walkable"]) if r else bool(m["default_walkable"]);cost=float(r["move_cost"]) if r else 1.0;return walk,cost
+            if (mid, *p) in hidden_tiles:
+                return False, 1.0
+            m=maps[mid];r=tiles.get((mid,*p));walk=bool(r["walkable"]) if r else bool(m["default_walkable"]);cost=float(r["move_cost"]) if r else 1.0
+            if not math.isfinite(cost) or cost<=0: raise ValueError("tile move_cost must be finite and positive")
+            return walk,cost
         def inbounds(mid,p):
-            m=maps[mid];return m["min_x"]<=p[0]<=m["max_x"] and m["min_y"]<=p[1]<=m["max_y"] and m["min_z"]<=p[2]<=m["max_z"]
+            return self._route_point_inbounds(maps[mid], p)
+        startn=(smap,*s);goaln=(gmap,*g)
+        if (viewer_id is not None and (startn in hidden_tiles or goaln in hidden_tiles)):
+            raise KeyError("route is not available")
+        if not inbounds(smap,s) or not inbounds(gmap,g): raise ValueError("route endpoint outside map bounds")
         pmap={}
         for r in portals:
-            a=(r["from_map_id"],int(r["from_x"]),int(r["from_y"]),int(r["from_z"]));b=(r["to_map_id"],int(r["to_x"]),int(r["to_y"]),int(r["to_z"]));pmap.setdefault(a,[]).append((b,float(r["cost"]),r["id"]));
-            if r["bidirectional"]: pmap.setdefault(b,[]).append((a,float(r["cost"]),r["id"]))
-        startn=(smap,*s);goaln=(gmap,*g);q=[(0.0,0,startn)];dist={startn:0.0};parent={};expanded=0;seq=0
+            a=(r["from_map_id"],int(r["from_x"]),int(r["from_y"]),int(r["from_z"]));b=(r["to_map_id"],int(r["to_x"]),int(r["to_y"]),int(r["to_z"]));
+            if a[0] not in maps or b[0] not in maps: continue
+            if viewer_id is not None:
+                metadata=self.e._loads(r["metadata_json"] or "{}")
+                if not isinstance(metadata,dict) or self._route_metadata_hidden(metadata): continue
+            if not inbounds(a[0],a[1:]) or not inbounds(b[0],b[1:]): raise ValueError("portal endpoint outside map bounds")
+            cost=float(r["cost"])
+            if not math.isfinite(cost) or cost<0: raise ValueError("portal cost must be finite and non-negative")
+            pmap.setdefault(a,[]).append((b,cost,r["id"]));
+            if r["bidirectional"]: pmap.setdefault(b,[]).append((a,cost,r["id"]))
+        q=[(0.0,0,startn)];dist={startn:0.0};parent={};expanded=0;seq=0;goal_settled=False
         dirs=[(1,0,0),(-1,0,0),(0,1,0),(0,-1,0),(0,0,1),(0,0,-1)]
         if allow_diagonal: dirs += [(dx,dy,0) for dx in (-1,1) for dy in (-1,1)]
         while q and expanded<int(max_expanded):
             d,_,node=heapq.heappop(q)
             if d!=dist.get(node):continue
             expanded+=1
-            if node==goaln:break
+            if node==goaln:goal_settled=True;break
             mid,x,y,z=node
             for dx,dy,dz in dirs:
                 np=(x+dx,y+dy,z+dz)
@@ -248,14 +371,17 @@ class WorldSystemsKernel:
                 if not walk:continue
                 nd=d+c
                 if nd<dist.get(nn,float('inf')):dist[nn]=nd;parent[nn]=(node,pid);seq+=1;heapq.heappush(q,(nd,seq,nn))
-        if goaln not in dist:return {"found":False,"path":[],"cost":None,"expanded":expanded}
+        if not goal_settled:return {"found":False,"path":[],"cost":None,"expanded":expanded,"budget_exhausted":bool(q) and expanded>=max_expanded}
         rev=[];cur=goaln
         while cur!=startn:
             prev,pid=parent[cur];rev.append({"map_id":cur[0],"x":cur[1],"y":cur[2],"z":cur[3],"via_portal":pid});cur=prev
         rev.append({"map_id":startn[0],"x":startn[1],"y":startn[2],"z":startn[3],"via_portal":None});rev.reverse()
-        return {"found":True,"path":rev,"cost":dist[goaln],"expanded":expanded}
-    def _damage_tile_db(self,db,campaign_id,map_id,x,y,z,damage,*,reason="terrain damaged",revision=None,emit_event=True):
+        return {"found":True,"path":rev,"cost":dist[goaln],"expanded":expanded,"budget_exhausted":False}
+    def _damage_tile_db(self,db,campaign_id,map_id,x,y,z,damage,*,reason="terrain damaged",revision=None,emit_event=True,world_time=None):
         damage=float(damage);x,y,z=int(x),int(y),int(z)
+        effective_world_time = world_time.isoformat() if isinstance(world_time, datetime) else world_time
+        if effective_world_time is None:
+            effective_world_time = str(db.execute("SELECT world_time FROM campaigns WHERE id=?", (campaign_id,)).fetchone()[0])
         r=db.execute("SELECT * FROM spatial_tiles WHERE campaign_id=? AND map_id=? AND x=? AND y=? AND z=?",(campaign_id,map_id,x,y,z)).fetchone()
         if not r or r["terrain_hp"] is None: raise ValueError("tile has no persistent terrain_hp")
         old_hp=float(r["terrain_hp"])
@@ -265,15 +391,17 @@ class WorldSystemsKernel:
         if destroyed: state["destroyed"]=True;blocks=False;walk=True
         db.execute("UPDATE spatial_tiles SET terrain_hp=?,walkable=?,blocks_los=?,state_json=?,updated_at=? WHERE campaign_id=? AND map_id=? AND x=? AND y=? AND z=?",(hp,int(walk),int(blocks),self.e._dumps(state),self.e._now(),campaign_id,map_id,x,y,z))
         rev=int(revision) if revision is not None else self.e._next_revision(db,campaign_id)
+        if newly_destroyed:
+            self.e._physical_tile_destroyed_db(db,campaign_id,r,rev,world_time=effective_world_time)
         if emit_event:
-            self.e._insert_event(db,campaign_id,rev,"terrain_damage",reason,payload={"map_id":map_id,"x":x,"y":y,"z":z,"damage":damage,"remaining_hp":hp,"destroyed":destroyed})
+            self.e._insert_event(db,campaign_id,rev,"terrain_damage",reason,payload={"map_id":map_id,"x":x,"y":y,"z":z,"damage":damage,"remaining_hp":hp,"destroyed":destroyed},world_time_override=effective_world_time)
         if newly_destroyed and not state.get("_collapse_processed"):
             state["_collapse_processed"]=True
             db.execute("UPDATE spatial_tiles SET state_json=?,updated_at=? WHERE campaign_id=? AND map_id=? AND x=? AND y=? AND z=?",(self.e._dumps(state),self.e._now(),campaign_id,map_id,x,y,z))
             above=db.execute("SELECT * FROM spatial_tiles WHERE campaign_id=? AND map_id=? AND x=? AND y=? AND z=? AND terrain_hp IS NOT NULL",(campaign_id,map_id,x,y,z+1)).fetchone()
             if above and not self.e._loads(above["state_json"] or "{}").get("destroyed"):
                 shock=max(1.0,float(above["terrain_hp"])*0.5)
-                self._damage_tile_db(db,campaign_id,map_id,x,y,z+1,shock,reason="support collapse",revision=rev,emit_event=emit_event)
+                self._damage_tile_db(db,campaign_id,map_id,x,y,z+1,shock,reason="support collapse",revision=rev,emit_event=emit_event,world_time=effective_world_time)
         return {"campaign_id":campaign_id,"map_id":map_id,"x":x,"y":y,"z":z,"remaining_hp":hp,"destroyed":destroyed,"newly_destroyed":newly_destroyed}
     def damage_tile(self,campaign_id,map_id,x,y,z,damage,*,reason="terrain damaged"):
         with self.e._write_db() as db:
@@ -558,7 +686,78 @@ class WorldSystemsKernel:
         with self.e._write_db() as db:db.execute("""INSERT INTO homesteads(campaign_id,id,owner_kind,owner_id,location_id,facilities_json,storage_json,state_json,updated_at) VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(campaign_id,id) DO UPDATE SET owner_kind=excluded.owner_kind,owner_id=excluded.owner_id,location_id=excluded.location_id,facilities_json=excluded.facilities_json,storage_json=excluded.storage_json,state_json=excluded.state_json,updated_at=excluded.updated_at""",(campaign_id,homestead_id,owner_kind,owner_id,location_id,self.e._dumps(facilities or {}),self.e._dumps(storage or {}),self.e._dumps(state or {}),self.e._now()))
         return {"campaign_id":campaign_id,"id":homestead_id,"location_id":location_id}
     def save_service(self,campaign_id,service_id,location_id,kind,name,*,operator_id=None,inventory=None,schedule=None,state=None):
-        with self.e._write_db() as db:db.execute("""INSERT INTO town_services(campaign_id,id,location_id,kind,name,operator_id,inventory_json,schedule_json,state_json,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(campaign_id,id) DO UPDATE SET location_id=excluded.location_id,kind=excluded.kind,name=excluded.name,operator_id=excluded.operator_id,inventory_json=excluded.inventory_json,schedule_json=excluded.schedule_json,state_json=excluded.state_json,updated_at=excluded.updated_at""",(campaign_id,service_id,location_id,kind,name,operator_id,self.e._dumps(inventory or []),self.e._dumps(schedule or {}),self.e._dumps(state or {}),self.e._now()))
+        with self.e._write_db() as db:
+            previous = db.execute(
+                """SELECT location_id,state_json FROM town_services
+                   WHERE campaign_id=? AND id=?""",
+                (campaign_id, service_id),
+            ).fetchone()
+            previous_state = (
+                self.e._loads(previous["state_json"] or "{}")
+                if previous is not None
+                else {}
+            )
+            previous_building = (
+                previous_state.get("building")
+                if isinstance(previous_state, dict)
+                else None
+            )
+            next_state = state if isinstance(state, dict) else {}
+            next_building = next_state.get("building")
+
+            def binding_signature(parent_id, building):
+                if not isinstance(building, dict):
+                    return None
+                return (
+                    str(parent_id),
+                    str(building.get("access") or "public").strip().lower(),
+                    str(building.get("owner_kind") or "").strip().lower(),
+                    str(building.get("owner_id") or "").strip(),
+                )
+
+            old_has_interior = isinstance(previous_building, dict) and bool(
+                previous_building.get("interior_location_id")
+            )
+            next_is_active_building = (
+                isinstance(next_building, dict) and next_state.get("active") is not False
+            )
+            binding_changed = old_has_interior and (
+                not next_is_active_building
+                or binding_signature(previous["location_id"], previous_building)
+                != binding_signature(location_id, next_building)
+            )
+            campaign = db.execute(
+                "SELECT world_time FROM campaigns WHERE id=?", (campaign_id,)
+            ).fetchone()
+            if campaign is None:
+                raise KeyError("unknown campaign")
+            lifecycle_revision = (
+                self.e._next_revision(db, campaign_id)
+                if binding_changed or next_is_active_building
+                else None
+            )
+            lifecycle_time = datetime.fromisoformat(str(campaign["world_time"]))
+            if binding_changed:
+                from .construction import ConstructionKernel
+
+                ConstructionKernel(self.e).decommission_registered_service_interior_db(
+                    db,
+                    campaign_id,
+                    service_id,
+                    revision=int(lifecycle_revision),
+                    when=lifecycle_time,
+                )
+            db.execute("""INSERT INTO town_services(campaign_id,id,location_id,kind,name,operator_id,inventory_json,schedule_json,state_json,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(campaign_id,id) DO UPDATE SET location_id=excluded.location_id,kind=excluded.kind,name=excluded.name,operator_id=excluded.operator_id,inventory_json=excluded.inventory_json,schedule_json=excluded.schedule_json,state_json=excluded.state_json,updated_at=excluded.updated_at""",(campaign_id,service_id,location_id,kind,name,operator_id,self.e._dumps(inventory or []),self.e._dumps(schedule or {}),self.e._dumps(state or {}),self.e._now()))
+            if next_is_active_building:
+                from .construction import ConstructionKernel
+
+                ConstructionKernel(self.e).ensure_registered_service_interior_db(
+                    db,
+                    campaign_id,
+                    service_id,
+                    revision=int(lifecycle_revision),
+                    when=lifecycle_time,
+                )
         return {"campaign_id":campaign_id,"id":service_id,"location_id":location_id,"kind":kind,"name":name}
     def set_climate(self,campaign_id,scope_type,scope_id,*,climate="temperate",season="summer",weather_weights=None,magic_theme=None,state=None):
         weather_weights = validate_weather_weights({} if weather_weights is None else weather_weights)

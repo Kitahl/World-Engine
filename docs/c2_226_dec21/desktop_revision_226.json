@@ -1,0 +1,1551 @@
+{
+  "source_sha256": "27101b3ce49cf82e49c641fb6f7a95b374d5bbebec8470270efd227137a0fa26",
+  "probe_sha256": "905dfe87c939bb5cd513b77d157820966043be3d221820cb853c465d70f1c149",
+  "trace_sha256": "4e8695a6dace9918fe8ef86b224ebc8f70f57df66eef29e547603e3044aad823",
+  "unresolved": [],
+  "observations": {
+    "actor.move": {
+      "operation": "actor.move",
+      "test": "tests/test_travel_settlement.py::test_public_map_leg_preview_and_committed_arrival",
+      "capture_sha256": "4a529182fcb664be354b3056d30e2e523fc09169c2a0f09f452985e0ea1dadc5",
+      "status": "refused_and_refreshed"
+    },
+    "agency.affordance.execute": {
+      "operation": "agency.affordance.execute",
+      "test": "tests/test_c1_legacy_paths.py::test_investigate_visible_affordance_once",
+      "capture_sha256": "8b36b4022cb406d23fde94df3a6e5ee3b6ffaf40e70e82bc70577317aadac39a",
+      "status": "refused_and_refreshed"
+    },
+    "combat.end": {
+      "operation": "combat.end",
+      "test": "tests/test_c1_legacy_paths.py::test_duel_response_and_controlled_withdrawal",
+      "capture_sha256": "d76c9b793e7c63bf0b29ff7288ba7438cab685fdc31fdb30809d97dd52bdb70e",
+      "status": "refused_and_refreshed"
+    },
+    "combat.next": {
+      "operation": "combat.next",
+      "test": "tests/test_c1_legacy_paths.py::test_duel_response_and_controlled_withdrawal",
+      "capture_sha256": "085d85864b9390d9d6ef1b752b32331b0a76d7afa8913990bfd5ce99ae593ec3",
+      "status": "refused_and_refreshed"
+    },
+    "combat.start": {
+      "operation": "combat.start",
+      "test": "tests/test_c1_legacy_paths.py::test_duel_response_and_controlled_withdrawal",
+      "capture_sha256": "bde60b29cc84e091af514884f9d5758e2a8ec646de65b8a6ba602c0dc8cc22ad",
+      "status": "refused_and_refreshed"
+    },
+    "economy.interact:barter": {
+      "operation": "economy.interact:barter",
+      "test": "tests/test_public_market_barter.py::test_public_barter_reopens_replays_and_projects_no_market_private_state",
+      "capture_sha256": "4dabbfc97f12539347fa9fd1335b9beb424df6a89ca33cc3f2bad0d0ef8992bd",
+      "status": "refused_and_refreshed"
+    },
+    "economy.interact:borrow": {
+      "operation": "economy.interact:borrow",
+      "test": "tests/test_finance_223.py::test_tax_loans_replay_and_conservation",
+      "capture_sha256": "e139ca532266828cbea345405e436ef3a3bdacea650870f22dbe16b545783544",
+      "status": "refused_and_refreshed"
+    },
+    "economy.interact:browse": {
+      "operation": "economy.interact:browse",
+      "test": "tests/test_unified_player_action_discovery.py::test_public_enforce_discovers_and_executes_direct_market_call",
+      "capture_sha256": "72567ce3131638e2bff15ca2effa53644e39947d3e6cdbe0ddab260c9a0c0999",
+      "status": "refused_and_refreshed"
+    },
+    "economy.interact:buy": {
+      "operation": "economy.interact:buy",
+      "test": "tests/test_pbem_off_gameplay_chains.py::test_dialogue_move_trade_wait_and_context_reopen_work_with_policy_off",
+      "capture_sha256": "fbc00c85f1c282aba08886bee5a855b8c09366270948ce80c4cf4612b8c4b4c7",
+      "status": "refused_and_refreshed"
+    },
+    "economy.interact:collect": {
+      "operation": "economy.interact:collect",
+      "test": "tests/test_finance_223.py::test_tax_loans_replay_and_conservation",
+      "capture_sha256": "8a8802efd3355b0daee0bbfcb1a93ab49a3294be744ba58bac31b8bfde25013c",
+      "status": "refused_and_refreshed"
+    },
+    "economy.interact:finances": {
+      "operation": "economy.interact:finances",
+      "test": "tests/test_finance_223.py::test_tax_loans_replay_and_conservation",
+      "capture_sha256": "3d91c854c92e204671873ee55d32b154fe8f8e957241512079cd5d618a3d200d",
+      "status": "refused_and_refreshed"
+    },
+    "economy.interact:inspect": {
+      "operation": "economy.interact:inspect",
+      "test": "tests/test_c1_legacy_paths.py::test_local_population_environment_market_and_private_market",
+      "capture_sha256": "4619b565449eb10c582dac75bb617e882b4201d2482448aee1b917f8c36a4d75",
+      "status": "refused_and_refreshed"
+    },
+    "economy.interact:lend": {
+      "operation": "economy.interact:lend",
+      "test": "tests/test_finance_223.py::test_tax_loans_replay_and_conservation",
+      "capture_sha256": "49729e2396ef43567e913a65cb8ea0e2d717136abe042d7c28436ed81b017e9a",
+      "status": "refused_and_refreshed"
+    },
+    "economy.interact:market": {
+      "operation": "economy.interact:market",
+      "test": "tests/test_c12_public_reads.py::test_market_read_uses_the_visible_stall",
+      "capture_sha256": "b5bfbbecdbe78c4e63c5e44316bfe3de322cef6af6ba86ca87fbba9a9670a375",
+      "status": "refused_and_refreshed"
+    },
+    "economy.interact:pay_tax": {
+      "operation": "economy.interact:pay_tax",
+      "test": "tests/test_finance_223.py::test_tax_loans_replay_and_conservation",
+      "capture_sha256": "9569c951968980a57ef45e398c2a90c0ff3358f6b8f83a49dc7b6f19fdcf2be6",
+      "status": "refused_and_refreshed"
+    },
+    "economy.interact:quote": {
+      "operation": "economy.interact:quote",
+      "test": "tests/test_pbem_off_gameplay_chains.py::test_dialogue_move_trade_wait_and_context_reopen_work_with_policy_off",
+      "capture_sha256": "766776951bb4a5f22e5bdf273380f5b073ab7d88ceb485df53a9e27192ae3efc",
+      "status": "refused_and_refreshed"
+    },
+    "economy.interact:repay": {
+      "operation": "economy.interact:repay",
+      "test": "tests/test_finance_223.py::test_tax_loans_replay_and_conservation",
+      "capture_sha256": "9c429729780a994ab20e0a93edecafa210f3fa21cfb3709d85503902474c6d8d",
+      "status": "refused_and_refreshed"
+    },
+    "economy.interact:sell": {
+      "operation": "economy.interact:sell",
+      "test": "tests/test_standalone_production.py::test_standalone_harvest_to_public_sale",
+      "capture_sha256": "868a381845d35fe17a7d688a2433337ec30b850f23daf66813c8f569a3040b63",
+      "status": "refused_and_refreshed"
+    },
+    "environment.interact:douse": {
+      "operation": "environment.interact:douse",
+      "test": "tests/test_c12_outdoor_operations.py::test_public_environment_uses_owned_items_and_persists_the_effect",
+      "capture_sha256": "792a1da1bbdbc5e508a7179b849b1a9ec4041e497620efebff9d764da54505f6",
+      "status": "refused_and_refreshed"
+    },
+    "environment.interact:extinguish": {
+      "operation": "environment.interact:extinguish",
+      "test": "tests/test_c12_outdoor_operations.py::test_public_environment_uses_owned_items_and_persists_the_effect",
+      "capture_sha256": "9568c1b33ca111fd4c5fcce7f2bf491ca1cf76a27ed729ddc09ab5047922ae5d",
+      "status": "refused_and_refreshed"
+    },
+    "environment.interact:ignite": {
+      "operation": "environment.interact:ignite",
+      "test": "tests/test_c12_outdoor_operations.py::test_public_environment_uses_owned_items_and_persists_the_effect",
+      "capture_sha256": "228a5307868e993eb0339b7aca1aac374ed169aebe60f057fdb7eafc879e3b6c",
+      "status": "refused_and_refreshed"
+    },
+    "environment.interact:inspect": {
+      "operation": "environment.interact:inspect",
+      "test": "tests/test_c1_legacy_paths.py::test_local_population_environment_market_and_private_market",
+      "capture_sha256": "8dfe5074abd7eb61f529d7df850026544643352078a913c5f0a646e434fb25c6",
+      "status": "refused_and_refreshed"
+    },
+    "equipment.interact:cancel_maintenance": {
+      "operation": "equipment.interact:cancel_maintenance",
+      "test": "tests/test_c12_interruptions.py::test_public_maintenance_resume_then_cancel_preserves_material_accounting",
+      "capture_sha256": "d1cc7ce4602a28aa5082c139ef9a4d10bce778c28aa2b411943339356b66b68e",
+      "status": "refused_and_refreshed"
+    },
+    "equipment.interact:equip": {
+      "operation": "equipment.interact:equip",
+      "test": "tests/test_c12_interruptions.py::test_public_maintenance_resume_then_cancel_preserves_material_accounting",
+      "capture_sha256": "39bd3a4b3c26361e152da752d933d56ab6f4d6abada05d7b3bbc768bed12a163",
+      "status": "refused_and_refreshed"
+    },
+    "equipment.interact:recharge": {
+      "operation": "equipment.interact:recharge",
+      "test": "tests/test_c12_interruptions.py::test_public_maintenance_resume_then_cancel_preserves_material_accounting",
+      "capture_sha256": "a7676e3abeab49d78fb091bb3a82aa0fb502bd3749cc86704c843abd7cc527c3",
+      "status": "refused_and_refreshed"
+    },
+    "equipment.interact:repair": {
+      "operation": "equipment.interact:repair",
+      "test": "tests/test_c12_interruptions.py::test_public_maintenance_resume_then_cancel_preserves_material_accounting",
+      "capture_sha256": "98cbc37fbf97529125b163423f920cfda91ae09fc250c0d6f84a9958ac0d563f",
+      "status": "refused_and_refreshed"
+    },
+    "equipment.interact:resume_maintenance": {
+      "operation": "equipment.interact:resume_maintenance",
+      "test": "tests/test_c12_interruptions.py::test_public_maintenance_resume_then_cancel_preserves_material_accounting",
+      "capture_sha256": "f508e7d49202476c020610d325dfb25fb18212ed7aaff1d238461075cbc3e92e",
+      "status": "refused_and_refreshed"
+    },
+    "equipment.interact:snapshot": {
+      "operation": "equipment.interact:snapshot",
+      "test": "tests/test_c1_legacy_paths.py::test_local_inspections_and_rules_are_bound_to_hero",
+      "capture_sha256": "3f8da97a241a23dcbf6845dc9a648755b97c269a3831a4b051ed595490c138cc",
+      "status": "refused_and_refreshed"
+    },
+    "equipment.interact:unequip": {
+      "operation": "equipment.interact:unequip",
+      "test": "tests/test_c12_interruptions.py::test_public_maintenance_resume_then_cancel_preserves_material_accounting",
+      "capture_sha256": "5f044f090ddd627556b1a626f0bc3af4f2a4a09da34038b765e8e855f1640f3b",
+      "status": "refused_and_refreshed"
+    },
+    "equipment.interact:use": {
+      "operation": "equipment.interact:use",
+      "test": "tests/test_c12_interruptions.py::test_public_maintenance_resume_then_cancel_preserves_material_accounting",
+      "capture_sha256": "7636519260bab3ebde2b7dede16da9c749f7138a601b46a798131c21dbf21ad0",
+      "status": "refused_and_refreshed"
+    },
+    "institutions.interact:abandon_mission": {
+      "operation": "institutions.interact:abandon_mission",
+      "test": "tests/test_mission_lifecycle.py::test_refusal_is_private_and_other_actor_can_accept_then_abandon",
+      "capture_sha256": "d6a27c06aee8c9c547375a3e4b1d750d61a7ade82f644d3888370329c1d11fbc",
+      "status": "refused_and_refreshed"
+    },
+    "institutions.interact:accept_mission": {
+      "operation": "institutions.interact:accept_mission",
+      "test": "tests/test_mission_lifecycle.py::test_refusal_is_private_and_other_actor_can_accept_then_abandon",
+      "capture_sha256": "4805905eef59b32a187ad27be4990f41a22cde81db3108d2e98949812ce47f5a",
+      "status": "refused_and_refreshed"
+    },
+    "institutions.interact:accept_work_terms": {
+      "operation": "institutions.interact:accept_work_terms",
+      "test": "tests/test_employment_222.py::test_unfinished_contract_reopens_and_releases_capacity",
+      "capture_sha256": "8607f798d3fcf1d47f421bba3a9f5837279bb78206d6ea6d525bc23f4d5dd168",
+      "status": "refused_and_refreshed"
+    },
+    "institutions.interact:cancel_mission": {
+      "operation": "institutions.interact:cancel_mission",
+      "test": "tests/test_public_mission_lifecycle.py::test_public_turn_accept_status_cancel_refunds_and_replays_after_migration",
+      "capture_sha256": "a168ab5aab06ff9d610df976dc33083425036816672d0fd7e28855bb42234928",
+      "status": "refused_and_refreshed"
+    },
+    "institutions.interact:cancel_teaching": {
+      "operation": "institutions.interact:cancel_teaching",
+      "test": "tests/test_c12_interruptions.py::test_public_teaching_cancel_refunds_once_and_prevents_late_settlement",
+      "capture_sha256": "e3faea86daa728256d264e221d18e497732507add85a7a166d85a69fd3938951",
+      "status": "refused_and_refreshed"
+    },
+    "institutions.interact:cancel_work_shift": {
+      "operation": "institutions.interact:cancel_work_shift",
+      "test": "tests/test_employment_222.py::test_unfinished_contract_reopens_and_releases_capacity",
+      "capture_sha256": "25ce459a913c3ec7cf0246561880d10a55f0d1a15572256dfc9ca487b0587ab9",
+      "status": "refused_and_refreshed"
+    },
+    "institutions.interact:get_teaching": {
+      "operation": "institutions.interact:get_teaching",
+      "test": "tests/test_setting_rules_setup_integration.py::test_generated_level_one_rules_teaching_and_earned_advancement",
+      "capture_sha256": "03f5d813381f1eb090677ea3a5a0830f7a971b59bd0f01bdef791a61c207ed53",
+      "status": "refused_and_refreshed"
+    },
+    "institutions.interact:get_work_shift": {
+      "operation": "institutions.interact:get_work_shift",
+      "test": "tests/test_employment_222.py::test_unfinished_contract_reopens_and_releases_capacity",
+      "capture_sha256": "a940af362009cea539544c46e74421d4bc2fe6e78d613d9dc6955d460cb05b90",
+      "status": "refused_and_refreshed"
+    },
+    "institutions.interact:mission_offers": {
+      "operation": "institutions.interact:mission_offers",
+      "test": "tests/test_mission_lifecycle.py::test_refusal_is_private_and_other_actor_can_accept_then_abandon",
+      "capture_sha256": "e9153d698db1a3e97263dc5f84d08fa9ab553b6a28e9ed8ab4b9dc1d6b41b370",
+      "status": "refused_and_refreshed"
+    },
+    "institutions.interact:mission_status": {
+      "operation": "institutions.interact:mission_status",
+      "test": "tests/test_mission_lifecycle.py::test_negotiated_deadline_allows_both_authored_routes_and_one_payment",
+      "capture_sha256": "56e6074268f7a81394295e671f4f3bc86dc235c4ada6beb8a2e7c5f250013968",
+      "status": "refused_and_refreshed"
+    },
+    "institutions.interact:negotiate_mission": {
+      "operation": "institutions.interact:negotiate_mission",
+      "test": "tests/test_mission_lifecycle.py::test_negotiated_deadline_allows_both_authored_routes_and_one_payment",
+      "capture_sha256": "e6222d9f310ba62e2d082024ce8b9c682dca705a700a51db35aa6ec5e061f742",
+      "status": "refused_and_refreshed"
+    },
+    "institutions.interact:refuse_mission": {
+      "operation": "institutions.interact:refuse_mission",
+      "test": "tests/test_mission_lifecycle.py::test_refusal_is_private_and_other_actor_can_accept_then_abandon",
+      "capture_sha256": "cbc1762e6fada5b06489f8351557103a22ac2a60a7d940be30182eea2de9c616",
+      "status": "refused_and_refreshed"
+    },
+    "institutions.interact:resume_work_shift": {
+      "operation": "institutions.interact:resume_work_shift",
+      "test": "tests/test_employment_222.py::test_unfinished_contract_reopens_and_releases_capacity",
+      "capture_sha256": "984e7796aaa51059607d1e8435ddd2cec1d4aff6c311626e5489c7b0b507b0f6",
+      "status": "refused_and_refreshed"
+    },
+    "institutions.interact:start_teaching": {
+      "operation": "institutions.interact:start_teaching",
+      "test": "tests/test_setting_rules_setup_integration.py::test_generated_level_one_rules_teaching_and_earned_advancement",
+      "capture_sha256": "7b9a0a8a7a6d9a761efc2fb3c1920025bf2ba0e1a86779af469314e8180bf9e0",
+      "status": "refused_and_refreshed"
+    },
+    "institutions.interact:training_offerings": {
+      "operation": "institutions.interact:training_offerings",
+      "test": "tests/test_player_recipe_learning.py::test_existing_public_teaching_unlocks_same_recipe_gate_without_source_overwrite",
+      "capture_sha256": "bab94c386a14eab57d36db0fc3e90ca9b23f4423ef9bc1453c5646bd430d7a09",
+      "status": "refused_and_refreshed"
+    },
+    "institutions.interact:work_offers": {
+      "operation": "institutions.interact:work_offers",
+      "test": "tests/test_employment_222.py::test_unfinished_contract_reopens_and_releases_capacity",
+      "capture_sha256": "f1b186ca7745c490e58d1be9d8e4ef0153bb94737a80db6a42ddc814bdfa2331",
+      "status": "refused_and_refreshed"
+    },
+    "institutions.interact:work_shift": {
+      "operation": "institutions.interact:work_shift",
+      "test": "tests/test_public_job_adversarial.py::test_root_turn_interruption_then_resume_pays_once_for_exact_residual",
+      "capture_sha256": "4b14b97a51310f13d183fc2f968bf847075a33b56316b1201a49b5124b13cc36",
+      "status": "refused_and_refreshed"
+    },
+    "npc.dialogue.context": {
+      "operation": "npc.dialogue.context",
+      "test": "tests/test_c1_legacy_paths.py::test_cue_dialogue_and_server_owned_roll",
+      "capture_sha256": "64859c492b2d08dccb854e9ffb2e3ac2228269cfa899641ccf7d5fabaf9239bb",
+      "status": "refused_and_refreshed"
+    },
+    "player.advancement.interact:advance": {
+      "operation": "player.advancement.interact:advance",
+      "test": "tests/test_setting_rules_setup_integration.py::test_generated_level_one_rules_teaching_and_earned_advancement",
+      "capture_sha256": "41b0fb71226339af4df0dcdd1e1c3b8682873777add943ed761ce78dad4324da",
+      "status": "refused_and_refreshed"
+    },
+    "player.advancement.interact:options": {
+      "operation": "player.advancement.interact:options",
+      "test": "tests/test_c12_public_reads.py::test_character_options_status_and_local_discovery",
+      "capture_sha256": "dbf9fecd13c5d4c6a3eda9eda2a170fe0b7890206d978f288b04e8efaec93f7e",
+      "status": "refused_and_refreshed"
+    },
+    "player.advancement.interact:status": {
+      "operation": "player.advancement.interact:status",
+      "test": "tests/test_c12_public_reads.py::test_character_options_status_and_local_discovery",
+      "capture_sha256": "71769395196f268643b0f7fe1c1821e1f394befb2ebb0a58eea7f87b841b13b7",
+      "status": "refused_and_refreshed"
+    },
+    "player.business.interact:cancel_commission": {
+      "operation": "player.business.interact:cancel_commission",
+      "test": "tests/test_c12_business_operations.py::test_paid_commission_cancellation_and_workshop_acquisition_receipts",
+      "capture_sha256": "63ba374e3deed339a7dc49c1e8764c8db2fa485498f1bc16271e8e15db1464df",
+      "status": "refused_and_refreshed"
+    },
+    "player.business.interact:close_vacancy": {
+      "operation": "player.business.interact:close_vacancy",
+      "test": "tests/test_c12_business_operations.py::test_production_and_vacancy_receipts_follow_owned_producer",
+      "capture_sha256": "63154483d0835dc8a56eec8531de8dfdb5f3ad4e6e749ec6c1e2544d4fe40abf",
+      "status": "refused_and_refreshed"
+    },
+    "player.business.interact:collect_commission": {
+      "operation": "player.business.interact:collect_commission",
+      "test": "tests/test_c2_action_language.py::test_public_workshop_stage_prices_and_times_match_approved_turns",
+      "capture_sha256": "0ee08322557079197384112a95f81b005fc9484e27d7aaca535262f51a13b99c",
+      "status": "refused_and_refreshed"
+    },
+    "player.business.interact:disable_lifecycle": {
+      "operation": "player.business.interact:disable_lifecycle",
+      "test": "tests/test_c12_business_operations.py::test_overhead_recovery_pays_once_before_disabling_future_costs",
+      "capture_sha256": "ee7a713feaf44e1e48d6d528f32ae2e06c12806e6e8ea1ac4c3e487b6904e3ed",
+      "status": "refused_and_refreshed"
+    },
+    "player.business.interact:dispatch_commission": {
+      "operation": "player.business.interact:dispatch_commission",
+      "test": "tests/test_c2_action_language.py::test_public_workshop_stage_prices_and_times_match_approved_turns",
+      "capture_sha256": "3ff12b90e9d312f9e89d68a94c2d9fbdda4b2d5086e577189e2e5bcaa3575461",
+      "status": "refused_and_refreshed"
+    },
+    "player.business.interact:enable_lifecycle": {
+      "operation": "player.business.interact:enable_lifecycle",
+      "test": "tests/test_c12_business_operations.py::test_overhead_recovery_pays_once_before_disabling_future_costs",
+      "capture_sha256": "35f7a78f8c6e7e641b5eda3c8f696961b24f04ec40e42e650a1edb0cbc3a8f9f",
+      "status": "refused_and_refreshed"
+    },
+    "player.business.interact:finish_commission": {
+      "operation": "player.business.interact:finish_commission",
+      "test": "tests/test_c2_action_language.py::test_public_workshop_stage_prices_and_times_match_approved_turns",
+      "capture_sha256": "e64750707e0837562e5f572adab656e10602957860d578a8ed2dd67bc385560f",
+      "status": "refused_and_refreshed"
+    },
+    "player.business.interact:operate": {
+      "operation": "player.business.interact:operate",
+      "test": "tests/test_c12_business_operations.py::test_production_and_vacancy_receipts_follow_owned_producer",
+      "capture_sha256": "160d5c47aeeaae17e71f9fa3f5ed7c6f7c23e9c2b772d5c98b613a2dba66a77b",
+      "status": "refused_and_refreshed"
+    },
+    "player.business.interact:options": {
+      "operation": "player.business.interact:options",
+      "test": "tests/test_c12_business_operations.py::test_paid_commission_cancellation_and_workshop_acquisition_receipts",
+      "capture_sha256": "18c62c520811056c3721dd09c3a556399b087a8a28dee7ae8b67f50b2880f692",
+      "status": "refused_and_refreshed"
+    },
+    "player.business.interact:pause": {
+      "operation": "player.business.interact:pause",
+      "test": "tests/test_c12_business_operations.py::test_production_and_vacancy_receipts_follow_owned_producer",
+      "capture_sha256": "0506932a00bf6f02928750ac60c5f753ba3a7d07492431b5d20b762880a46b0c",
+      "status": "refused_and_refreshed"
+    },
+    "player.business.interact:place_commission": {
+      "operation": "player.business.interact:place_commission",
+      "test": "tests/test_c12_business_operations.py::test_paid_commission_cancellation_and_workshop_acquisition_receipts",
+      "capture_sha256": "6d0402eb8e0f959a2aed4c829e558ca7946202dd3714089851bb8611313a5bb3",
+      "status": "refused_and_refreshed"
+    },
+    "player.business.interact:post_vacancy": {
+      "operation": "player.business.interact:post_vacancy",
+      "test": "tests/test_c12_business_operations.py::test_production_and_vacancy_receipts_follow_owned_producer",
+      "capture_sha256": "68ed249434c49a9c1f39be006e1fba737b98da5d3192e5665fb417f9e0ea07d1",
+      "status": "refused_and_refreshed"
+    },
+    "player.business.interact:prepare_commission": {
+      "operation": "player.business.interact:prepare_commission",
+      "test": "tests/test_c12_business_operations.py::test_paid_commission_cancellation_and_workshop_acquisition_receipts",
+      "capture_sha256": "2a6acd5435d8915f0b284b68afdd2bc9b602b156aa657dbf380b2f7afeec07a8",
+      "status": "refused_and_refreshed"
+    },
+    "player.business.interact:purchase": {
+      "operation": "player.business.interact:purchase",
+      "test": "tests/test_c12_business_operations.py::test_paid_commission_cancellation_and_workshop_acquisition_receipts",
+      "capture_sha256": "884c0b36d434e13ebef76807750e69542ba215dec231492691360ed4f5cf35e9",
+      "status": "refused_and_refreshed"
+    },
+    "player.business.interact:quote": {
+      "operation": "player.business.interact:quote",
+      "test": "tests/test_c12_business_operations.py::test_paid_commission_cancellation_and_workshop_acquisition_receipts",
+      "capture_sha256": "25f7e10329accf2d0119504d4d743a88ac0c66f8503589a1998f2651c1117a45",
+      "status": "refused_and_refreshed"
+    },
+    "player.business.interact:recover": {
+      "operation": "player.business.interact:recover",
+      "test": "tests/test_c12_business_operations.py::test_overhead_recovery_pays_once_before_disabling_future_costs",
+      "capture_sha256": "baf04ac01346f4e614f5485382b0b9e9d0be5c4c887ac4dcfc351376c0555e6b",
+      "status": "refused_and_refreshed"
+    },
+    "player.business.interact:resume": {
+      "operation": "player.business.interact:resume",
+      "test": "tests/test_c12_business_operations.py::test_production_and_vacancy_receipts_follow_owned_producer",
+      "capture_sha256": "06610902845e69db43314e04120ca8b2395db3613f0ca60b96602bed32eeaca3",
+      "status": "refused_and_refreshed"
+    },
+    "player.business.interact:set_market_prices": {
+      "operation": "player.business.interact:set_market_prices",
+      "test": "tests/test_desktop_world_controls.py::test_desktop_owner_price_choice",
+      "capture_sha256": "243812e936cfdb191080571e4fbb9ad7ea604d2dc8c615702dffadb0021a73d7",
+      "status": "refused_and_refreshed"
+    },
+    "player.business.interact:set_service_terms": {
+      "operation": "player.business.interact:set_service_terms",
+      "test": "tests/test_desktop_world_controls.py::test_desktop_inn",
+      "capture_sha256": "af1421380430bd4120f07b663e6599e5211c69761a1da8ead1344b26377aa273",
+      "status": "refused_and_refreshed"
+    },
+    "player.business.interact:set_supply_agreement": {
+      "operation": "player.business.interact:set_supply_agreement",
+      "test": "tests/test_desktop_supply.py::test_desktop_supply_toggle",
+      "capture_sha256": "5328ed5c59cd6b0a662ec2d3680489bd57f441928371e710d23f7cc0f2d8a647",
+      "status": "refused_and_refreshed"
+    },
+    "player.business.interact:status": {
+      "operation": "player.business.interact:status",
+      "test": "tests/test_c12_business_operations.py::test_production_and_vacancy_receipts_follow_owned_producer",
+      "capture_sha256": "b4aae56a297c86c054ba1bc244364a327da805e79b8dca0d99a3631d29f83a2b",
+      "status": "refused_and_refreshed"
+    },
+    "player.companions.interact:accept_combat_role": {
+      "operation": "player.companions.interact:accept_combat_role",
+      "test": "tests/test_c12_group_operations.py::test_combat_consent_can_end_without_dismissing_the_companion",
+      "capture_sha256": "74eaeb1b2cf9d1a60d62f6605636acaecd34b99bd7d2414c69ce973654ea08ee",
+      "status": "refused_and_refreshed"
+    },
+    "player.companions.interact:accept_duty": {
+      "operation": "player.companions.interact:accept_duty",
+      "test": "tests/test_c12_group_operations.py::test_companion_ends_duty_then_leaves_without_a_second_payment",
+      "capture_sha256": "37536dfec13d7b33286dd7bb4e76e238575ea3b352ad6c55a3bc872cf82e560e",
+      "status": "refused_and_refreshed"
+    },
+    "player.companions.interact:dismiss": {
+      "operation": "player.companions.interact:dismiss",
+      "test": "tests/test_c12_group_operations.py::test_companion_ends_duty_then_leaves_without_a_second_payment",
+      "capture_sha256": "19e06e8a08ea0fa0fd95364153cc081dead41721c1d33d5d23da762d8b5098fb",
+      "status": "refused_and_refreshed"
+    },
+    "player.companions.interact:duty_options": {
+      "operation": "player.companions.interact:duty_options",
+      "test": "tests/test_player_companion_duties.py::test_public_exact_duty_plan_accept_work_pay_once_replay_and_reopen",
+      "capture_sha256": "26a59dadb9afee291423ac8f38562a1fbc9d26744b5ec53d431a77e27391c042",
+      "status": "refused_and_refreshed"
+    },
+    "player.companions.interact:end_combat_role": {
+      "operation": "player.companions.interact:end_combat_role",
+      "test": "tests/test_c12_group_operations.py::test_combat_consent_can_end_without_dismissing_the_companion",
+      "capture_sha256": "5058dcb85e06430644cc40e23e4280cd58f89fc8ea5b3f6467cd17c5e05469e2",
+      "status": "refused_and_refreshed"
+    },
+    "player.companions.interact:end_duty": {
+      "operation": "player.companions.interact:end_duty",
+      "test": "tests/test_c12_group_operations.py::test_companion_ends_duty_then_leaves_without_a_second_payment",
+      "capture_sha256": "246ab7016c0182a4844185ce964bfb526dff038cb05a3a77d0dc2aed3ac13f1e",
+      "status": "refused_and_refreshed"
+    },
+    "player.companions.interact:negotiate_terms": {
+      "operation": "player.companions.interact:negotiate_terms",
+      "test": "tests/test_party_logistics.py::test_custody_travels_and_return_is_bounded_by_entrusted_stock",
+      "capture_sha256": "e641af8017cac09045a9b4b5731830f9541757fd744c6da4a2ea3191998fe1c5",
+      "status": "refused_and_refreshed"
+    },
+    "player.companions.interact:options": {
+      "operation": "player.companions.interact:options",
+      "test": "tests/test_public_proposal_execution.py::test_http_text_plan_discovery_and_travel_execute_without_guessed_verbs",
+      "capture_sha256": "c5d8052555bb5f485696be2cf2488d993faa68fb34beb06726aad72825551849",
+      "status": "refused_and_refreshed"
+    },
+    "player.companions.interact:recruit": {
+      "operation": "player.companions.interact:recruit",
+      "test": "tests/test_c12_group_operations.py::test_companion_ends_duty_then_leaves_without_a_second_payment",
+      "capture_sha256": "c8eb62a811961c3bb4184d9397aa452c7bd473d3e608e833953d8256e6b3ef8c",
+      "status": "refused_and_refreshed"
+    },
+    "player.companions.interact:return_supply": {
+      "operation": "player.companions.interact:return_supply",
+      "test": "tests/test_party_logistics.py::test_custody_travels_and_return_is_bounded_by_entrusted_stock",
+      "capture_sha256": "5f0be5b1c720fb5d216d9ee62fa7fac8219ab6dfd4a151000091097ce2140033",
+      "status": "refused_and_refreshed"
+    },
+    "player.companions.interact:share_supply": {
+      "operation": "player.companions.interact:share_supply",
+      "test": "tests/test_party_logistics.py::test_custody_travels_and_return_is_bounded_by_entrusted_stock",
+      "capture_sha256": "c50e25b7ff9cfc9fa2d541942103fd6347a43e85149366f8ab405a3a6f3a44e8",
+      "status": "refused_and_refreshed"
+    },
+    "player.companions.interact:status": {
+      "operation": "player.companions.interact:status",
+      "test": "tests/test_c12_group_operations.py::test_companion_ends_duty_then_leaves_without_a_second_payment",
+      "capture_sha256": "e86a66972df032fa1667f1948ad7d5cd17a01d97f1eb3c7a1a61fa70c972a750",
+      "status": "refused_and_refreshed"
+    },
+    "player.construction.interact:expand": {
+      "operation": "player.construction.interact:expand",
+      "test": "tests/test_construction_management.py::test_pause_and_paid_maintenance_use_the_original_project_and_bound_assets",
+      "capture_sha256": "c0e335cd93fad3a4964c744adb9833cfa036e23e236936fd99902655e86fa60d",
+      "status": "refused_and_refreshed"
+    },
+    "player.construction.interact:options": {
+      "operation": "player.construction.interact:options",
+      "test": "tests/test_c12_public_reads.py::test_construction_status_matches_the_discovered_project",
+      "capture_sha256": "9a6d5ae26e4db2c756ccf88832cf19ff4e95d7b6f6b0ecc6f22d21cfb6b12564",
+      "status": "refused_and_refreshed"
+    },
+    "player.construction.interact:pause": {
+      "operation": "player.construction.interact:pause",
+      "test": "tests/test_construction_management.py::test_pause_and_paid_maintenance_use_the_original_project_and_bound_assets",
+      "capture_sha256": "c81792b302c98899292599a891815245ab9162e28797d8037dde32a5de594bb7",
+      "status": "refused_and_refreshed"
+    },
+    "player.construction.interact:quote": {
+      "operation": "player.construction.interact:quote",
+      "test": "tests/test_standalone_building.py::test_building_offers_use_real_quotes_and_advance_projects",
+      "capture_sha256": "59ef173e6571d7d5a82688a622d381f5c070a8dc97e2da944d517ae165e1acfa",
+      "status": "refused_and_refreshed"
+    },
+    "player.construction.interact:renovate": {
+      "operation": "player.construction.interact:renovate",
+      "test": "tests/test_construction_management.py::test_pause_and_paid_maintenance_use_the_original_project_and_bound_assets",
+      "capture_sha256": "f72c5e909c7967bcc0556c26a83b4031821c2053871e60206c750b4e4cda3823",
+      "status": "refused_and_refreshed"
+    },
+    "player.construction.interact:repair": {
+      "operation": "player.construction.interact:repair",
+      "test": "tests/test_construction_management.py::test_pause_and_paid_maintenance_use_the_original_project_and_bound_assets",
+      "capture_sha256": "1a6e7936b5e95c7467986fcf9abf4f089ca288049c6e2a78d5794f334f0c5421",
+      "status": "refused_and_refreshed"
+    },
+    "player.construction.interact:resume": {
+      "operation": "player.construction.interact:resume",
+      "test": "tests/test_construction_management.py::test_pause_and_paid_maintenance_use_the_original_project_and_bound_assets",
+      "capture_sha256": "1c658ad10cad59385d1bd960f14399a918a62ed4bc34f2fcfd82f1532de76551",
+      "status": "refused_and_refreshed"
+    },
+    "player.construction.interact:start": {
+      "operation": "player.construction.interact:start",
+      "test": "tests/test_standalone_building.py::test_building_offers_use_real_quotes_and_advance_projects",
+      "capture_sha256": "cbef8379ae247e91a3dc078293056e6885511f86047f191ca536bfb1ce0aef1e",
+      "status": "refused_and_refreshed"
+    },
+    "player.construction.interact:status": {
+      "operation": "player.construction.interact:status",
+      "test": "tests/test_c12_public_reads.py::test_construction_status_matches_the_discovered_project",
+      "capture_sha256": "e84b549dbf28e14ee50a62f6f7e13f04c37d39e37f16bde950a8a2bde4f6cc42",
+      "status": "refused_and_refreshed"
+    },
+    "player.construction.interact:work": {
+      "operation": "player.construction.interact:work",
+      "test": "tests/test_standalone_building.py::test_building_offers_use_real_quotes_and_advance_projects",
+      "capture_sha256": "58fe540a2463afee4b25e3c8e9c02341885fd60043e1b69cf3e992f133f134cc",
+      "status": "refused_and_refreshed"
+    },
+    "player.crafting.interact:craft": {
+      "operation": "player.crafting.interact:craft",
+      "test": "tests/test_c1_public_boundary.py::test_disable_after_commit_preserves_receipt_but_blocks_new_actions",
+      "capture_sha256": "7843f5f617fab16a87e93c595bf4d45f5ab090a55afce741dc47dec823c1cce6",
+      "status": "refused_and_refreshed"
+    },
+    "player.crafting.interact:options": {
+      "operation": "player.crafting.interact:options",
+      "test": "tests/test_player_recipe_learning.py::test_existing_public_teaching_unlocks_same_recipe_gate_without_source_overwrite",
+      "capture_sha256": "4e013930ceb673f29138772f9882893978c8d47442ebbe2cc48e8cbc40d203ae",
+      "status": "refused_and_refreshed"
+    },
+    "player.discovery.interact:actions": {
+      "operation": "player.discovery.interact:actions",
+      "test": "tests/test_c12_public_reads.py::test_character_options_status_and_local_discovery",
+      "capture_sha256": "18ba6e23dfae6bf5f0a7b82004d82d0a31d34c6e8e37811da11b8f85c677c823",
+      "status": "refused_and_refreshed"
+    },
+    "player.discovery.interact:inspect": {
+      "operation": "player.discovery.interact:inspect",
+      "test": "tests/test_observation_choices.py::test_desktop_discovery_choices_execute_and_journal_is_actor_local",
+      "capture_sha256": "d2fac9ba1302c0170bd6c546a431439af436e6370ed2d2d66f1043c729b890ae",
+      "status": "refused_and_refreshed"
+    },
+    "player.discovery.interact:journal": {
+      "operation": "player.discovery.interact:journal",
+      "test": "tests/test_observation_choices.py::test_desktop_discovery_choices_execute_and_journal_is_actor_local",
+      "capture_sha256": "43d57a42528da9447a7f0e8e9aec4ef1064bd76ae420b2fda8f38a2e6e1d116c",
+      "status": "refused_and_refreshed"
+    },
+    "player.discovery.interact:listen": {
+      "operation": "player.discovery.interact:listen",
+      "test": "tests/test_observation_choices.py::test_desktop_discovery_choices_execute_and_journal_is_actor_local",
+      "capture_sha256": "61ec714e98e4469a3addc72c5fdac17d802fde0ef3c743a4e5d82e61126bc2cf",
+      "status": "refused_and_refreshed"
+    },
+    "player.discovery.interact:options": {
+      "operation": "player.discovery.interact:options",
+      "test": "tests/test_c12_public_reads.py::test_character_options_status_and_local_discovery",
+      "capture_sha256": "cdd55b371f8dfc79a8f4dda3113a01b80b186f8806aa6c778292bc3c7794776c",
+      "status": "refused_and_refreshed"
+    },
+    "player.discovery.interact:read": {
+      "operation": "player.discovery.interact:read",
+      "test": "tests/test_knowledge_222.py::test_discovered_fact_secret_and_rumor_stay_distinct",
+      "capture_sha256": "f8e00b3f11deb9d2aa7cb6bda725d4165d832e6ada6d47bda05504f32ca265ae",
+      "status": "refused_and_refreshed"
+    },
+    "player.discovery.interact:search": {
+      "operation": "player.discovery.interact:search",
+      "test": "tests/test_observation_choices.py::test_desktop_discovery_choices_execute_and_journal_is_actor_local",
+      "capture_sha256": "d1afc3e074908932002a5f9e61541ef8dc96dede2c7500e4aba6cf4a806ebdb1",
+      "status": "refused_and_refreshed"
+    },
+    "player.farming.interact:harvest": {
+      "operation": "player.farming.interact:harvest",
+      "test": "tests/test_standalone_production.py::test_standalone_harvest_to_public_sale",
+      "capture_sha256": "3eb3b82714a15dc0998ddfebd1837ae308dc6353af05cf2416ffd0bde083216b",
+      "status": "refused_and_refreshed"
+    },
+    "player.farming.interact:irrigate": {
+      "operation": "player.farming.interact:irrigate",
+      "test": "tests/test_standalone_production.py::test_standalone_harvest_to_public_sale",
+      "capture_sha256": "5af95fda1fdbe1a08addf2857a99e42e42e179219824f85ecb99cd79e9151e09",
+      "status": "refused_and_refreshed"
+    },
+    "player.farming.interact:pause": {
+      "operation": "player.farming.interact:pause",
+      "test": "tests/test_player_farming.py::test_public_farm_pause_resume_preserves_stock_and_never_backfills_paused_time",
+      "capture_sha256": "fdc48c1fa12d655b0c2f3270dd95ff52b3c61dbce25c6bff70d2a6e17a8cc498",
+      "status": "refused_and_refreshed"
+    },
+    "player.farming.interact:plant": {
+      "operation": "player.farming.interact:plant",
+      "test": "tests/test_standalone_production.py::test_standalone_harvest_to_public_sale",
+      "capture_sha256": "b84dcf85ae93f45fec2f48ff64562fbfc5da6885e92dd2690c5ba824e5e74d2c",
+      "status": "refused_and_refreshed"
+    },
+    "player.farming.interact:prepare_soil": {
+      "operation": "player.farming.interact:prepare_soil",
+      "test": "tests/test_standalone_production.py::test_standalone_harvest_to_public_sale",
+      "capture_sha256": "3b2834aac3a6908f2c966f9d4c770278f2d60cd1bd6e6946dbb9770edf25b413",
+      "status": "refused_and_refreshed"
+    },
+    "player.farming.interact:resume": {
+      "operation": "player.farming.interact:resume",
+      "test": "tests/test_player_farming.py::test_public_farm_pause_resume_preserves_stock_and_never_backfills_paused_time",
+      "capture_sha256": "65ad6b8ab072c5cfb2be8b15f6b20e50801080d838c13fac85a264b3ea33fce6",
+      "status": "refused_and_refreshed"
+    },
+    "player.farming.interact:status": {
+      "operation": "player.farming.interact:status",
+      "test": "tests/test_public_proposal_execution.py::test_http_text_plan_discovery_and_travel_execute_without_guessed_verbs",
+      "capture_sha256": "c085b405b9ee91fafebad0463ccc10c7844c823132768ff510f68858a10917ae",
+      "status": "refused_and_refreshed"
+    },
+    "player.farming.interact:work": {
+      "operation": "player.farming.interact:work",
+      "test": "tests/test_player_farming.py::test_public_farm_pause_resume_preserves_stock_and_never_backfills_paused_time",
+      "capture_sha256": "f3e39278bb31aa0e8978fa80602bf0c9f7a84dc70f86ecad7c1f2ec652d279b3",
+      "status": "refused_and_refreshed"
+    },
+    "player.housing.interact:occupy": {
+      "operation": "player.housing.interact:occupy",
+      "test": "tests/test_standalone_building.py::test_building_offers_use_real_quotes_and_advance_projects",
+      "capture_sha256": "d4b9628f94d049eb6381e23a457f642a393e92c7c5b32adfbe5e7e81e1bd3962",
+      "status": "refused_and_refreshed"
+    },
+    "player.housing.interact:options": {
+      "operation": "player.housing.interact:options",
+      "test": "tests/test_c12_public_reads.py::test_housing_status_matches_the_discovered_property",
+      "capture_sha256": "ed126331857315cfce191cc04f8441eb742c1ca17a634474ac14fa2c03d4f663",
+      "status": "refused_and_refreshed"
+    },
+    "player.housing.interact:quote": {
+      "operation": "player.housing.interact:quote",
+      "test": "tests/test_standalone_building.py::test_building_offers_use_real_quotes_and_advance_projects",
+      "capture_sha256": "920800ddda0ab3c8a6e8d4c65e839c9ccbe49f7d0bda9d073ae9d185c689a01c",
+      "status": "refused_and_refreshed"
+    },
+    "player.housing.interact:start": {
+      "operation": "player.housing.interact:start",
+      "test": "tests/test_standalone_building.py::test_building_offers_use_real_quotes_and_advance_projects",
+      "capture_sha256": "1c49bb51d49675ecaacedf4328308ebd6bb7c480197754d5aa71341de2716172",
+      "status": "refused_and_refreshed"
+    },
+    "player.housing.interact:status": {
+      "operation": "player.housing.interact:status",
+      "test": "tests/test_c12_public_reads.py::test_housing_status_matches_the_discovered_property",
+      "capture_sha256": "d07beac9f79d8a64646565cc896a5d25ec16b73faafda18e5a58a980524ea6de",
+      "status": "refused_and_refreshed"
+    },
+    "player.housing.interact:vacate": {
+      "operation": "player.housing.interact:vacate",
+      "test": "tests/test_standalone_building.py::test_building_offers_use_real_quotes_and_advance_projects",
+      "capture_sha256": "d1f3888553f0c12bdc122366912bcfa41fd2db701a31ad6f5440770999d7af00",
+      "status": "refused_and_refreshed"
+    },
+    "player.housing.interact:work": {
+      "operation": "player.housing.interact:work",
+      "test": "tests/test_standalone_building.py::test_building_offers_use_real_quotes_and_advance_projects",
+      "capture_sha256": "984554dc6018398fe496c049c49bf4db5e948d7087fbb799f9abb92f5b5de735",
+      "status": "refused_and_refreshed"
+    },
+    "player.interact:activate": {
+      "operation": "player.interact:activate",
+      "test": "tests/test_c12_interaction_offers.py::test_real_object_choices_follow_world_state_and_player_direction",
+      "capture_sha256": "c384c54a0cb19277df355ca2e24c2c53c7ad0a77092b9ed70c55eca8a70e30b6",
+      "status": "refused_and_refreshed"
+    },
+    "player.interact:carry": {
+      "operation": "player.interact:carry",
+      "test": "tests/test_c12_interaction_offers.py::test_real_object_choices_follow_world_state_and_player_direction",
+      "capture_sha256": "d6109cee7c89282bdf8c96c00744f50e590068e74c32e8e71e3a67c8efa07e2e",
+      "status": "refused_and_refreshed"
+    },
+    "player.interact:claim_bounty": {
+      "operation": "player.interact:claim_bounty",
+      "test": "tests/test_c12_interaction_offers.py::test_witness_report_unlocks_investigation_and_a_single_bounty",
+      "capture_sha256": "3e1f7d5bdd0d42188cc0ec34a8cd0b5e2aa7429f48a43436a34f8ccafdfaa9b4",
+      "status": "refused_and_refreshed"
+    },
+    "player.interact:close": {
+      "operation": "player.interact:close",
+      "test": "tests/test_c12_interaction_offers.py::test_real_object_choices_follow_world_state_and_player_direction",
+      "capture_sha256": "3b8a7bafe343ef801b75e541e99a490904b378744110c380411708a268c048b0",
+      "status": "refused_and_refreshed"
+    },
+    "player.interact:gift": {
+      "operation": "player.interact:gift",
+      "test": "tests/test_c12_interaction_offers.py::test_late_and_ambiguous_targets_and_transferable_goods",
+      "capture_sha256": "5bf2875d5ec1839cfd7acbb070264d7302fe4013e1c10cbbfd3ef3c82ed0c73c",
+      "status": "refused_and_refreshed"
+    },
+    "player.interact:inspect": {
+      "operation": "player.interact:inspect",
+      "test": "tests/test_c12_interaction_offers.py::test_real_object_choices_follow_world_state_and_player_direction",
+      "capture_sha256": "0f93e81ed2eea571c9d56113c697703c8cac385698e589f20f191bf72fc9832e",
+      "status": "refused_and_refreshed"
+    },
+    "player.interact:investigate_crime": {
+      "operation": "player.interact:investigate_crime",
+      "test": "tests/test_c12_interaction_offers.py::test_witness_report_unlocks_investigation_and_a_single_bounty",
+      "capture_sha256": "7ef954d669b864aaa3a69a4e2aed614c8916eed81123cd9adc5e68ff8bb1b0d3",
+      "status": "refused_and_refreshed"
+    },
+    "player.interact:open": {
+      "operation": "player.interact:open",
+      "test": "tests/test_c12_interaction_offers.py::test_real_object_choices_follow_world_state_and_player_direction",
+      "capture_sha256": "18605405ded2a39b87b8008b639a7a50417d282518aaa8ef0dc7b0b18b42926e",
+      "status": "refused_and_refreshed"
+    },
+    "player.interact:options": {
+      "operation": "player.interact:options",
+      "test": "tests/test_c1_legacy_paths.py::test_local_inspections_and_rules_are_bound_to_hero",
+      "capture_sha256": "467b268750a91f4b8889b0a8c66399bea1576362c4c4049f82b7ec293f016188",
+      "status": "refused_and_refreshed"
+    },
+    "player.interact:pickpocket": {
+      "operation": "player.interact:pickpocket",
+      "test": "tests/test_property_223.py::test_stolen_quantity_is_not_owned_or_giftable",
+      "capture_sha256": "4e8acca379625cdc59972a24559e9c87078b225d578a0ee4481fcfca528525a8",
+      "status": "refused_and_refreshed"
+    },
+    "player.interact:place": {
+      "operation": "player.interact:place",
+      "test": "tests/test_c12_interaction_offers.py::test_real_object_choices_follow_world_state_and_player_direction",
+      "capture_sha256": "6ad4bc1fb16890dc198470d3f28dea0a4a4e541ff0ddb35e04833329a0ca780a",
+      "status": "refused_and_refreshed"
+    },
+    "player.interact:pull": {
+      "operation": "player.interact:pull",
+      "test": "tests/test_c12_interaction_offers.py::test_real_object_choices_follow_world_state_and_player_direction",
+      "capture_sha256": "37754417565564a2c71c5283800e45e832a40f0cdf4f79a7fb7174ca41a361bd",
+      "status": "refused_and_refreshed"
+    },
+    "player.interact:push": {
+      "operation": "player.interact:push",
+      "test": "tests/test_c12_interaction_offers.py::test_real_object_choices_follow_world_state_and_player_direction",
+      "capture_sha256": "83fce09ec6331c5700a4413a39b2eb681cc120db6dabdc5c818dccb9d5769d5a",
+      "status": "refused_and_refreshed"
+    },
+    "player.interact:rent_lodging": {
+      "operation": "player.interact:rent_lodging",
+      "test": "tests/test_desktop_world_controls.py::test_desktop_inn",
+      "capture_sha256": "02d87c2dc011220bea016790ca8bbe85db8080041da693d0876e819845af067f",
+      "status": "refused_and_refreshed"
+    },
+    "player.interact:report_crime": {
+      "operation": "player.interact:report_crime",
+      "test": "tests/test_c12_interaction_offers.py::test_witness_report_unlocks_investigation_and_a_single_bounty",
+      "capture_sha256": "70b1cfce9f62121113cf16b90b1ab7e2509f1859779e9d98f4b94abf4804ad83",
+      "status": "refused_and_refreshed"
+    },
+    "player.interact:sneak": {
+      "operation": "player.interact:sneak",
+      "test": "tests/test_c12_interaction_offers.py::test_late_and_ambiguous_targets_and_transferable_goods",
+      "capture_sha256": "2af6fbb9ec47cac5a6c7f549cb27254209eb9f2d6625c73694cf0537ffa12cad",
+      "status": "refused_and_refreshed"
+    },
+    "player.interact:surrender_crime": {
+      "operation": "player.interact:surrender_crime",
+      "test": "tests/test_public_crime_reporting.py::test_public_surrender_persists_a_lawful_case_state_without_forging_penalty",
+      "capture_sha256": "c9a00b9149c4d2889526079c3791122f2a95550a6c3b237d301e33fe9d09f6b6",
+      "status": "refused_and_refreshed"
+    },
+    "player.justice.interact:attempt_conceal": {
+      "operation": "player.justice.interact:attempt_conceal",
+      "test": "tests/test_c12_case_outcomes.py::test_attempt_outcomes_are_visible_without_private_rolls",
+      "capture_sha256": "b982daa57f52728f656f8b6e2f404dc43cff535c6d2c8d77f4dea818a2d1d27e",
+      "status": "refused_and_refreshed"
+    },
+    "player.justice.interact:attempt_escape": {
+      "operation": "player.justice.interact:attempt_escape",
+      "test": "tests/test_c12_case_outcomes.py::test_attempt_outcomes_are_visible_without_private_rolls",
+      "capture_sha256": "7503d5ba37f2eb0a099289d931c00fca5fd4ee6490034b46c23089e441727a7a",
+      "status": "refused_and_refreshed"
+    },
+    "player.justice.interact:comply": {
+      "operation": "player.justice.interact:comply",
+      "test": "tests/test_public_registered_justice.py::test_registered_justice_public_contract_time_custody_replay_and_reopen",
+      "capture_sha256": "ab1a5cc51729d3218aea8db3d0ccb750b519ab5774a7828efa409ea88b2feaad",
+      "status": "refused_and_refreshed"
+    },
+    "player.justice.interact:negotiate": {
+      "operation": "player.justice.interact:negotiate",
+      "test": "tests/test_public_justice_settlement.py::test_public_surrender_negotiate_pay_release_and_reopen",
+      "capture_sha256": "e8f74cdbd9537d75d8af1575e08c88f9ce528fb3b3ebf3cda76c72e777aecaad",
+      "status": "refused_and_refreshed"
+    },
+    "player.justice.interact:options": {
+      "operation": "player.justice.interact:options",
+      "test": "tests/test_public_registered_justice.py::test_registered_justice_public_contract_time_custody_replay_and_reopen",
+      "capture_sha256": "8a963d2a268491397c42d43b241c41f88da4c80c274a9d81028577a5f8adc137",
+      "status": "refused_and_refreshed"
+    },
+    "player.justice.interact:status": {
+      "operation": "player.justice.interact:status",
+      "test": "tests/test_public_registered_justice.py::test_registered_justice_public_contract_time_custody_replay_and_reopen",
+      "capture_sha256": "fbd36bdc9e051b20cd091520156704f2b4b04a31293930ce8775128c01d092ef",
+      "status": "refused_and_refreshed"
+    },
+    "player.justice.interact:surrender": {
+      "operation": "player.justice.interact:surrender",
+      "test": "tests/test_public_registered_justice.py::test_registered_justice_public_contract_time_custody_replay_and_reopen",
+      "capture_sha256": "c0e54bd53cf96fdbf3303735cbc85b69ff0e43f7c5c73d256f8291cfef45d4c7",
+      "status": "refused_and_refreshed"
+    },
+    "player.knowledge.interact:contradict": {
+      "operation": "player.knowledge.interact:contradict",
+      "test": "tests/test_knowledge_222.py::test_lie_does_not_change_sender_or_world_and_correction_is_listener_scoped",
+      "capture_sha256": "128de33a3473ba2e1f5c968860a8303ab6dd7f17ca64bbf97341f2c75119393e",
+      "status": "refused_and_refreshed"
+    },
+    "player.knowledge.interact:journal": {
+      "operation": "player.knowledge.interact:journal",
+      "test": "tests/test_knowledge_222.py::test_discovered_fact_secret_and_rumor_stay_distinct",
+      "capture_sha256": "7b37b88a62c3618fdf4577459255e07b43c1cada476ffbd1cd540c90dd8e096c",
+      "status": "refused_and_refreshed"
+    },
+    "player.knowledge.interact:lie": {
+      "operation": "player.knowledge.interact:lie",
+      "test": "tests/test_knowledge_222.py::test_lie_does_not_change_sender_or_world_and_correction_is_listener_scoped",
+      "capture_sha256": "1ad6f3b5de125ab25d34c325e3f050597da5bcc5794fe1d4f76b122d50a857bd",
+      "status": "refused_and_refreshed"
+    },
+    "player.knowledge.interact:options": {
+      "operation": "player.knowledge.interact:options",
+      "test": "tests/test_player_knowledge.py::test_journal_and_options_are_actor_scoped_belief_views",
+      "capture_sha256": "a59f59e6b8c52c653444196dd7a007d330ca64ceb64b9858fe9aa022993f3c72",
+      "status": "refused_and_refreshed"
+    },
+    "player.knowledge.interact:share_secret": {
+      "operation": "player.knowledge.interact:share_secret",
+      "test": "tests/test_knowledge_222.py::test_discovered_fact_secret_and_rumor_stay_distinct",
+      "capture_sha256": "f46711c8c6f949f6cd4ee1b61c16f1df8df5b738be2496264e4af974588bd19e",
+      "status": "refused_and_refreshed"
+    },
+    "player.knowledge.interact:spread_rumor": {
+      "operation": "player.knowledge.interact:spread_rumor",
+      "test": "tests/test_knowledge_222.py::test_discovered_fact_secret_and_rumor_stay_distinct",
+      "capture_sha256": "1a6177bf53f3c8853ffe13654ac17893f01d2fd4100da1a90226dc296583f3ab",
+      "status": "refused_and_refreshed"
+    },
+    "player.knowledge.interact:tell": {
+      "operation": "player.knowledge.interact:tell",
+      "test": "tests/test_c2_late_choices.py::test_late_statement_and_recipient_with_bounded_bridge_response",
+      "capture_sha256": "09fefd0716f4ae51efd5d5efd035292fab051e450afea15ffb4b0851e825c3db",
+      "status": "refused_and_refreshed"
+    },
+    "player.organization_civic.interact:accept_dependency": {
+      "operation": "player.organization_civic.interact:accept_dependency",
+      "test": "tests/test_state_formation.py::test_public_state_dependency_and_rivalry_keep_real_governments_and_costs",
+      "capture_sha256": "af4efbe90bcbb18e7f766a03b14f8d607beff5cf6bd973a07d879c0d4fc0dd35",
+      "status": "refused_and_refreshed"
+    },
+    "player.organization_civic.interact:approve_project": {
+      "operation": "player.organization_civic.interact:approve_project",
+      "test": "tests/test_state_formation.py::test_postwar_reconstruction_after_autonomous_decline",
+      "capture_sha256": "56ecb80dcaaa40fed9cf1310744d1e2bdf47229b52b42060b362e9948e9a64dc",
+      "status": "refused_and_refreshed"
+    },
+    "player.organization_civic.interact:campaign": {
+      "operation": "player.organization_civic.interact:campaign",
+      "test": "tests/test_campaign_endorsements.py::test_campaign_requires_a_willing_local_signer",
+      "capture_sha256": "6f44a4b5f35038a0b50c19aed2609332af4ccb33fdaf6bad31c48a17bfc733fa",
+      "status": "refused_and_refreshed"
+    },
+    "player.organization_civic.interact:donate_item": {
+      "operation": "player.organization_civic.interact:donate_item",
+      "test": "tests/test_checklist_civic_cascades.py::test_public_association_donations_feed_autonomous_capacity_migration_and_development",
+      "capture_sha256": "c4c448fc804d5a6e79d876130599beb98596f40d69f42583ea4d02d52b02c066",
+      "status": "refused_and_refreshed"
+    },
+    "player.organization_civic.interact:donate_money": {
+      "operation": "player.organization_civic.interact:donate_money",
+      "test": "tests/test_checklist_civic_cascades.py::test_public_association_donations_feed_autonomous_capacity_migration_and_development",
+      "capture_sha256": "d27114358c0d2fa9266fb27a44d0b21a866dee96e407a3c39e133dd0a930d3b8",
+      "status": "refused_and_refreshed"
+    },
+    "player.organization_civic.interact:enact_law": {
+      "operation": "player.organization_civic.interact:enact_law",
+      "test": "tests/test_campaign_endorsements.py::test_campaign_requires_a_willing_local_signer",
+      "capture_sha256": "5b3633bbddada8498f1366d292b161638ab09ae6483fee7a7ff203627fdd4081",
+      "status": "refused_and_refreshed"
+    },
+    "player.organization_civic.interact:establish_state": {
+      "operation": "player.organization_civic.interact:establish_state",
+      "test": "tests/test_state_formation.py::test_public_state_dependency_and_rivalry_keep_real_governments_and_costs",
+      "capture_sha256": "d4073350ded4f55a9447c1a81a0ddd45d7250beb47761c0c0ae146d3610fc92c",
+      "status": "refused_and_refreshed"
+    },
+    "player.organization_civic.interact:negotiate": {
+      "operation": "player.organization_civic.interact:negotiate",
+      "test": "tests/test_civic_expansion.py::test_frontier_transfer",
+      "capture_sha256": "9846eb8681fd0a4ac1e8d5a2ddcffcc561992b3020f1b8c527b5cd8fbc8f1ebc",
+      "status": "refused_and_refreshed"
+    },
+    "player.organization_civic.interact:options": {
+      "operation": "player.organization_civic.interact:options",
+      "test": "tests/test_state_formation.py::test_public_state_dependency_and_rivalry_keep_real_governments_and_costs",
+      "capture_sha256": "b2d6cb6d8a44940f4a2e744af3bcfcd3fc64a7c80b5c426d3f0d6c3cbfc48090",
+      "status": "refused_and_refreshed"
+    },
+    "player.organization_civic.interact:petition": {
+      "operation": "player.organization_civic.interact:petition",
+      "test": "tests/test_campaign_endorsements.py::test_campaign_requires_a_willing_local_signer",
+      "capture_sha256": "81dc84e14722cb42f39c4b2f08689e707558e536008b6df623ecc197a36e505c",
+      "status": "refused_and_refreshed"
+    },
+    "player.organization_civic.interact:recognize_rivalry": {
+      "operation": "player.organization_civic.interact:recognize_rivalry",
+      "test": "tests/test_state_formation.py::test_public_state_dependency_and_rivalry_keep_real_governments_and_costs",
+      "capture_sha256": "d123373df791393cc29cf59c52718269d5fd15cf47ae3cc12581c3198fb05420",
+      "status": "refused_and_refreshed"
+    },
+    "player.organization_office.interact:options": {
+      "operation": "player.organization_office.interact:options",
+      "test": "tests/test_state_formation.py::test_public_state_dependency_and_rivalry_keep_real_governments_and_costs",
+      "capture_sha256": "13eaa7443f0a00ea672b565f043a1567e2fdce028854e302ca2dc42272ac683e",
+      "status": "refused_and_refreshed"
+    },
+    "player.organization_office.interact:respond": {
+      "operation": "player.organization_office.interact:respond",
+      "test": "tests/test_state_formation.py::test_public_state_dependency_and_rivalry_keep_real_governments_and_costs",
+      "capture_sha256": "a450d0f5dc42b83052c5c26d78f3ebfcb8a04159492c3d7d5a0a9a0b87c212e2",
+      "status": "refused_and_refreshed"
+    },
+    "player.organization_warfare.interact:issue_order": {
+      "operation": "player.organization_warfare.interact:issue_order",
+      "test": "tests/test_major_warfare_connection.py::test_generated_policy_public_sovereign_command_mobilizes_real_resources",
+      "capture_sha256": "41b209e3add010bd64b58664c47061a4baf25a4ef2ffc7042b3e3479bb5d5ce7",
+      "status": "refused_and_refreshed"
+    },
+    "player.organization_warfare.interact:options": {
+      "operation": "player.organization_warfare.interact:options",
+      "test": "tests/test_c12_group_operations.py::test_releasing_command_restores_autonomous_policy_without_an_order",
+      "capture_sha256": "e768868c05097b7d2948008d987d529bacf574b29d658e877354dd0f3b11e2cd",
+      "status": "refused_and_refreshed"
+    },
+    "player.organization_warfare.interact:release_command": {
+      "operation": "player.organization_warfare.interact:release_command",
+      "test": "tests/test_c12_group_operations.py::test_releasing_command_restores_autonomous_policy_without_an_order",
+      "capture_sha256": "af909ad2ba809fb98d9c7907a7ffaa0d556fb67344c560d4f6f68035c94b17a5",
+      "status": "refused_and_refreshed"
+    },
+    "player.organization_warfare.interact:take_command": {
+      "operation": "player.organization_warfare.interact:take_command",
+      "test": "tests/test_major_warfare_connection.py::test_generated_policy_public_sovereign_command_mobilizes_real_resources",
+      "capture_sha256": "261d18b77c54b99aece63e94f18750604e456533cab7ab82ab0219176e2982ef",
+      "status": "refused_and_refreshed"
+    },
+    "player.organizations.interact:assign_role": {
+      "operation": "player.organizations.interact:assign_role",
+      "test": "tests/test_checklist_civic_cascades.py::test_public_association_donations_feed_autonomous_capacity_migration_and_development",
+      "capture_sha256": "a18c88e3f02b44bb100671402611e5285b34041b4304fa379ee532bc1264d432",
+      "status": "refused_and_refreshed"
+    },
+    "player.organizations.interact:contribute_item": {
+      "operation": "player.organizations.interact:contribute_item",
+      "test": "tests/test_checklist_civic_cascades.py::test_public_association_donations_feed_autonomous_capacity_migration_and_development",
+      "capture_sha256": "5cd1943868eb92052e56685826bd6cea7f90d5e35acb09d458d5587ab362c281",
+      "status": "refused_and_refreshed"
+    },
+    "player.organizations.interact:contribute_labor": {
+      "operation": "player.organizations.interact:contribute_labor",
+      "test": "tests/test_c12_group_operations.py::test_member_labor_and_grants_balance_after_reopening",
+      "capture_sha256": "f6a3852a978ffaa4cf8869fc7110fe40db32ae092a1ec236b336a3b982882324",
+      "status": "refused_and_refreshed"
+    },
+    "player.organizations.interact:contribute_money": {
+      "operation": "player.organizations.interact:contribute_money",
+      "test": "tests/test_checklist_civic_cascades.py::test_public_association_donations_feed_autonomous_capacity_migration_and_development",
+      "capture_sha256": "0c8e23b6988e95f4b629782ad264ccdbf3da54a8cc9d8fdb8c366345e087d5d7",
+      "status": "refused_and_refreshed"
+    },
+    "player.organizations.interact:create_role": {
+      "operation": "player.organizations.interact:create_role",
+      "test": "tests/test_checklist_civic_cascades.py::test_public_association_donations_feed_autonomous_capacity_migration_and_development",
+      "capture_sha256": "02b3236f258dbcb6786b7abf067f752b5312a9746976217c89fb1c0403c0949e",
+      "status": "refused_and_refreshed"
+    },
+    "player.organizations.interact:delegate_objective": {
+      "operation": "player.organizations.interact:delegate_objective",
+      "test": "tests/test_player_collective_goals.py::test_public_collective_goal_publishes_real_funded_mission",
+      "capture_sha256": "80afc5ff3de958f3670f9f5dca1bd7886802c33b8e0ebf5e63d9b40dab6ff22c",
+      "status": "refused_and_refreshed"
+    },
+    "player.organizations.interact:disband": {
+      "operation": "player.organizations.interact:disband",
+      "test": "tests/test_player_organizations.py::test_public_join_leave_form_and_disband_are_actor_bound_and_persist",
+      "capture_sha256": "2ec88e8ea5874bd795811ecb3540fb3a136330bf39a04523a581f35722d280b8",
+      "status": "refused_and_refreshed"
+    },
+    "player.organizations.interact:form": {
+      "operation": "player.organizations.interact:form",
+      "test": "tests/test_checklist_civic_cascades.py::test_public_association_donations_feed_autonomous_capacity_migration_and_development",
+      "capture_sha256": "21860d6cd01d243b6e0c8557017361b7293a2282fcee31d96a8da3f9ef193825",
+      "status": "refused_and_refreshed"
+    },
+    "player.organizations.interact:grant_item": {
+      "operation": "player.organizations.interact:grant_item",
+      "test": "tests/test_c12_group_operations.py::test_member_labor_and_grants_balance_after_reopening",
+      "capture_sha256": "1c43d8fe8ee272a412c5a71a29a85c1f9a72b062f6f87fba24f633cbdff72798",
+      "status": "refused_and_refreshed"
+    },
+    "player.organizations.interact:grant_money": {
+      "operation": "player.organizations.interact:grant_money",
+      "test": "tests/test_c12_group_operations.py::test_member_labor_and_grants_balance_after_reopening",
+      "capture_sha256": "21dda0588791ffbf2cd2c626acaec94fa4de8568e9fcdcf37f88737d5e72f84e",
+      "status": "refused_and_refreshed"
+    },
+    "player.organizations.interact:hold_ceremony": {
+      "operation": "player.organizations.interact:hold_ceremony",
+      "test": "tests/test_gatherings_223.py::test_gatherings_public_costs_participation_memory_replay_and_reopen",
+      "capture_sha256": "39cdd1474aa9e3785dca7f91ca681eec650b06ceb5a0c0cd11e5d499eaa4f19a",
+      "status": "refused_and_refreshed"
+    },
+    "player.organizations.interact:hold_festival": {
+      "operation": "player.organizations.interact:hold_festival",
+      "test": "tests/test_gatherings_223.py::test_gatherings_public_costs_participation_memory_replay_and_reopen",
+      "capture_sha256": "f06ff2a5c754456f18f10b4435eb45ec2b1f53eb02940f4cc5ec51bbaa9011e5",
+      "status": "refused_and_refreshed"
+    },
+    "player.organizations.interact:hold_meeting": {
+      "operation": "player.organizations.interact:hold_meeting",
+      "test": "tests/test_gatherings_223.py::test_gatherings_public_costs_participation_memory_replay_and_reopen",
+      "capture_sha256": "dfb758233899a43353d0fd2be0336a2e9ecef2723c7d1db033fd668bc401a5bf",
+      "status": "refused_and_refreshed"
+    },
+    "player.organizations.interact:hold_performance": {
+      "operation": "player.organizations.interact:hold_performance",
+      "test": "tests/test_gatherings_223.py::test_gatherings_public_costs_participation_memory_replay_and_reopen",
+      "capture_sha256": "5620b964e73d6d81d591a1f2fdd4a5a9403b481cbb90e00b2c21a3635cd4933b",
+      "status": "refused_and_refreshed"
+    },
+    "player.organizations.interact:invite": {
+      "operation": "player.organizations.interact:invite",
+      "test": "tests/test_checklist_civic_cascades.py::test_public_association_donations_feed_autonomous_capacity_migration_and_development",
+      "capture_sha256": "cc2747b786291771d93571aceef8a6050be41d0582b14f796575e47ef0bc4b76",
+      "status": "refused_and_refreshed"
+    },
+    "player.organizations.interact:join": {
+      "operation": "player.organizations.interact:join",
+      "test": "tests/test_player_organizations.py::test_public_join_leave_form_and_disband_are_actor_bound_and_persist",
+      "capture_sha256": "9b944d91a2b9dd9d1a8b74f73bb20353941b4f814ec5359f7c15cda9e2e905c3",
+      "status": "refused_and_refreshed"
+    },
+    "player.organizations.interact:leave": {
+      "operation": "player.organizations.interact:leave",
+      "test": "tests/test_player_organizations.py::test_public_join_leave_form_and_disband_are_actor_bound_and_persist",
+      "capture_sha256": "d387916de16b6589615107a1db6e60783010d25ab04a2af2b5d1316b5e97c481",
+      "status": "refused_and_refreshed"
+    },
+    "player.organizations.interact:members": {
+      "operation": "player.organizations.interact:members",
+      "test": "tests/test_c12_public_reads.py::test_members_use_the_discovered_association",
+      "capture_sha256": "ffa2f0fcd96173863dbdc8d9759f60892fe87f387a0b8f466f2a58d985b21e96",
+      "status": "refused_and_refreshed"
+    },
+    "player.organizations.interact:objective_options": {
+      "operation": "player.organizations.interact:objective_options",
+      "test": "tests/test_player_collective_goals.py::test_public_collective_goal_publishes_real_funded_mission",
+      "capture_sha256": "e5117b728fd5a4087f76dd801b6189940417e861e9eba87bc3e624b988bbf17f",
+      "status": "refused_and_refreshed"
+    },
+    "player.organizations.interact:objective_status": {
+      "operation": "player.organizations.interact:objective_status",
+      "test": "tests/test_player_collective_goals.py::test_public_collective_goal_publishes_real_funded_mission",
+      "capture_sha256": "64007b104e89477581c9b7c3b0cfbe3a1e95ccd6846038778becbda7bd63309c",
+      "status": "refused_and_refreshed"
+    },
+    "player.organizations.interact:options": {
+      "operation": "player.organizations.interact:options",
+      "test": "tests/test_gatherings_223.py::test_gatherings_public_costs_participation_memory_replay_and_reopen",
+      "capture_sha256": "497769317c02a2a390b059217f717a947edbaae6be889f0af0f412070ca0475b",
+      "status": "refused_and_refreshed"
+    },
+    "player.organizations.interact:resource_status": {
+      "operation": "player.organizations.interact:resource_status",
+      "test": "tests/test_checklist_civic_cascades.py::test_public_association_donations_feed_autonomous_capacity_migration_and_development",
+      "capture_sha256": "e05a12f813d4afe2d0de93929ac9409aeb577e52fb58424cd9874ad815c200cd",
+      "status": "refused_and_refreshed"
+    },
+    "player.organizations.interact:set_resource_policy": {
+      "operation": "player.organizations.interact:set_resource_policy",
+      "test": "tests/test_checklist_civic_cascades.py::test_public_association_donations_feed_autonomous_capacity_migration_and_development",
+      "capture_sha256": "454e211b500f8b21cb3dcda398414c328a36554cc2e37be85b8e9e23c309d555",
+      "status": "refused_and_refreshed"
+    },
+    "player.organizations.interact:set_rules": {
+      "operation": "player.organizations.interact:set_rules",
+      "test": "tests/test_player_organizations.py::test_public_role_rules_and_step_down_preserve_members_and_authority",
+      "capture_sha256": "5a59da6284d65f2ca1a2313a87d795fdc31472844ba522118af1c05114dbdd93",
+      "status": "refused_and_refreshed"
+    },
+    "player.organizations.interact:step_down": {
+      "operation": "player.organizations.interact:step_down",
+      "test": "tests/test_player_organizations.py::test_public_role_rules_and_step_down_preserve_members_and_authority",
+      "capture_sha256": "8b4f6c0810b1b2b9500af227c07e6884875d103511583ebde9bf7d76c190e843",
+      "status": "refused_and_refreshed"
+    },
+    "player.organizations.interact:supply_pause": {
+      "operation": "player.organizations.interact:supply_pause",
+      "test": "tests/test_player_organization_supply_controls.py::test_public_status_pause_resume_drives_real_remote_procurement_and_delivery",
+      "capture_sha256": "2ae030a254f8527861dc7452695708f3a3fb769f7bdf17c16d1d957549254c89",
+      "status": "refused_and_refreshed"
+    },
+    "player.organizations.interact:supply_resume": {
+      "operation": "player.organizations.interact:supply_resume",
+      "test": "tests/test_player_organization_supply_controls.py::test_public_status_pause_resume_drives_real_remote_procurement_and_delivery",
+      "capture_sha256": "49d7cb74766b20aba286afa446e4afd42df2cb112147e1fe1f486782358f4170",
+      "status": "refused_and_refreshed"
+    },
+    "player.organizations.interact:supply_status": {
+      "operation": "player.organizations.interact:supply_status",
+      "test": "tests/test_player_organization_supply_controls.py::test_public_status_pause_resume_drives_real_remote_procurement_and_delivery",
+      "capture_sha256": "271caadc337e1cf43464bf077672e4e78e7799095bc1ffd5821efac316e9a8d0",
+      "status": "refused_and_refreshed"
+    },
+    "player.organizations.interact:withdraw_objective": {
+      "operation": "player.organizations.interact:withdraw_objective",
+      "test": "tests/test_player_collective_goals.py::test_public_collective_goal_publishes_real_funded_mission",
+      "capture_sha256": "0261d2859d8b33b9527ebba50e37f67e0bd299c70dfa434d0deaacdebf6753e9",
+      "status": "refused_and_refreshed"
+    },
+    "player.possessions.interact:dispatch": {
+      "operation": "player.possessions.interact:dispatch",
+      "test": "tests/test_player_shipping.py::test_shipping_loss_is_terminal_idempotent_and_does_not_create_title",
+      "capture_sha256": "8ead97ee5b0cf459eaa0981b26b027e57471279d40f3163c29b3c62cf8e77c28",
+      "status": "refused_and_refreshed"
+    },
+    "player.possessions.interact:gift": {
+      "operation": "player.possessions.interact:gift",
+      "test": "tests/test_property_223.py::test_stolen_quantity_is_not_owned_or_giftable",
+      "capture_sha256": "6ba6c9f8e2da7e7c7ff48906efb5dace20f7b61d4729cc5db611fda07fc4d2f0",
+      "status": "refused_and_refreshed"
+    },
+    "player.possessions.interact:lend": {
+      "operation": "player.possessions.interact:lend",
+      "test": "tests/test_property_223.py::test_lending_partial_recovery_conserves_title_and_stock",
+      "capture_sha256": "cae9c049dfa360f8055a3817830662959a94feb718859737369d82063f793572",
+      "status": "refused_and_refreshed"
+    },
+    "player.possessions.interact:mark": {
+      "operation": "player.possessions.interact:mark",
+      "test": "tests/test_property_223.py::test_shared_retrieval_keeps_remaining_title",
+      "capture_sha256": "8b43add597a7fd8065c68ef8daaf969ac07e01f7bfb51e9713a65cd79643bce5",
+      "status": "refused_and_refreshed"
+    },
+    "player.possessions.interact:options": {
+      "operation": "player.possessions.interact:options",
+      "test": "tests/test_property_223.py::test_shared_retrieval_keeps_remaining_title",
+      "capture_sha256": "d2f11e8ee296374106a8b3c45e135f4422ec6787c9511103496dda5fd19f55d3",
+      "status": "refused_and_refreshed"
+    },
+    "player.possessions.interact:reclaim": {
+      "operation": "player.possessions.interact:reclaim",
+      "test": "tests/test_property_223.py::test_lending_partial_recovery_conserves_title_and_stock",
+      "capture_sha256": "698bc4165fc0b522b66bc87f100d91054b3c149782f693de711a34ceaba97b25",
+      "status": "refused_and_refreshed"
+    },
+    "player.possessions.interact:rent": {
+      "operation": "player.possessions.interact:rent",
+      "test": "tests/test_c2_action_guidance.py::test_storage_offer_and_approved_receipt_separate_access_from_action_time",
+      "capture_sha256": "af0174c12e6e0262b6e88f2e46b7a7db04a0c7ab72a93fecfd712dd5288b67d8",
+      "status": "refused_and_refreshed"
+    },
+    "player.possessions.interact:restitute": {
+      "operation": "player.possessions.interact:restitute",
+      "test": "tests/test_property_223.py::test_stolen_quantity_is_not_owned_or_giftable",
+      "capture_sha256": "99f9d84bd6bdc5b85cc12a6162cbca72baf5e5cba7e04b7498b010a299e57074",
+      "status": "refused_and_refreshed"
+    },
+    "player.possessions.interact:retrieve": {
+      "operation": "player.possessions.interact:retrieve",
+      "test": "tests/test_property_223.py::test_shared_retrieval_keeps_remaining_title",
+      "capture_sha256": "a7a9a526ec3f274eaa6830576be4f2973e5316f4e1e18427ca898bd3142aadf8",
+      "status": "refused_and_refreshed"
+    },
+    "player.possessions.interact:shipment_status": {
+      "operation": "player.possessions.interact:shipment_status",
+      "test": "tests/test_player_shipping.py::test_shipping_loss_is_terminal_idempotent_and_does_not_create_title",
+      "capture_sha256": "9bd7c1d0bda9646d22edab4701033e5f7019d5a81b813c9187dd3b9099aaa046",
+      "status": "refused_and_refreshed"
+    },
+    "player.possessions.interact:status": {
+      "operation": "player.possessions.interact:status",
+      "test": "tests/test_property_223.py::test_stolen_quantity_is_not_owned_or_giftable",
+      "capture_sha256": "45f8a2c04a8ef36e45c0ac0f60993f11e7079dc7209e8e557ef412ba38d439e9",
+      "status": "refused_and_refreshed"
+    },
+    "player.possessions.interact:store": {
+      "operation": "player.possessions.interact:store",
+      "test": "tests/test_property_223.py::test_shared_retrieval_keeps_remaining_title",
+      "capture_sha256": "56131033c102482824d68f33473058b8442bee940727ca326422b20f1e5f9d96",
+      "status": "refused_and_refreshed"
+    },
+    "player.social.interact:accept_dependent": {
+      "operation": "player.social.interact:accept_dependent",
+      "test": "tests/test_households_223.py::test_consent_age_family_support_and_separation",
+      "capture_sha256": "6e3e5f41ccec5692323a18dbabdae68eea4f3b12c17d4c360613a50577a351ed",
+      "status": "refused_and_refreshed"
+    },
+    "player.social.interact:attempt": {
+      "operation": "player.social.interact:attempt",
+      "test": "tests/test_social_lifecycle.py::test_deception_reassurance_and_apology_change_directed_metrics",
+      "capture_sha256": "c99fea628d892c365b32f9bc7276c8d6e42ca61ecaba15790820117344606379",
+      "status": "refused_and_refreshed"
+    },
+    "player.social.interact:continue_successor": {
+      "operation": "player.social.interact:continue_successor",
+      "test": "tests/test_households_223.py::test_desktop_death_continues_as_heir_and_refreshes_identity",
+      "capture_sha256": "e18aa1db5dd6c159aaeae3b869c2d6097b52842e7dd9042888379a5bf747139e",
+      "status": "refused_and_refreshed"
+    },
+    "player.social.interact:court": {
+      "operation": "player.social.interact:court",
+      "test": "tests/test_households_223.py::test_consent_age_family_support_and_separation",
+      "capture_sha256": "3e877072a2b0bf267819f276585824fe2ce1475ba0af13c2cb3d804eb0bd4f87",
+      "status": "refused_and_refreshed"
+    },
+    "player.social.interact:form_household": {
+      "operation": "player.social.interact:form_household",
+      "test": "tests/test_households_223.py::test_consent_age_family_support_and_separation",
+      "capture_sha256": "a378263b568be31ce7a0ed8d8c5099f75e4dc6a6f0816446c21a4ae110281af9",
+      "status": "refused_and_refreshed"
+    },
+    "player.social.interact:marry": {
+      "operation": "player.social.interact:marry",
+      "test": "tests/test_households_223.py::test_consent_age_family_support_and_separation",
+      "capture_sha256": "fa6f0297d0e7201f5e6f7f14d00493816d8dce9a7a811810e1e93650fd6af3f2",
+      "status": "refused_and_refreshed"
+    },
+    "player.social.interact:options": {
+      "operation": "player.social.interact:options",
+      "test": "tests/test_households_223.py::test_consent_age_family_support_and_separation",
+      "capture_sha256": "2d43716fe29fb1f77403e5e857b98123d007f7d38046148320632bce27866e4c",
+      "status": "refused_and_refreshed"
+    },
+    "player.social.interact:retire": {
+      "operation": "player.social.interact:retire",
+      "test": "tests/test_households_223.py::test_succession_settles_obligations_and_excludes_disputed_stock",
+      "capture_sha256": "a52ffce4f1998a5fdc16d9dd9785862bfbd1e2be7557ec1135c74e364badab7c",
+      "status": "refused_and_refreshed"
+    },
+    "player.social.interact:separate": {
+      "operation": "player.social.interact:separate",
+      "test": "tests/test_households_223.py::test_consent_age_family_support_and_separation",
+      "capture_sha256": "22a69684757d263e76b877e126e9b6e76c9260d0583b57af0befa467cd42e4f1",
+      "status": "refused_and_refreshed"
+    },
+    "player.social.interact:support_dependent": {
+      "operation": "player.social.interact:support_dependent",
+      "test": "tests/test_households_223.py::test_consent_age_family_support_and_separation",
+      "capture_sha256": "8c3574b1ba84fa11e3ed7342efd09226544a5b295da711303708971996ed953e",
+      "status": "refused_and_refreshed"
+    },
+    "player.survival.interact:consume": {
+      "operation": "player.survival.interact:consume",
+      "test": "tests/test_c2_late_choices.py::test_late_owned_good_usable_but_private_inventory_absent",
+      "capture_sha256": "85feab6ef3a3e1ada7b94e167b8d4a11e0d161e4244d9369e02c90a6d9b02793",
+      "status": "refused_and_refreshed"
+    },
+    "player.survival.interact:status": {
+      "operation": "player.survival.interact:status",
+      "test": "tests/test_c12_public_reads.py::test_character_options_status_and_local_discovery",
+      "capture_sha256": "32337699ab984f934c786f2eb707f9a3784859ff7be16d81432eb03693f5526e",
+      "status": "refused_and_refreshed"
+    },
+    "player.wilderness.interact:approach_wildlife": {
+      "operation": "player.wilderness.interact:approach_wildlife",
+      "test": "tests/test_wildlife_encounter.py::test_authorized_approach_runs_one_hostile_wildlife_reaction",
+      "capture_sha256": "3427f5f03dc296bfca5770de796be4a77f5e35540447087956c75829d4eeb856",
+      "status": "refused_and_refreshed"
+    },
+    "player.wilderness.interact:breed_animals": {
+      "operation": "player.wilderness.interact:breed_animals",
+      "test": "tests/test_animal_husbandry.py::test_domestic_husbandry_uses_finite_feed_space_and_products",
+      "capture_sha256": "bb24cd103a96cf7da71bf9045dc95da7cecce99ffba206bc126977ff074940b8",
+      "status": "refused_and_refreshed"
+    },
+    "player.wilderness.interact:collect_animal_product": {
+      "operation": "player.wilderness.interact:collect_animal_product",
+      "test": "tests/test_animal_husbandry.py::test_domestic_husbandry_uses_finite_feed_space_and_products",
+      "capture_sha256": "9bf269772df7c9b2425c03c0b562b1b6eacc660583901cb28410d62c6e6dafa5",
+      "status": "refused_and_refreshed"
+    },
+    "player.wilderness.interact:damage_habitat": {
+      "operation": "player.wilderness.interact:damage_habitat",
+      "test": "tests/test_wildlife_behavior.py::test_habitat_damage_stops_regrowth_and_protection_restores_it",
+      "capture_sha256": "a6590784e207672c11b5066b81bc43a1be3a31abba6978e3bb29eac9412a87be",
+      "status": "refused_and_refreshed"
+    },
+    "player.wilderness.interact:feed_animal": {
+      "operation": "player.wilderness.interact:feed_animal",
+      "test": "tests/test_animal_husbandry.py::test_domestic_husbandry_uses_finite_feed_space_and_products",
+      "capture_sha256": "9a4f3750a4e1a611d5f706cca9a94513b6a343251cbaa3240b258db1efc1b173",
+      "status": "refused_and_refreshed"
+    },
+    "player.wilderness.interact:fish": {
+      "operation": "player.wilderness.interact:fish",
+      "test": "tests/test_c12_outdoor_operations.py::test_public_wilderness_receipt_keeps_one_hour_and_one_transfer_after_reopen",
+      "capture_sha256": "6dc5acbec2c5c0d453bae401bc6bcb4470ea7f2c6ded29875f88e25abfabc6b7",
+      "status": "refused_and_refreshed"
+    },
+    "player.wilderness.interact:forage": {
+      "operation": "player.wilderness.interact:forage",
+      "test": "tests/test_c1_engine_safety.py::test_lone_patch_has_one_winner_and_stable_failure_after_reopen",
+      "capture_sha256": "cae22f43598f4282183421394954fa6cd06f669215c892535b9067ca795087c1",
+      "status": "refused_and_refreshed"
+    },
+    "player.wilderness.interact:harvest": {
+      "operation": "player.wilderness.interact:harvest",
+      "test": "tests/test_player_wilderness.py::test_public_harvest_requires_authorized_tool_and_labor_then_persists",
+      "capture_sha256": "829908499043d1407528b83f1b09ca317c22b1d34386a18655cd907154b180eb",
+      "status": "refused_and_refreshed"
+    },
+    "player.wilderness.interact:house_animal": {
+      "operation": "player.wilderness.interact:house_animal",
+      "test": "tests/test_animal_husbandry.py::test_domestic_husbandry_uses_finite_feed_space_and_products",
+      "capture_sha256": "63e8a9761e2bb1569da8fbcd40e1cb8d0fb53b4ed990a0428bcf8f48dd24a3a5",
+      "status": "refused_and_refreshed"
+    },
+    "player.wilderness.interact:hunt": {
+      "operation": "player.wilderness.interact:hunt",
+      "test": "tests/test_c12_outdoor_operations.py::test_public_wilderness_receipt_keeps_one_hour_and_one_transfer_after_reopen",
+      "capture_sha256": "fc2f4dc6b033ffd0e457bd95ae4ffac4eceb32f59d5b403057a335b6b99c1e9b",
+      "status": "refused_and_refreshed"
+    },
+    "player.wilderness.interact:maintain_pasture": {
+      "operation": "player.wilderness.interact:maintain_pasture",
+      "test": "tests/test_animal_husbandry.py::test_domestic_husbandry_uses_finite_feed_space_and_products",
+      "capture_sha256": "8cb7ab75b9b2a629c12a3206c0f0f4bd57efb6f975a33e0bb8eb858c859d0f4b",
+      "status": "refused_and_refreshed"
+    },
+    "player.wilderness.interact:observe": {
+      "operation": "player.wilderness.interact:observe",
+      "test": "tests/test_c12_outdoor_operations.py::test_public_wilderness_receipt_keeps_one_hour_and_one_transfer_after_reopen",
+      "capture_sha256": "64327243080081708842e2b008ac69c3698758ae7b910cb6961d5d34518815b7",
+      "status": "refused_and_refreshed"
+    },
+    "player.wilderness.interact:observe_wildlife": {
+      "operation": "player.wilderness.interact:observe_wildlife",
+      "test": "tests/test_animal_husbandry.py::test_domestic_husbandry_uses_finite_feed_space_and_products",
+      "capture_sha256": "1fcdda891d5557728738cb89140029bf0e3ab1a742353eff8370bc337b47d6e5",
+      "status": "refused_and_refreshed"
+    },
+    "player.wilderness.interact:options": {
+      "operation": "player.wilderness.interact:options",
+      "test": "tests/test_animal_husbandry.py::test_domestic_husbandry_uses_finite_feed_space_and_products",
+      "capture_sha256": "a5ee6bbf331e9348edea2726bf1f0dee559213a2104be6d4c6602e327ce5ff7b",
+      "status": "refused_and_refreshed"
+    },
+    "player.wilderness.interact:protect_habitat": {
+      "operation": "player.wilderness.interact:protect_habitat",
+      "test": "tests/test_wildlife_behavior.py::test_habitat_damage_stops_regrowth_and_protection_restores_it",
+      "capture_sha256": "8fec91ae1044e6af9ebc5edd225ff07881fc5748caa855e40ac685809e9ce3ff",
+      "status": "refused_and_refreshed"
+    },
+    "player.wilderness.interact:tame_animal": {
+      "operation": "player.wilderness.interact:tame_animal",
+      "test": "tests/test_animal_husbandry.py::test_domestic_husbandry_uses_finite_feed_space_and_products",
+      "capture_sha256": "965acd18457b90b387827c8ca17127564a5dd1fa7e3015580e4fba3be08bed3e",
+      "status": "refused_and_refreshed"
+    },
+    "player.wilderness.interact:train_animal": {
+      "operation": "player.wilderness.interact:train_animal",
+      "test": "tests/test_animal_husbandry.py::test_domestic_husbandry_uses_finite_feed_space_and_products",
+      "capture_sha256": "7b6d70d6f0caaa9aae8b780219f0f2761138a6a4b90f7b7c4cbd62c9f4cafc5c",
+      "status": "refused_and_refreshed"
+    },
+    "player.wilderness.interact:trap": {
+      "operation": "player.wilderness.interact:trap",
+      "test": "tests/test_c12_outdoor_operations.py::test_public_wilderness_receipt_keeps_one_hour_and_one_transfer_after_reopen",
+      "capture_sha256": "7bc57fed3651e8978fd61360fb5c056d116b6f27606ed5f83e0937898fdcf49f",
+      "status": "refused_and_refreshed"
+    },
+    "population.inspect": {
+      "operation": "population.inspect",
+      "test": "tests/test_c1_legacy_paths.py::test_local_population_environment_market_and_private_market",
+      "capture_sha256": "fbe1fc4a3b23c239d0d9bcf4ddba13f25636327aaf2adf267598d7176aefea3b",
+      "status": "refused_and_refreshed"
+    },
+    "rules.check:ability": {
+      "operation": "rules.check:ability",
+      "test": "tests/test_c1_legacy_paths.py::test_cue_dialogue_and_server_owned_roll",
+      "capture_sha256": "fc6bc032c246538e22f3c3b486ea56e2068d14c99745085a1fe4bf71126b5280",
+      "status": "refused_and_refreshed"
+    },
+    "rules.check:pbem_fpc (skill or ability)": {
+      "operation": "rules.check:pbem_fpc (skill or ability)",
+      "test": "tests/test_c12_rules_operations.py::test_skill_and_fpc_derive_modifier_and_difficulty_on_the_public_turn",
+      "capture_sha256": "8bf955145896d741ea308deb555fadebd3b9f13ac38272dc46ee3948aecedd68",
+      "status": "refused_and_refreshed"
+    },
+    "rules.check:skill": {
+      "operation": "rules.check:skill",
+      "test": "tests/test_c12_rules_operations.py::test_skill_and_fpc_derive_modifier_and_difficulty_on_the_public_turn",
+      "capture_sha256": "7b2f683939a20383bba3faba83ab15b061de5ee266aca05a9a3cffd9a5364d30",
+      "status": "refused_and_refreshed"
+    },
+    "rules.generic:death_save": {
+      "operation": "rules.generic:death_save",
+      "test": "tests/test_c12_rules_operations.py::test_death_save_roll_persists_for_the_bound_character",
+      "capture_sha256": "ba45cb0b7e610d6d062ca1d84cf74f3198dbcaafb0f3f1d45079df3281bff156",
+      "status": "refused_and_refreshed"
+    },
+    "rules.generic:get_actor_rules": {
+      "operation": "rules.generic:get_actor_rules",
+      "test": "tests/test_c1_legacy_paths.py::test_local_inspections_and_rules_are_bound_to_hero",
+      "capture_sha256": "a78ebf6ed83671b35eb58cb4710d981e64b9c4c8363fda07caa659349321bae4",
+      "status": "refused_and_refreshed"
+    },
+    "rules.generic:list_effects": {
+      "operation": "rules.generic:list_effects",
+      "test": "tests/test_player_powers_223.py::test_investigate_counter_and_resist",
+      "capture_sha256": "3fe8e3537be575dba689bad6d46ca80a2fff110a9f70b7799f670b72ebee30c0",
+      "status": "refused_and_refreshed"
+    },
+    "rules.generic:move": {
+      "operation": "rules.generic:move",
+      "test": "tests/test_c12_rules_operations.py::test_tactical_move_spends_the_controlled_actors_saved_movement_once",
+      "capture_sha256": "1e75bca89747847cffba0e49136b268bb3f5eadd8fa8d70b2871453cd2f2972b",
+      "status": "refused_and_refreshed"
+    },
+    "rules.generic:resolve_activity": {
+      "operation": "rules.generic:resolve_activity",
+      "test": "tests/test_setting_rules_setup_integration.py::test_generated_level_one_rules_teaching_and_earned_advancement",
+      "capture_sha256": "93c357746cd2f7fc134fe6df3a9c22b8b11d2acd2a6a86728ce9cdec19c4a606",
+      "status": "refused_and_refreshed"
+    },
+    "rules.generic:rest / long": {
+      "operation": "rules.generic:rest / long",
+      "test": "tests/test_c2_rest_choices.py::test_rest_selects_the_same_offer_by_menu_text_and_bridge_and_recovers_once",
+      "capture_sha256": "b82c7f67456f46f9e49f95c7aa726b37bdad4cbf0108c452b3581b26fccf2d60",
+      "status": "refused_and_refreshed"
+    },
+    "rules.generic:rest / short": {
+      "operation": "rules.generic:rest / short",
+      "test": "tests/test_c2_rest_choices.py::test_rest_selects_the_same_offer_by_menu_text_and_bridge_and_recovers_once",
+      "capture_sha256": "ac4b1a1d4534534d05d238a0cda6e9151ad7cb64794289fd48dca62436d64bde",
+      "status": "refused_and_refreshed"
+    },
+    "space.route:map": {
+      "operation": "space.route:map",
+      "test": "tests/test_c12_rules_operations.py::test_map_route_is_read_only_and_cannot_include_a_hidden_map",
+      "capture_sha256": "e9923adb1e83ad9f04d69490d35f3f3a5a878d55da8df09c1482a37631705afd",
+      "status": "refused_and_refreshed"
+    },
+    "space.route:travel": {
+      "operation": "space.route:travel",
+      "test": "tests/test_travel_settlement.py::test_public_map_leg_preview_and_committed_arrival",
+      "capture_sha256": "7c7d500a3301ae52c0eb40d0e32be1d9f287910eea43f8560f8008624561f2c0",
+      "status": "refused_and_refreshed"
+    },
+    "visual.cue:battle_start": {
+      "operation": "visual.cue:battle_start",
+      "test": "tests/test_c12_visual_routes.py::test_visual_triggers_hide_scene_features_and_stacks",
+      "capture_sha256": "0db0afedadd1ecff46727cc202f5b5ede7141672fb99ec4fcc052acf307e35f2",
+      "status": "refused_and_refreshed"
+    },
+    "visual.cue:character_reference": {
+      "operation": "visual.cue:character_reference",
+      "test": "tests/test_c12_visual_routes.py::test_visual_triggers_hide_scene_features_and_stacks",
+      "capture_sha256": "cd67824fb8b8e0eea07b86e733b4bb291e1a7c9d0fc5cc4dd669e09fba70834c",
+      "status": "refused_and_refreshed"
+    },
+    "visual.cue:event_choice": {
+      "operation": "visual.cue:event_choice",
+      "test": "tests/test_c12_visual_routes.py::test_visual_triggers_hide_scene_features_and_stacks",
+      "capture_sha256": "8e90ae72c6a1895c0514a179eea9e81f4b219bc6ac0a894b04a406e597f73bb9",
+      "status": "refused_and_refreshed"
+    },
+    "visual.cue:new_location": {
+      "operation": "visual.cue:new_location",
+      "test": "tests/test_c12_visual_routes.py::test_visual_triggers_hide_scene_features_and_stacks",
+      "capture_sha256": "bc69db9cbd7b6d0da06b61eee92249a8cf6a691b53ef12f3b7dd7a3bac82600b",
+      "status": "refused_and_refreshed"
+    },
+    "visual.cue:npc_reference": {
+      "operation": "visual.cue:npc_reference",
+      "test": "tests/test_c12_visual_routes.py::test_visual_triggers_hide_scene_features_and_stacks",
+      "capture_sha256": "6693fc5fc2f58b1d8e2ad211eec8c79c4cd0f7c2a800435bfe60d44005f392f8",
+      "status": "refused_and_refreshed"
+    },
+    "visual.cue:scene_start": {
+      "operation": "visual.cue:scene_start",
+      "test": "tests/test_c1_legacy_paths.py::test_cue_dialogue_and_server_owned_roll",
+      "capture_sha256": "d2dc765b93ba18361774ef0ae24ffbdf3dbdc26b673ed4497dc58d4578fcaa0e",
+      "status": "refused_and_refreshed"
+    },
+    "world.advance": {
+      "operation": "world.advance",
+      "test": "tests/test_setting_rules_setup_integration.py::test_generated_level_one_rules_teaching_and_earned_advancement",
+      "capture_sha256": "0fa8906669e7b64c142a5dae373a7513bceff47d3ccd4b52489b5c674085e932",
+      "status": "refused_and_refreshed"
+    }
+  },
+  "scope": "Stale revision refusal, refresh and restaging. No simultaneous resource race implied."
+}

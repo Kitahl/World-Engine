@@ -1,0 +1,14 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "world-engine-desktop",
+  "version": "0.1.0",
+  "description": "Read a local World Engine player session, stage a turn for local review, and retrieve its receipt.",
+  "extensions": {
+    "com.openai": {
+      "interface": {
+        "displayName": "World Engine Player",
+        "shortDescription": "Play your local World Engine campaign"
+      }
+    }
+  }
+}

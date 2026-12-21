@@ -155,14 +155,21 @@ def image_directive(cue: dict[str, Any] | None) -> dict[str, Any]:
     return {
         "required": should,
         "tool": "native_chatgpt_image_generation",
-        "order": "before_narration" if should else "none",
+        "order": "after_player_text" if should else "none",
         "record_after_generation": should,
+        "final_text_required": True,
+        "text_before_generation_required": True,
         "capability_requirement": "Enable the GPT's built-in Image generation capability.",
         "cue": cue,
         "instruction": (
-            "MANDATORY WHEN THE GPT IMAGE CAPABILITY IS AVAILABLE: generate exactly one native ChatGPT scene "
-            "image from cue.prompt before continuing the scene, then call recordImageGeneration only after "
-            "successful generation. Do not substitute a prose-only description for a required image."
+            "FIRST display the complete authorized story and Markdown action/location list as visible text, "
+            "not merely an internal draft. In enforce mode publish and accept that text before displaying it. "
+            "THEN, when the GPT image capability is available, generate exactly one native ChatGPT scene "
+            "image from cue.prompt, verify the native result's visible title/description names the cue's "
+            "current location or subject, then call recordImageGeneration only after a matching generation. "
+            "Native generation may end the reply: never defer playable text until after it. If continuation "
+            "is unavailable, record a matching observed result on the next turn; never invent a receipt. "
+            "An image or tool result may never be the whole response."
             if should
             else "No image generation is required for this turn."
         ),
@@ -192,15 +199,30 @@ def turn_directives(
     return {
         "image": image_directive(cue),
         "decision_image_policy": {
-            "automatic": True,
-            "when": "before presenting two or more meaningful player choices or a major irreversible decision",
+            "automatic": False,
+            "when": "only when the authoritative result explicitly identifies a major unresolved or irreversible decision",
             "action": "buildImageCue",
             "trigger_type": "event_choice",
-            "instruction": "Build the event_choice cue, generate the native image first when should_generate=true, then present the choices.",
+            "instruction": (
+                "Never infer event_choice from an ordinary action menu, save resume, scene refresh, dialogue, "
+                "context-only response, or the mere presence of two or more options. Use it only for an "
+                "authoritatively identified major decision. Display the authorized story and options before image generation."
+            ),
+        },
+        "player_presentation": {
+            "contract_version": "WE-PLAYER-PRESENTATION-1.2",
+            "final_response_required": True,
+            "order": ["story", "available_locations_and_actions", "optional_image"],
+            "story": "Render the authorized result as current novel-like adventure prose without exposing internal IDs or audit state.",
+            "options_heading": "Available locations and actions",
+            "options_format": "Markdown bullet list; one concise actor-safe option per bullet.",
+            "options_source": "Use only actor-scoped actionable options, local exits, services, people, and affordances returned by World Engine.",
+            "free_form": "End the list by inviting any other free-form action; the bullets are suggestions, not a command menu.",
+            "applies_to": "Every playable scene, including opening, resume, dialogue, observation, action results, travel arrivals, and image failures.",
         },
         "narrative": narrative_policy(task=task, trigger_type=trigger_type, major_consequence=major_consequence),
         "narrative_runtime": {
-            "engine_version": packet.get("engine_version", "5.5.2"),
+            "engine_version": packet.get("engine_version", "5.7.0"),
             "packet_version": packet.get("packet_version", "NRP-1.2"),
             "mode": narrative_mode,
             "packet_id": packet.get("packet_id"),

@@ -18,6 +18,7 @@ import sqlite3
 from collections.abc import Collection, Mapping, Sequence
 from datetime import datetime, timezone
 from itertools import pairwise
+from statistics import mode
 from typing import Any
 
 WESPACE_VERSION = "WESPACE-1.0"
@@ -33,6 +34,13 @@ MAX_ROUTES = 4096
 MAX_ROUTE_POINTS = 8192
 MAX_JSON_BYTES = 32 * 1024 * 1024
 _ID_RE = re.compile(r"^[A-Za-z0-9_.:-]{1,100}$")
+DEVELOPMENT_RESERVE_VERSION = "settlement-development-reserve.v1"
+DEVELOPMENT_SITE_SIZE = 6.0
+DEVELOPMENT_WATER_CLEARANCE = 0.5
+DEVELOPMENT_ROAD_CLEARANCE = 0.5
+DEVELOPMENT_ANNEX_SIZE = 14.0
+MAX_DEVELOPMENT_SITES = 4
+MAX_DEVELOPMENT_SITE_TESTS = 8192
 
 
 SPATIAL_SCHEMA = r"""
@@ -297,7 +305,10 @@ def _seed_int(seed: str | int, namespace: str, suffix: str = "") -> int:
 
 
 def _normalise_sites(
-    locations: Sequence[Mapping[str, Any]], terrain: Any
+    locations: Sequence[Mapping[str, Any]],
+    terrain: Any,
+    *,
+    starting_terrain: str | None = None,
 ) -> list[tuple[Any, Any]]:
     land = [cell for cell in terrain.cells if not cell.is_water and not cell.is_lake]
     if len(land) < len(locations):
@@ -315,6 +326,17 @@ def _normalise_sites(
     min_x, max_x, min_y, max_y = min(xs), max(xs), min(ys), max(ys)
     used: set[int] = set()
     assigned: list[tuple[Any, Any]] = []
+    terrain_biomes = {
+        "forest": {"forest"},
+        "plains": {"plains"},
+        "coast": {"beach"},
+        "highlands": {"hills", "mountain"},
+        "wetlands": {"swamp", "river"},
+        "desert": {"desert"},
+        "tundra": {"tundra", "snow"},
+    }
+    if starting_terrain is not None and starting_terrain not in terrain_biomes:
+        raise ValueError("unsupported starting terrain")
     for index, row in enumerate(locations):
         xn = (
             (xs[index] - min_x) / (max_x - min_x)
@@ -325,6 +347,18 @@ def _normalise_sites(
         tx = terrain.width * (0.1 + 0.8 * xn)
         ty = terrain.height * (0.1 + 0.8 * yn)
         available = [cell for cell in land if cell.id not in used]
+        if index == 0 and starting_terrain is not None:
+            matching = [
+                cell
+                for cell in available
+                if cell.biome.name.lower() in terrain_biomes[starting_terrain]
+            ]
+            if not matching:
+                raise ValueError(
+                    f"generated terrain has no land cell for starting_terrain="
+                    f"{starting_terrain}"
+                )
+            available = matching
         cell = min(
             available,
             key=lambda item: (
@@ -366,6 +400,578 @@ def _route_crossings(cells: Sequence[Any]) -> list[dict[str, Any]]:
     return groups
 
 
+def _point_on_segment(
+    point: tuple[float, float],
+    start: tuple[float, float],
+    end: tuple[float, float],
+) -> bool:
+    px, py = point
+    ax, ay = start
+    bx, by = end
+    cross = (px - ax) * (by - ay) - (py - ay) * (bx - ax)
+    if abs(cross) > 1e-9:
+        return False
+    return (
+        min(ax, bx) - 1e-9 <= px <= max(ax, bx) + 1e-9
+        and min(ay, by) - 1e-9 <= py <= max(ay, by) + 1e-9
+    )
+
+
+def _segments_intersect(
+    first_start: tuple[float, float],
+    first_end: tuple[float, float],
+    second_start: tuple[float, float],
+    second_end: tuple[float, float],
+) -> bool:
+    def orientation(
+        a: tuple[float, float],
+        b: tuple[float, float],
+        c: tuple[float, float],
+    ) -> float:
+        return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (
+            c[0] - a[0]
+        )
+
+    ab_c = orientation(first_start, first_end, second_start)
+    ab_d = orientation(first_start, first_end, second_end)
+    cd_a = orientation(second_start, second_end, first_start)
+    cd_b = orientation(second_start, second_end, first_end)
+    if (
+        (ab_c > 1e-9 and ab_d < -1e-9)
+        or (ab_c < -1e-9 and ab_d > 1e-9)
+    ) and (
+        (cd_a > 1e-9 and cd_b < -1e-9)
+        or (cd_a < -1e-9 and cd_b > 1e-9)
+    ):
+        return True
+    return (
+        (abs(ab_c) <= 1e-9 and _point_on_segment(second_start, first_start, first_end))
+        or (
+            abs(ab_d) <= 1e-9
+            and _point_on_segment(second_end, first_start, first_end)
+        )
+        or (
+            abs(cd_a) <= 1e-9
+            and _point_on_segment(first_start, second_start, second_end)
+        )
+        or (
+            abs(cd_b) <= 1e-9
+            and _point_on_segment(first_end, second_start, second_end)
+        )
+    )
+
+
+def _segments_properly_intersect(
+    first_start: tuple[float, float],
+    first_end: tuple[float, float],
+    second_start: tuple[float, float],
+    second_end: tuple[float, float],
+) -> bool:
+    def orientation(
+        a: tuple[float, float],
+        b: tuple[float, float],
+        c: tuple[float, float],
+    ) -> float:
+        return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (
+            c[0] - a[0]
+        )
+
+    ab_c = orientation(first_start, first_end, second_start)
+    ab_d = orientation(first_start, first_end, second_end)
+    cd_a = orientation(second_start, second_end, first_start)
+    cd_b = orientation(second_start, second_end, first_end)
+    return (
+        (ab_c > 1e-9 and ab_d < -1e-9)
+        or (ab_c < -1e-9 and ab_d > 1e-9)
+    ) and (
+        (cd_a > 1e-9 and cd_b < -1e-9)
+        or (cd_a < -1e-9 and cd_b > 1e-9)
+    )
+
+
+def _point_in_or_on_polygon(
+    point: tuple[float, float], polygon: Sequence[tuple[float, float]]
+) -> bool:
+    from mapwright._geometry import point_in_polygon
+
+    return point_in_polygon(point, list(polygon)) or any(
+        _point_on_segment(point, polygon[index], polygon[(index + 1) % len(polygon)])
+        for index in range(len(polygon))
+    )
+
+
+def _polygon_contains_polygon(
+    outer: Sequence[tuple[float, float]],
+    inner: Sequence[tuple[float, float]],
+) -> bool:
+    if not all(_point_in_or_on_polygon(point, outer) for point in inner):
+        return False
+    for index, start in enumerate(inner):
+        end = inner[(index + 1) % len(inner)]
+        midpoint = ((start[0] + end[0]) / 2.0, (start[1] + end[1]) / 2.0)
+        if not _point_in_or_on_polygon(midpoint, outer):
+            return False
+        if any(
+            _segments_properly_intersect(
+                start,
+                end,
+                outer[edge],
+                outer[(edge + 1) % len(outer)],
+            )
+            for edge in range(len(outer))
+        ):
+            return False
+    return True
+
+
+def _polygons_overlap(
+    first: Sequence[tuple[float, float]],
+    second: Sequence[tuple[float, float]],
+) -> bool:
+    for index, start in enumerate(first):
+        end = first[(index + 1) % len(first)]
+        for other_index, other_start in enumerate(second):
+            other_end = second[(other_index + 1) % len(second)]
+            if _segments_intersect(start, end, other_start, other_end):
+                return True
+    return _point_in_or_on_polygon(first[0], second) or _point_in_or_on_polygon(
+        second[0], first
+    )
+
+
+def _polyline_intersects_polygon(
+    path: Sequence[tuple[float, float]],
+    polygon: Sequence[tuple[float, float]],
+) -> bool:
+    return any(
+        _segments_intersect(
+            path[index],
+            path[index + 1],
+            polygon[edge],
+            polygon[(edge + 1) % len(polygon)],
+        )
+        for index in range(len(path) - 1)
+        for edge in range(len(polygon))
+    ) or any(_point_in_or_on_polygon(point, polygon) for point in path)
+
+
+def _expanded_site(
+    footprint: Sequence[tuple[float, float]], clearance: float
+) -> list[tuple[float, float]]:
+    min_x = min(point[0] for point in footprint) - clearance
+    max_x = max(point[0] for point in footprint) + clearance
+    min_y = min(point[1] for point in footprint) - clearance
+    max_y = max(point[1] for point in footprint) + clearance
+    return [(min_x, min_y), (max_x, min_y), (max_x, max_y), (min_x, max_y)]
+
+
+def _validate_development_reserve(
+    settlement: Any,
+    value: Any,
+    *,
+    require_vacant: bool = True,
+    permitted_occupied_lot_ids: Collection[int] = (),
+) -> dict[str, Any]:
+    if not isinstance(value, Mapping):
+        raise TypeError("development reserve must be an object")
+    if set(value) != {
+        "contract",
+        "site_size",
+        "water_clearance",
+        "road_clearance",
+        "annex_ward_id",
+        "removed_lot_ids",
+        "sites",
+    }:
+        raise ValueError("development reserve has unsupported fields")
+    if value.get("contract") != DEVELOPMENT_RESERVE_VERSION:
+        raise ValueError("development reserve contract is invalid")
+    raw_size = value.get("site_size")
+    if not isinstance(raw_size, list) or len(raw_size) != 2:
+        raise ValueError("development reserve site_size must be [width,height]")
+    site_width = _finite(
+        raw_size[0], "development reserve site width", low=1, high=256
+    )
+    site_height = _finite(
+        raw_size[1], "development reserve site height", low=1, high=256
+    )
+    if not math.isclose(site_width, DEVELOPMENT_SITE_SIZE) or not math.isclose(
+        site_height, DEVELOPMENT_SITE_SIZE
+    ):
+        raise ValueError("development reserve site_size is unsupported")
+    clearance = _finite(
+        value.get("water_clearance"),
+        "development reserve water_clearance",
+        low=0,
+        high=16,
+    )
+    if not math.isclose(clearance, DEVELOPMENT_WATER_CLEARANCE):
+        raise ValueError("development reserve water_clearance is unsupported")
+    road_clearance = _finite(
+        value.get("road_clearance"),
+        "development reserve road_clearance",
+        low=0,
+        high=16,
+    )
+    if not math.isclose(road_clearance, DEVELOPMENT_ROAD_CLEARANCE):
+        raise ValueError("development reserve road_clearance is unsupported")
+    removed = value.get("removed_lot_ids")
+    if (
+        not isinstance(removed, list)
+        or len(removed) > 4096
+        or any(
+            not isinstance(item, int)
+            or isinstance(item, bool)
+            or not 0 <= item <= 1_000_000
+            for item in removed
+        )
+        or len(removed) != len(set(removed))
+    ):
+        raise ValueError("development reserve removed_lot_ids are invalid")
+    current_lot_ids = {int(lot.id) for lot in settlement.lots}
+    if current_lot_ids & set(removed):
+        raise ValueError("development reserve removed lots are still occupied")
+    raw_sites = value.get("sites")
+    if (
+        not isinstance(raw_sites, list)
+        or len(raw_sites) > MAX_DEVELOPMENT_SITES
+    ):
+        raise ValueError("development reserve sites are outside the bounded count")
+    wards = {int(ward.id): ward for ward in settlement.wards}
+    annex_ward_raw = value.get("annex_ward_id")
+    annex_ward_id = (
+        None
+        if annex_ward_raw is None
+        else _bounded_int(
+            annex_ward_raw,
+            "development reserve annex_ward_id",
+            low=0,
+            high=1_000_000,
+        )
+    )
+    if annex_ward_id is not None and annex_ward_id not in wards:
+        raise ValueError("development reserve annex ward is missing")
+    sites: list[dict[str, Any]] = []
+    seen_ids: set[str] = set()
+    for index, raw in enumerate(raw_sites):
+        if not isinstance(raw, Mapping) or set(raw) != {
+            "id",
+            "ward_id",
+            "footprint",
+        }:
+            raise ValueError("development reserve site has unsupported fields")
+        site_id = _identifier(raw.get("id"), f"development reserve sites[{index}].id")
+        if site_id in seen_ids:
+            raise ValueError("development reserve site ids must be unique")
+        seen_ids.add(site_id)
+        ward_id = _bounded_int(
+            raw.get("ward_id"),
+            f"development reserve sites[{index}].ward_id",
+            low=0,
+            high=1_000_000,
+        )
+        ward = wards.get(ward_id)
+        points = raw.get("footprint")
+        if ward is None or not isinstance(points, list) or len(points) != 4:
+            raise ValueError("development reserve site ward/footprint is invalid")
+        footprint: list[tuple[float, float]] = []
+        for point_index, point in enumerate(points):
+            if not isinstance(point, list) or len(point) != 2:
+                raise ValueError("development reserve footprint points must be [x,y]")
+            footprint.append(
+                (
+                    _finite(
+                        point[0],
+                        f"development reserve sites[{index}].footprint[{point_index}].x",
+                        low=0,
+                        high=float(settlement.width),
+                    ),
+                    _finite(
+                        point[1],
+                        f"development reserve sites[{index}].footprint[{point_index}].y",
+                        low=0,
+                        high=float(settlement.height),
+                    ),
+                )
+            )
+        min_x = min(point[0] for point in footprint)
+        max_x = max(point[0] for point in footprint)
+        min_y = min(point[1] for point in footprint)
+        max_y = max(point[1] for point in footprint)
+        expected = [
+            (min_x, min_y),
+            (max_x, min_y),
+            (max_x, max_y),
+            (min_x, max_y),
+        ]
+        if footprint != expected or not math.isclose(
+            max_x - min_x, site_width
+        ) or not math.isclose(max_y - min_y, site_height):
+            raise ValueError("development reserve footprint must match site_size")
+        settlement_polygon = [tuple(point) for point in settlement.footprint]
+        if not _polygon_contains_polygon(settlement_polygon, footprint):
+            raise ValueError("development reserve footprint leaves the settlement")
+        center = ((min_x + max_x) / 2.0, (min_y + max_y) / 2.0)
+        if not _point_in_or_on_polygon(center, [tuple(point) for point in ward.polygon]):
+            raise ValueError("development reserve anchor ward does not contain its center")
+        expanded = _expanded_site(footprint, clearance)
+        if settlement.water_edge and _polyline_intersects_polygon(
+            [tuple(point) for point in settlement.water_edge], expanded
+        ):
+            raise ValueError("development reserve footprint intersects water")
+        road_expanded = _expanded_site(footprint, road_clearance)
+        if any(
+            _polyline_intersects_polygon(
+                [tuple(point) for point in street.path], road_expanded
+            )
+            for street in settlement.streets
+        ):
+            raise ValueError("development reserve footprint intersects a street")
+        permitted = {int(item) for item in permitted_occupied_lot_ids}
+        if require_vacant and any(
+            int(lot.id) not in permitted
+            and _polygons_overlap(footprint, [tuple(point) for point in lot.polygon])
+            for lot in settlement.lots
+        ):
+            raise ValueError("development reserve site is not vacant")
+        if any(
+            _polygons_overlap(footprint, existing["footprint"]) for existing in sites
+        ):
+            raise ValueError("development reserve sites overlap")
+        sites.append(
+            {
+                "id": site_id,
+                "ward_id": ward_id,
+                "footprint": footprint,
+            }
+        )
+    if annex_ward_id is not None:
+        annex = wards[annex_ward_id]
+        if (
+            annex.name != "Development Reserve"
+            or annex.kind != "development"
+            or len(sites) != MAX_DEVELOPMENT_SITES
+            or any(site["ward_id"] != annex_ward_id for site in sites)
+        ):
+            raise ValueError("development reserve annex is malformed")
+        annex_polygon = [tuple(point) for point in annex.polygon]
+        if any(
+            x < 0
+            or y < 0
+            or x > float(settlement.width)
+            or y > float(settlement.height)
+            for x, y in annex_polygon
+        ) or not _polygon_contains_polygon(
+            [tuple(point) for point in settlement.footprint], annex_polygon
+        ):
+            raise ValueError("development reserve annex leaves the local map")
+        if any(
+            _polygons_overlap(
+                annex_polygon, [tuple(point) for point in ward.polygon]
+            )
+            for ward_id, ward in wards.items()
+            if ward_id != annex_ward_id
+        ):
+            raise ValueError("development reserve annex overlaps an existing ward")
+        if settlement.water_edge:
+            water_start, water_end = [
+                tuple(point) for point in settlement.water_edge
+            ]
+            old_ward_centers = [
+                tuple(ward.center)
+                for ward_id, ward in wards.items()
+                if ward_id != annex_ward_id
+            ]
+            if not old_ward_centers:
+                raise ValueError("development reserve annex lacks a land reference")
+            land_reference = old_ward_centers[0]
+            land_side = (
+                (water_end[0] - water_start[0])
+                * (land_reference[1] - water_start[1])
+                - (water_end[1] - water_start[1])
+                * (land_reference[0] - water_start[0])
+            )
+            if land_side == 0 or any(
+                land_side
+                * (
+                    (water_end[0] - water_start[0])
+                    * (point[1] - water_start[1])
+                    - (water_end[1] - water_start[1])
+                    * (point[0] - water_start[0])
+                )
+                < 0
+                for point in annex_polygon
+            ):
+                raise ValueError("development reserve annex is on the water side")
+        annex_min_x = min(point[0] for point in annex_polygon)
+        annex_max_x = max(point[0] for point in annex_polygon)
+        annex_min_y = min(point[1] for point in annex_polygon)
+        annex_max_y = max(point[1] for point in annex_polygon)
+        expected_annex = [
+            (annex_min_x, annex_min_y),
+            (annex_max_x, annex_min_y),
+            (annex_max_x, annex_max_y),
+            (annex_min_x, annex_max_y),
+        ]
+        if (
+            annex_polygon != expected_annex
+            or not math.isclose(annex_max_x - annex_min_x, DEVELOPMENT_ANNEX_SIZE)
+            or not math.isclose(annex_max_y - annex_min_y, DEVELOPMENT_ANNEX_SIZE)
+            or tuple(annex.center)
+            != (
+                annex_min_x + DEVELOPMENT_ANNEX_SIZE / 2.0,
+                annex_min_y + DEVELOPMENT_ANNEX_SIZE / 2.0,
+            )
+        ):
+            raise ValueError("development reserve annex geometry is malformed")
+        expected_sites = {
+            (
+                annex_min_x + 0.5 + column * 7.0,
+                annex_min_y + 0.5 + row * 7.0,
+            )
+            for row in range(2)
+            for column in range(2)
+        }
+        actual_sites = {
+            (site["footprint"][0][0], site["footprint"][0][1]) for site in sites
+        }
+        if actual_sites != expected_sites:
+            raise ValueError("development reserve annex sites are malformed")
+    return {
+        "contract": DEVELOPMENT_RESERVE_VERSION,
+        "site_size": [site_width, site_height],
+        "water_clearance": clearance,
+        "road_clearance": road_clearance,
+        "annex_ward_id": annex_ward_id,
+        "removed_lot_ids": list(removed),
+        "sites": sites,
+    }
+
+
+def _reserve_development_sites(settlement: Any) -> dict[str, Any]:
+    from mapwright._geometry import convex_hull, polygon_centroid
+
+    original_polygon = [tuple(point) for point in settlement.footprint]
+    center = polygon_centroid(original_polygon)
+    candidates = [
+        (x, y)
+        for y in range(0, int(settlement.height - DEVELOPMENT_ANNEX_SIZE) + 1)
+        for x in range(0, int(settlement.width - DEVELOPMENT_ANNEX_SIZE) + 1)
+    ]
+    candidates.sort(
+        key=lambda item: (
+            (item[0] + DEVELOPMENT_ANNEX_SIZE / 2.0 - center[0]) ** 2
+            + (item[1] + DEVELOPMENT_ANNEX_SIZE / 2.0 - center[1]) ** 2,
+            item[1],
+            item[0],
+        )
+    )
+    annex: list[tuple[float, float]] | None = None
+    water_path = (
+        [tuple(point) for point in settlement.water_edge]
+        if settlement.water_edge
+        else []
+    )
+    land_side = None
+    if water_path:
+        start, end = water_path
+        land_side = (end[0] - start[0]) * (center[1] - start[1]) - (
+            end[1] - start[1]
+        ) * (center[0] - start[0])
+    for tested, (x, y) in enumerate(candidates, start=1):
+        if tested > MAX_DEVELOPMENT_SITE_TESTS:
+            break
+        polygon = [
+            (float(x), float(y)),
+            (float(x) + DEVELOPMENT_ANNEX_SIZE, float(y)),
+            (
+                float(x) + DEVELOPMENT_ANNEX_SIZE,
+                float(y) + DEVELOPMENT_ANNEX_SIZE,
+            ),
+            (float(x), float(y) + DEVELOPMENT_ANNEX_SIZE),
+        ]
+        if _polygons_overlap(_expanded_site(polygon, 0.5), original_polygon):
+            continue
+        if water_path:
+            if _polyline_intersects_polygon(
+                water_path, _expanded_site(polygon, DEVELOPMENT_WATER_CLEARANCE)
+            ):
+                continue
+            if any(
+                land_side
+                * (
+                    (water_path[1][0] - water_path[0][0])
+                    * (point[1] - water_path[0][1])
+                    - (water_path[1][1] - water_path[0][1])
+                    * (point[0] - water_path[0][0])
+                )
+                < 0
+                for point in polygon
+            ):
+                continue
+        if any(
+            _polyline_intersects_polygon(
+                [tuple(point) for point in street.path],
+                _expanded_site(polygon, DEVELOPMENT_ROAD_CLEARANCE),
+            )
+            for street in settlement.streets
+        ):
+            continue
+        annex = polygon
+        break
+    selected: list[tuple[int, list[tuple[float, float]]]] = []
+    annex_ward_id = None
+    if annex is not None:
+        annex_ward_id = max((int(ward.id) for ward in settlement.wards), default=-1) + 1
+        min_x, min_y = annex[0]
+        settlement.wards.append(
+            _mapwright()[0].Ward(
+                id=annex_ward_id,
+                polygon=annex,
+                center=(
+                    min_x + DEVELOPMENT_ANNEX_SIZE / 2.0,
+                    min_y + DEVELOPMENT_ANNEX_SIZE / 2.0,
+                ),
+                name="Development Reserve",
+                kind="development",
+            )
+        )
+        settlement.footprint = convex_hull([*original_polygon, *annex])
+        for row in range(2):
+            for column in range(2):
+                x = min_x + 0.5 + column * 7.0
+                y = min_y + 0.5 + row * 7.0
+                selected.append(
+                    (
+                        annex_ward_id,
+                        [
+                            (x, y),
+                            (x + DEVELOPMENT_SITE_SIZE, y),
+                            (x + DEVELOPMENT_SITE_SIZE, y + DEVELOPMENT_SITE_SIZE),
+                            (x, y + DEVELOPMENT_SITE_SIZE),
+                        ],
+                    )
+                )
+    reserve = {
+        "contract": DEVELOPMENT_RESERVE_VERSION,
+        "site_size": [DEVELOPMENT_SITE_SIZE, DEVELOPMENT_SITE_SIZE],
+        "water_clearance": DEVELOPMENT_WATER_CLEARANCE,
+        "road_clearance": DEVELOPMENT_ROAD_CLEARANCE,
+        "annex_ward_id": annex_ward_id,
+        "removed_lot_ids": [],
+        "sites": [
+            {
+                "id": f"development:{index + 1}",
+                "ward_id": ward_id,
+                "footprint": [[x, y] for x, y in footprint],
+            }
+            for index, (ward_id, footprint) in enumerate(selected)
+        ],
+    }
+    _validate_development_reserve(settlement, reserve)
+    return reserve
+
+
 def build_original_world(
     locations: Sequence[Mapping[str, Any]],
     *,
@@ -375,9 +981,13 @@ def build_original_world(
     height: int = 64,
     miles_per_unit: float = 5.0,
     config: Mapping[str, Any] | None = None,
+    starting_terrain: str | None = None,
+    reserve_development: bool = False,
 ) -> dict[str, Any]:
     """Generate measured regional/local geometry around existing locations."""
 
+    if not isinstance(reserve_development, bool):
+        raise TypeError("reserve_development must be a boolean")
     mw, numpy_version = _mapwright()
     from mapwright.settlement import world_terrain_field
     namespace = _identifier(namespace, "namespace")
@@ -438,7 +1048,9 @@ def build_original_world(
         relax_iterations=relax_iterations,
         template=template,
     )
-    assigned = _normalise_sites(locations, terrain)
+    assigned = _normalise_sites(
+        locations, terrain, starting_terrain=starting_terrain
+    )
     atlas_id = _identifier(f"atlas:{namespace}", "atlas.id")
     local_maps: list[dict[str, Any]] = []
     places: list[dict[str, Any]] = []
@@ -495,6 +1107,21 @@ def build_original_world(
         )
         town.name = str(source.get("name") or location_id)[:200]
         map_id = _identifier(f"local:{location_id}", f"local_maps[{index}].id")
+        local_metadata = {
+            "scale_kind": "local_layout_units",
+            "meters_per_unit": LOCAL_METERS_PER_UNIT,
+            "parent_region_units": [
+                region_x,
+                region_y,
+                region_width,
+                region_height,
+            ],
+            "north_up": True,
+            "coastal": coastal,
+            "population_basis": population,
+        }
+        if reserve_development:
+            local_metadata["development_reserve"] = _reserve_development_sites(town)
         local_maps.append(
             {
                 "id": map_id,
@@ -502,19 +1129,7 @@ def build_original_world(
                 "width_units": int(town.width),
                 "height_units": int(town.height),
                 "settlement": town.to_dict(),
-                "metadata": {
-                    "scale_kind": "local_layout_units",
-                    "meters_per_unit": LOCAL_METERS_PER_UNIT,
-                    "parent_region_units": [
-                        region_x,
-                        region_y,
-                        region_width,
-                        region_height,
-                    ],
-                    "north_up": True,
-                    "coastal": coastal,
-                    "population_basis": population,
-                },
+                "metadata": local_metadata,
             }
         )
         x_miles = round(float(cell.cx) * miles_per_unit, 8)
@@ -594,6 +1209,16 @@ def build_original_world(
         else:
             road_quality = "road"
         route_id = _identifier(f"route:{namespace}:{index}", f"routes[{index}].id")
+        from .travel_terms import TERRAINS
+        aliases = {"beach": "coast", "snow": "tundra", "river": "water", "lake": "water"}
+        biomes = [cell.biome.name.lower() for cell in road_cells]
+        terrain_name = mode([aliases.get(name, name) for name in biomes])
+        methods = [{"mode": "sneak"}, {"mode": "crawl"}, {"mode": "jump"},
+                   {"mode": "transit", "fare_gp": max(1, math.ceil(distance / 24))}]
+        if {"hills", "mountain"}.intersection(biomes):
+            methods.append({"mode": "climb"})
+        if crossings:
+            methods.extend([{"mode": "swim"}, {"mode": "dive"}])
         metadata = {
             "road_cells": [int(cell_id) for cell_id in road.cells],
             "crossings": crossings,
@@ -626,6 +1251,11 @@ def build_original_world(
                 "metadata": {
                     "spatial_contract": WESPACE_VERSION,
                     "spatial_route_id": route_id,
+                    "route_kind": "road",
+                    "terrain": terrain_name if terrain_name in TERRAINS else "unknown",
+                    "travel_modes": methods,
+                    "travel_shortcut_minutes": math.floor(travel_hours * 60 * 0.8),
+                    "travel_disorient": len(road_cells) >= 5,
                     "distance_miles": distance,
                     "crossings": crossings,
                     "transport_mode": metadata["transport_mode"],
@@ -661,6 +1291,10 @@ def build_original_world(
         },
         "license_boundary": "mapwright runtime API; no setting art or data bundled",
     }
+    if reserve_development:
+        provenance["settings"]["reserve_development"] = True
+    if starting_terrain is not None:
+        provenance["settings"]["starting_terrain"] = starting_terrain
     package: dict[str, Any] = {
         "contract": WESPACE_VERSION,
         "mode": "original",
@@ -690,7 +1324,11 @@ def build_original_world(
     }
 
 
-def validate_spatial_package(package: Mapping[str, Any]) -> dict[str, Any]:
+def validate_spatial_package(
+    package: Mapping[str, Any],
+    *,
+    _permitted_development_lots: Mapping[str, Collection[int]] | None = None,
+) -> dict[str, Any]:
     """Validate and return an isolated JSON-safe WESPACE package."""
 
     mw, _ = _mapwright()
@@ -964,6 +1602,25 @@ def validate_spatial_package(package: Mapping[str, Any]) -> dict[str, Any]:
             raise ValueError(
                 f"local map meters_per_unit must be {LOCAL_METERS_PER_UNIT:g}"
             )
+        reserve = local_metadata.get("development_reserve")
+        if reserve is not None:
+            if value["mode"] != "original":
+                raise ValueError("development reserves require original spatial mode")
+            settings = provenance.get("settings")
+            if (
+                not isinstance(settings, Mapping)
+                or settings.get("reserve_development") is not True
+            ):
+                raise ValueError(
+                    "development reserves require explicit atlas provenance opt-in"
+                )
+            _validate_development_reserve(
+                settlement,
+                reserve,
+                permitted_occupied_lot_ids=(
+                    (_permitted_development_lots or {}).get(map_id, ())
+                ),
+            )
     seen_routes: set[str] = set()
     for index, route in enumerate(routes):
         if not isinstance(route, Mapping):
@@ -1151,18 +1808,56 @@ def promote_spatial_package_db(
         raise KeyError(f"unknown campaign: {campaign_id}")
     place_ids = [place["location_id"] for place in value["places"]]
     placeholders = ",".join("?" for _ in place_ids)
-    existing = {
-        str(row[0])
-        for row in db.execute(
-            f"SELECT id FROM locations WHERE campaign_id=? AND id IN ({placeholders})",
-            (campaign_id, *place_ids),
-        ).fetchall()
+    location_columns = {
+        str(row[1]) for row in db.execute("PRAGMA table_info(locations)").fetchall()
     }
+    identity_columns = [
+        column for column in ("id", "name", "region") if column in location_columns
+    ]
+    if "id" not in identity_columns:
+        raise RuntimeError("incompatible locations schema; missing column: id")
+    identity_rows = db.execute(
+        f"SELECT {','.join(identity_columns)} FROM locations "
+        f"WHERE campaign_id=? AND id IN ({placeholders})",
+        (campaign_id, *place_ids),
+    ).fetchall()
+    authoritative = {
+        str(row[0]): {
+            column: row[index] for index, column in enumerate(identity_columns)
+        }
+        for row in identity_rows
+    }
+    existing = set(authoritative)
     missing = sorted(set(place_ids) - existing)
     if missing:
         raise ValueError(
             f"spatial places refer to missing campaign locations: {missing}"
         )
+    for place in value["places"]:
+        location_id = place["location_id"]
+        identity = authoritative[location_id]
+        if "name" in identity and str(identity["name"] or "").strip() != str(
+            place["name"]
+        ).strip():
+            raise ValueError(
+                "spatial place name does not match authoritative location: "
+                f"{location_id}"
+            )
+        package_region = str(place["region"]).strip()
+        authoritative_region = str(identity.get("region") or "").strip()
+        legacy_original_without_region = (
+            value["mode"] == "original"
+            and authoritative_region.casefold() in {"", "unknown"}
+        )
+        if (
+            "region" in identity
+            and not legacy_original_without_region
+            and authoritative_region != package_region
+        ):
+            raise ValueError(
+                "spatial place region does not match authoritative location: "
+                f"{location_id}"
+            )
     atlas = value["atlas"]
     atlas_id = atlas["id"]
     now = datetime.now(timezone.utc).isoformat()
@@ -1265,6 +1960,1098 @@ def promote_spatial_package_db(
             "local_maps": len(value["local_maps"]),
         },
     }
+
+
+def _authorized_development_lots_db(
+    db: sqlite3.Connection,
+    campaign_id: str,
+    local_row: sqlite3.Row,
+) -> set[int]:
+    """Return occupied reserve lots backed by a completed construction receipt."""
+    metadata = json.loads(local_row["metadata_json"])
+    reserve = metadata.get("development_reserve")
+    if reserve is None:
+        return set()
+    settlement = _mapwright()[0].Settlement.from_dict(
+        json.loads(local_row["settlement_json"])
+    )
+    validated = _validate_development_reserve(
+        settlement, reserve, require_vacant=False
+    )
+    occupied = {
+        int(lot.id)
+        for lot in settlement.lots
+        if any(
+            _polygons_overlap(
+                site["footprint"], [tuple(point) for point in lot.polygon]
+            )
+            for site in validated["sites"]
+        )
+    }
+    if not occupied:
+        return set()
+    receipts = metadata.get("construction_receipts")
+    if not isinstance(receipts, Mapping):
+        raise TypeError("occupied development reserve lacks construction receipts")
+    authorized: set[int] = set()
+    for project_id, raw_receipt in receipts.items():
+        if not isinstance(raw_receipt, Mapping):
+            continue
+        receipt = dict(raw_receipt)
+        lot_id = receipt.get("lot_id")
+        if (
+            isinstance(lot_id, bool)
+            or not isinstance(lot_id, int)
+            or lot_id not in occupied
+            or receipt.get("destroyed") is not False
+            or str(receipt.get("project_id") or "") != str(project_id)
+            or str(receipt.get("local_map_id") or "") != str(local_row["map_id"])
+        ):
+            continue
+        project = db.execute(
+            """SELECT owner_faction_id,location_id,project_kind,status,metadata_json
+                 FROM politics_projects WHERE campaign_id=? AND id=?""",
+            (campaign_id, project_id),
+        ).fetchone()
+        if (
+            not project
+            or str(project["project_kind"]) != "construction.v1"
+            or str(project["status"]) != "completed"
+            or str(project["location_id"]) != str(local_row["location_id"])
+        ):
+            continue
+        project_metadata = json.loads(project["metadata_json"] or "{}")
+        construction = project_metadata.get("construction")
+        project_receipt = (
+            construction.get("receipt") if isinstance(construction, Mapping) else None
+        )
+        if not isinstance(project_receipt, Mapping) or dict(project_receipt) != receipt:
+            continue
+        physical = receipt.get("physical_tile")
+        if not isinstance(physical, Mapping):
+            continue
+        coordinates = [physical.get(axis) for axis in ("x", "y", "z")]
+        if (
+            not str(physical.get("map_id") or "")
+            or any(isinstance(value, bool) or not isinstance(value, int)
+                   for value in coordinates)
+        ):
+            continue
+        tile = db.execute(
+            """SELECT terrain_hp,state_json FROM spatial_tiles
+                 WHERE campaign_id=? AND map_id=? AND x=? AND y=? AND z=?""",
+            (
+                campaign_id,
+                physical["map_id"],
+                physical["x"],
+                physical["y"],
+                physical["z"],
+            ),
+        ).fetchone()
+        if not tile or float(tile["terrain_hp"]) <= 0.0:
+            continue
+        tile_state = json.loads(tile["state_json"] or "{}")
+        binding = tile_state.get("construction")
+        if (
+            not isinstance(binding, Mapping)
+            or str(binding.get("receipt_id") or "") != str(receipt.get("id") or "")
+            or str(binding.get("project_id") or "") != str(project_id)
+            or str(binding.get("local_map_id") or "") != str(local_row["map_id"])
+            or binding.get("lot_id") != lot_id
+            or str(binding.get("service_id") or "")
+            != str(receipt.get("service_id") or "")
+            or str(binding.get("location_id") or "")
+            != str(local_row["location_id"])
+        ):
+            continue
+        authorized.add(lot_id)
+    if authorized != occupied:
+        raise ValueError(
+            "occupied development reserve lacks a surviving completed construction binding"
+        )
+    return authorized
+
+
+def upsert_constructed_route_db(
+    db: sqlite3.Connection,
+    campaign_id: str,
+    route_contract: Mapping[str, Any],
+    *,
+    revision: int,
+    when: datetime,
+    allow_canonical: bool = False,
+) -> dict[str, Any]:
+    """Validate and add one constructed route to a persisted WESPACE atlas.
+
+    This is the transaction-local owner boundary used by elapsed construction.
+    It deliberately rebuilds and validates the complete persisted package, so an
+    incremental caller cannot bypass the same terrain, geometry, crossing,
+    provenance, size, or canonical rules used at initial promotion.
+    """
+    campaign_id = _identifier(campaign_id, "campaign_id")
+    if isinstance(revision, bool) or not isinstance(revision, int) or revision < 0:
+        raise ValueError("constructed route revision must be a non-negative integer")
+    if not isinstance(when, datetime) or when.tzinfo is None:
+        raise ValueError("constructed route time must be timezone-aware")
+    if not isinstance(allow_canonical, bool):
+        raise TypeError("allow_canonical must be boolean")
+    if not isinstance(route_contract, Mapping):
+        raise TypeError("constructed route must be an object")
+    allowed = {
+        "id",
+        "atlas_id",
+        "from_id",
+        "to_id",
+        "distance_miles",
+        "travel_hours",
+        "road_quality",
+        "bidirectional",
+        "polyline_miles",
+        "crossings",
+        "metadata",
+    }
+    if set(route_contract) != allowed:
+        raise ValueError("constructed route fields do not match WESPACE contract")
+    supplied = _jsonable(dict(route_contract), "constructed_route")
+    atlas_id = _identifier(supplied["atlas_id"], "constructed_route.atlas_id")
+    route_id = _identifier(supplied["id"], "constructed_route.id")
+    from_id = _identifier(supplied["from_id"], "constructed_route.from_id")
+    to_id = _identifier(supplied["to_id"], "constructed_route.to_id")
+    atlas = db.execute(
+        "SELECT * FROM spatial_atlases WHERE campaign_id=? AND atlas_id=?",
+        (campaign_id, atlas_id),
+    ).fetchone()
+    if not atlas:
+        raise KeyError(f"unknown spatial atlas: {atlas_id}")
+    if str(atlas["mode"]) == "canonical" and not allow_canonical:
+        raise PermissionError("canonical atlas does not permit constructed routes")
+    locked = db.execute(
+        """SELECT 1 FROM canon_locks WHERE campaign_id=? AND (
+             (object_kind='spatial_atlas' AND object_id=?) OR
+             (object_kind='spatial_route' AND object_id=?) OR
+             (object_kind='location' AND object_id IN (?,?))) LIMIT 1""",
+        (campaign_id, atlas_id, route_id, from_id, to_id),
+    ).fetchone()
+    if locked:
+        raise PermissionError("constructed route geography is canon-locked")
+    endpoint_conflict = db.execute(
+        """SELECT route_id FROM spatial_routes WHERE campaign_id=? AND atlas_id=?
+           AND route_id<>? AND ((from_location_id=? AND to_location_id=?) OR
+             (from_location_id=? AND to_location_id=?)) LIMIT 1""",
+        (campaign_id, atlas_id, route_id, from_id, to_id, to_id, from_id),
+    ).fetchone()
+    if endpoint_conflict:
+        raise ValueError("constructed route endpoints already have a WESPACE route")
+
+    atlas_value = {
+        "id": atlas_id,
+        "name": str(atlas["name"]),
+        "width_units": int(atlas["width_units"]),
+        "height_units": int(atlas["height_units"]),
+        "miles_per_unit": float(atlas["miles_per_unit"]),
+        "bounds_miles": json.loads(atlas["bounds_json"]),
+        "terrain": json.loads(atlas["terrain_json"]),
+        "features": json.loads(atlas["features_json"]),
+        "provenance": json.loads(atlas["provenance_json"]),
+    }
+    place_rows = db.execute(
+        """SELECT p.*,l.name,l.description,l.region FROM spatial_places p
+           JOIN locations l ON l.campaign_id=p.campaign_id AND l.id=p.location_id
+           WHERE p.campaign_id=? AND p.atlas_id=? ORDER BY p.location_id""",
+        (campaign_id, atlas_id),
+    ).fetchall()
+    places = [
+        {
+            "location_id": str(row["location_id"]),
+            "name": str(row["name"]),
+            "description": str(row["description"]),
+            "region": str(row["region"]),
+            "x_miles": float(row["x_miles"]),
+            "y_miles": float(row["y_miles"]),
+            "terrain_cell_id": int(row["terrain_cell_id"]),
+            "biome": str(row["biome"]),
+            "local_map_id": str(row["local_map_id"]),
+            "metadata": json.loads(row["metadata_json"]),
+        }
+        for row in place_rows
+    ]
+    local_rows = db.execute(
+        """SELECT * FROM spatial_local_maps WHERE campaign_id=? AND atlas_id=?
+           ORDER BY map_id""",
+        (campaign_id, atlas_id),
+    ).fetchall()
+    local_maps = [
+        {
+            "id": str(row["map_id"]),
+            "location_id": str(row["location_id"]),
+            "width_units": int(row["width_units"]),
+            "height_units": int(row["height_units"]),
+            "settlement": json.loads(row["settlement_json"]),
+            "metadata": json.loads(row["metadata_json"]),
+        }
+        for row in local_rows
+    ]
+    permitted_development_lots = {
+        str(row["map_id"]): _authorized_development_lots_db(db, campaign_id, row)
+        for row in local_rows
+    }
+    route_rows = db.execute(
+        """SELECT * FROM spatial_routes WHERE campaign_id=? AND atlas_id=?
+           ORDER BY route_id""",
+        (campaign_id, atlas_id),
+    ).fetchall()
+    routes = [
+        {
+            "id": str(row["route_id"]),
+            "from_id": str(row["from_location_id"]),
+            "to_id": str(row["to_location_id"]),
+            "distance_miles": float(row["distance_miles"]),
+            "travel_hours": float(row["travel_hours"]),
+            "road_quality": str(row["road_quality"]),
+            "bidirectional": bool(row["bidirectional"]),
+            "polyline_miles": json.loads(row["polyline_json"]),
+            "crossings": json.loads(row["crossings_json"]),
+            "metadata": json.loads(row["metadata_json"]),
+        }
+        for row in route_rows
+        if str(row["route_id"]) != route_id
+    ]
+    candidate = {key: value for key, value in supplied.items() if key != "atlas_id"}
+    routes.append(candidate)
+    routes.sort(key=lambda item: str(item["id"]))
+    package: dict[str, Any] = {
+        "contract": WESPACE_VERSION,
+        "mode": str(atlas["mode"]),
+        "atlas": atlas_value,
+        "places": places,
+        "routes": routes,
+        "local_maps": local_maps,
+    }
+    package["digest"] = _package_digest(package)
+    normalized = validate_spatial_package(
+        package,
+        _permitted_development_lots=permitted_development_lots,
+    )
+    normalized_route = next(
+        route for route in normalized["routes"] if route["id"] == route_id
+    )
+    existing = next(
+        (row for row in route_rows if str(row["route_id"]) == route_id), None
+    )
+    if existing is not None:
+        persisted = {
+            "id": str(existing["route_id"]),
+            "from_id": str(existing["from_location_id"]),
+            "to_id": str(existing["to_location_id"]),
+            "distance_miles": float(existing["distance_miles"]),
+            "travel_hours": float(existing["travel_hours"]),
+            "road_quality": str(existing["road_quality"]),
+            "bidirectional": bool(existing["bidirectional"]),
+            "polyline_miles": json.loads(existing["polyline_json"]),
+            "crossings": json.loads(existing["crossings_json"]),
+            "metadata": json.loads(existing["metadata_json"]),
+        }
+        if persisted != normalized_route:
+            raise ValueError("constructed route id conflicts with persisted geometry")
+        return {
+            "status": "replayed",
+            "campaign_id": campaign_id,
+            "atlas_id": atlas_id,
+            "route": normalized_route,
+            "digest": str(atlas["semantic_digest"]),
+        }
+    timestamp = when.astimezone(timezone.utc).isoformat()
+    db.execute(
+        """INSERT INTO spatial_routes(
+               campaign_id,atlas_id,route_id,from_location_id,to_location_id,
+               distance_miles,travel_hours,road_quality,bidirectional,polyline_json,
+               crossings_json,metadata_json,updated_at)
+           VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+        (
+            campaign_id,
+            atlas_id,
+            route_id,
+            normalized_route["from_id"],
+            normalized_route["to_id"],
+            normalized_route["distance_miles"],
+            normalized_route["travel_hours"],
+            normalized_route["road_quality"],
+            int(normalized_route["bidirectional"]),
+            _canonical_json(normalized_route["polyline_miles"]),
+            _canonical_json(normalized_route["crossings"]),
+            _canonical_json(normalized_route["metadata"]),
+            timestamp,
+        ),
+    )
+    db.execute(
+        """UPDATE spatial_atlases SET semantic_digest=?,updated_at=?
+           WHERE campaign_id=? AND atlas_id=?""",
+        (normalized["digest"], timestamp, campaign_id, atlas_id),
+    )
+    return {
+        "status": "created",
+        "campaign_id": campaign_id,
+        "atlas_id": atlas_id,
+        "route": normalized_route,
+        "digest": normalized["digest"],
+    }
+
+
+_FOUNDING_FIELDS = {
+    "atlas_id", "source_location_id", "location_id", "terrain_cell_id",
+    "name", "description", "region", "population_basis", "seed",
+}
+
+
+def _founding_spec(value: Mapping[str, Any]) -> dict[str, Any]:
+    if not isinstance(value, Mapping):
+        raise TypeError("founded settlement contract must be an object")
+    if set(value) != _FOUNDING_FIELDS:
+        raise ValueError("founded settlement fields do not match WESPACE contract")
+    out = _jsonable(dict(value), "founded_settlement")
+    for key in ("atlas_id", "source_location_id", "location_id"):
+        out[key] = _identifier(out[key], f"founded_settlement.{key}")
+    if out["source_location_id"] == out["location_id"]:
+        raise ValueError("founded settlement must differ from its source")
+    out["terrain_cell_id"] = _bounded_int(
+        out["terrain_cell_id"], "founded_settlement.terrain_cell_id",
+        low=0, high=10_000_000,
+    )
+    out["population_basis"] = _bounded_int(
+        out["population_basis"], "founded_settlement.population_basis",
+        low=20, high=200_000,
+    )
+    for key, bound in (("name", 200), ("description", 5000), ("region", 200)):
+        if not isinstance(out[key], str) or (key == "name" and not out[key].strip()):
+            raise ValueError(f"founded_settlement.{key} must be text")
+        if len(out[key]) > bound:
+            raise ValueError(f"founded_settlement.{key} exceeds {bound} characters")
+    if not isinstance(out["seed"], (str, int)) or isinstance(out["seed"], bool):
+        raise ValueError("founded_settlement.seed must be text or integer")
+    return out
+
+
+def _founding_ids(spec: Mapping[str, Any]) -> tuple[str, str]:
+    material = "\0".join(
+        str(spec[key])
+        for key in ("atlas_id", "source_location_id", "location_id", "terrain_cell_id")
+    )
+    digest = hashlib.sha256(material.encode()).hexdigest()[:24]
+    return f"local:founding:{digest}", f"route:founding:{digest}"
+
+
+def derive_founded_settlement_db(
+    db: sqlite3.Connection,
+    campaign_id: str,
+    contract: Mapping[str, Any],
+    *,
+    _allow_existing: bool = False,
+) -> dict[str, Any]:
+    """Read-only derivation of a place, local map, and real terrain route."""
+    campaign_id = _identifier(campaign_id, "campaign_id")
+    spec = _founding_spec(contract)
+    atlas = db.execute(
+        "SELECT * FROM spatial_atlases WHERE campaign_id=? AND atlas_id=?",
+        (campaign_id, spec["atlas_id"]),
+    ).fetchone()
+    if not atlas:
+        raise KeyError(f"unknown spatial atlas: {spec['atlas_id']}")
+    if str(atlas["mode"]) != "original":
+        raise PermissionError("settlements may be founded only in an original atlas")
+    local_map_id, route_id = _founding_ids(spec)
+    locked = db.execute(
+        """SELECT 1 FROM canon_locks WHERE campaign_id=? AND (
+             (object_kind='spatial_atlas' AND object_id=?) OR
+             (object_kind='location' AND object_id IN (?,?)) OR
+             (object_kind='spatial_route' AND object_id=?)) LIMIT 1""",
+        (campaign_id, spec["atlas_id"], spec["source_location_id"],
+         spec["location_id"], route_id),
+    ).fetchone()
+    if locked:
+        raise PermissionError("founded settlement geography is canon-locked")
+    source = db.execute(
+        """SELECT * FROM spatial_places WHERE campaign_id=? AND atlas_id=?
+           AND location_id=?""",
+        (campaign_id, spec["atlas_id"], spec["source_location_id"]),
+    ).fetchone()
+    if not source:
+        raise KeyError("founding source has no place in the selected atlas")
+    conflict = db.execute(
+        """SELECT location_id FROM spatial_places WHERE campaign_id=? AND atlas_id=?
+           AND (location_id=? OR terrain_cell_id=?) LIMIT 1""",
+        (campaign_id, spec["atlas_id"], spec["location_id"],
+         spec["terrain_cell_id"]),
+    ).fetchone()
+    if conflict and not (
+        _allow_existing and str(conflict["location_id"]) == spec["location_id"]
+    ):
+        raise ValueError("founded settlement target is already occupied")
+
+    mw, _ = _mapwright()
+    from mapwright.settlement import world_terrain_field
+    terrain = mw.TerrainResult.from_dict(json.loads(atlas["terrain_json"]))
+    cells = {int(cell.id): cell for cell in terrain.cells}
+    cell = cells.get(spec["terrain_cell_id"])
+    source_cell = cells.get(int(source["terrain_cell_id"]))
+    if cell is None or source_cell is None:
+        raise ValueError("founding cell is outside persisted terrain")
+    if bool(cell.is_water) or bool(cell.is_lake):
+        raise ValueError("founded settlement target must be dry land")
+    roads = mw.RegionalRoadGenerator().generate(
+        terrain,
+        [(float(source_cell.cx), float(source_cell.cy)),
+         (float(cell.cx), float(cell.cy))],
+    )
+    roads = [
+        road for road in roads
+        if 2 <= len(road.cells) <= MAX_ROUTE_POINTS
+    ]
+    if len(roads) != 1:
+        raise ValueError("founding target has no unique terrain route")
+    road_ids = [int(value) for value in roads[0].cells]
+    endpoints = (road_ids[0], road_ids[-1])
+    expected = (int(source_cell.id), int(cell.id))
+    if endpoints == expected[::-1]:
+        road_ids.reverse()
+    elif endpoints != expected:
+        raise ValueError("founding route does not terminate at both settlements")
+    if any(
+        second not in cells[first].neighbors
+        for first, second in pairwise(road_ids)
+    ):
+        raise ValueError("founding route is not terrain-neighbor continuous")
+    road_cells = [cells[value] for value in road_ids]
+    scale = float(atlas["miles_per_unit"])
+    polyline = [
+        [round(float(value.cx) * scale, 8), round(float(value.cy) * scale, 8)]
+        for value in road_cells
+    ]
+    distance = round(sum(
+        math.hypot(b[0] - a[0], b[1] - a[1])
+        for a, b in pairwise(polyline)
+    ), 8)
+    if distance <= 0:
+        raise ValueError("founding route must have positive length")
+    travel_hours = round(
+        distance / PACE_MILES_PER_ELAPSED_DAY * ELAPSED_DAY_HOURS, 8
+    )
+    if travel_hours > MAX_ROUTE_TRAVEL_HOURS:
+        raise ValueError("founding route exceeds the maximum travel time")
+    crossings = _route_crossings(road_cells)
+    structures = {item["structure"] for item in crossings}
+    quality = (
+        "road_with_ferry" if "ferry" in structures
+        else "road_with_bridge" if "bridge" in structures else "road"
+    )
+    route_metadata = {
+        "road_cells": road_ids,
+        "crossings": crossings,
+        "transport_mode": "mixed" if crossings else "road",
+        "pace_miles_per_elapsed_day": PACE_MILES_PER_ELAPSED_DAY,
+        "elapsed_day_hours": ELAPSED_DAY_HOURS,
+        "travel_time_formula":
+            "distance_miles / 24 miles_per_day * 24 elapsed_hours",
+        "civilization_expansion": {
+            "contract": "WE-CIVILIZATION-EXPANSION-1.0"
+        },
+    }
+    route = {
+        "id": route_id, "from_id": spec["source_location_id"],
+        "to_id": spec["location_id"], "distance_miles": distance,
+        "travel_hours": travel_hours, "road_quality": quality,
+        "bidirectional": True, "polyline_miles": polyline,
+        "crossings": crossings, "metadata": route_metadata,
+    }
+
+    width, height = int(atlas["width_units"]), int(atlas["height_units"])
+    coastal = any(
+        cells[value].is_water or cells[value].is_lake for value in cell.neighbors
+    )
+    config = mw.SettlementConfig(
+        population=spec["population_basis"], irregularity=0.62,
+        lot_size=10.0, wealth=0.45, era=0.3, layout="organic",
+        purpose="port" if coastal else "general",
+        walled=spec["population_basis"] >= 3500, coastal=bool(coastal),
+    )
+    span = 8.0
+    rx = min(max(float(cell.cx) - span / 2, 0), max(0, width - span))
+    ry = min(max(float(cell.cy) - span / 2, 0), max(0, height - span))
+    rw, rh = min(span, float(width)), min(span, float(height))
+    town = mw.SettlementGenerator(mw.SeededRNG(
+        _seed_int(spec["seed"], spec["atlas_id"], f"founding:{spec['location_id']}")
+    )).generate(
+        80, 60, config,
+        terrain=world_terrain_field(terrain, (rx, ry, rw, rh)),
+    )
+    town.name = spec["name"]
+    local_metadata = {
+        "scale_kind": "local_layout_units",
+        "meters_per_unit": LOCAL_METERS_PER_UNIT,
+        "parent_region_units": [rx, ry, rw, rh],
+        "north_up": True, "coastal": bool(coastal),
+        "population_basis": spec["population_basis"],
+        "civilization_expansion": {
+            "contract": "WE-CIVILIZATION-EXPANSION-1.0"
+        },
+    }
+    provenance = json.loads(atlas["provenance_json"])
+    if (provenance.get("settings") or {}).get("reserve_development") is True:
+        local_metadata["development_reserve"] = _reserve_development_sites(town)
+    local_map = {
+        "id": local_map_id, "location_id": spec["location_id"],
+        "width_units": int(town.width), "height_units": int(town.height),
+        "settlement": town.to_dict(), "metadata": local_metadata,
+    }
+    place = {
+        "location_id": spec["location_id"], "name": spec["name"],
+        "description": spec["description"], "region": spec["region"],
+        "x_miles": round(float(cell.cx) * scale, 8),
+        "y_miles": round(float(cell.cy) * scale, 8),
+        "terrain_cell_id": int(cell.id), "biome": cell.biome.name.lower(),
+        "local_map_id": local_map_id,
+        "metadata": {
+            "mapwright_cell": int(cell.id),
+            "civilization_expansion": {
+                "contract": "WE-CIVILIZATION-EXPANSION-1.0"
+            },
+        },
+    }
+    link = {
+        "from_id": route["from_id"], "to_id": route["to_id"],
+        "travel_hours": travel_hours, "road_quality": quality,
+        "bidirectional": True,
+        "metadata": {
+            "spatial_contract": WESPACE_VERSION,
+            "spatial_route_id": route_id, "distance_miles": distance,
+            "crossings": crossings,
+            "transport_mode": route_metadata["transport_mode"],
+        },
+    }
+    return {
+        "contract": "WE-CIVILIZATION-EXPANSION-1.0",
+        "place": place, "local_map": local_map, "route": route,
+        "link": link, "travel_hours": travel_hours,
+    }
+
+
+def upsert_founded_settlement_db(
+    db: sqlite3.Connection,
+    campaign_id: str,
+    contract: Mapping[str, Any],
+    *,
+    revision: int,
+    when: datetime,
+) -> dict[str, Any]:
+    """Add a founded place/local map/route through full-package validation."""
+    if isinstance(revision, bool) or not isinstance(revision, int) or revision < 0:
+        raise ValueError("founded settlement revision must be non-negative")
+    if not isinstance(when, datetime) or when.tzinfo is None:
+        raise ValueError("founded settlement time must be timezone-aware")
+    campaign_id = _identifier(campaign_id, "campaign_id")
+    spec = _founding_spec(contract)
+    location = db.execute(
+        """SELECT name,description,region,x,y FROM locations
+           WHERE campaign_id=? AND id=?""",
+        (campaign_id, spec["location_id"]),
+    ).fetchone()
+    if not location:
+        raise KeyError("new location must exist before spatial promotion")
+    if (
+        str(location["name"]) != spec["name"]
+        or str(location["description"]) != spec["description"]
+        or str(location["region"]) != spec["region"]
+    ):
+        raise ValueError("new location identity conflicts with founding contract")
+    local_id, route_id = _founding_ids(spec)
+    present = [
+        db.execute(
+            """SELECT 1 FROM spatial_places WHERE campaign_id=? AND atlas_id=?
+               AND location_id=?""",
+            (campaign_id, spec["atlas_id"], spec["location_id"]),
+        ).fetchone(),
+        db.execute(
+            """SELECT 1 FROM spatial_local_maps WHERE campaign_id=? AND map_id=?""",
+            (campaign_id, local_id),
+        ).fetchone(),
+        db.execute(
+            """SELECT 1 FROM spatial_routes WHERE campaign_id=? AND atlas_id=?
+               AND route_id=?""",
+            (campaign_id, spec["atlas_id"], route_id),
+        ).fetchone(),
+    ]
+    if any(present) and not all(present):
+        raise ValueError("partial founded settlement conflicts with persisted geography")
+    derived = derive_founded_settlement_db(
+        db, campaign_id, spec, _allow_existing=all(present)
+    )
+    if all(present):
+        if (
+            location["x"] is None or location["y"] is None
+            or abs(float(location["x"]) - float(derived["place"]["x_miles"])) > 1e-8
+            or abs(float(location["y"]) - float(derived["place"]["y_miles"])) > 1e-8
+        ):
+            raise ValueError(
+                "founded location projection conflicts with spatial geography"
+            )
+        place_row = db.execute(
+            """SELECT p.*,l.name,l.description,l.region FROM spatial_places p
+               JOIN locations l ON l.campaign_id=p.campaign_id
+                 AND l.id=p.location_id
+               WHERE p.campaign_id=? AND p.atlas_id=? AND p.location_id=?""",
+            (campaign_id, spec["atlas_id"], spec["location_id"]),
+        ).fetchone()
+        local_row = db.execute(
+            """SELECT * FROM spatial_local_maps
+               WHERE campaign_id=? AND map_id=?""",
+            (campaign_id, local_id),
+        ).fetchone()
+        persisted_place = {
+            "location_id": str(place_row["location_id"]),
+            "name": str(place_row["name"]),
+            "description": str(place_row["description"]),
+            "region": str(place_row["region"]),
+            "x_miles": float(place_row["x_miles"]),
+            "y_miles": float(place_row["y_miles"]),
+            "terrain_cell_id": int(place_row["terrain_cell_id"]),
+            "biome": str(place_row["biome"]),
+            "local_map_id": str(place_row["local_map_id"]),
+            "metadata": json.loads(place_row["metadata_json"]),
+        }
+        persisted_local = {
+            "id": str(local_row["map_id"]),
+            "location_id": str(local_row["location_id"]),
+            "width_units": int(local_row["width_units"]),
+            "height_units": int(local_row["height_units"]),
+            "settlement": json.loads(local_row["settlement_json"]),
+            "metadata": json.loads(local_row["metadata_json"]),
+        }
+        if (
+            persisted_place != derived["place"]
+            or persisted_local != derived["local_map"]
+        ):
+            raise ValueError(
+                "founded settlement conflicts with persisted geography"
+            )
+        upsert_constructed_route_db(
+            db, campaign_id,
+            {"atlas_id": spec["atlas_id"], **derived["route"]},
+            revision=revision, when=when,
+        )
+        return {
+            "status": "replayed", "campaign_id": campaign_id,
+            "atlas_id": spec["atlas_id"], "location_id": spec["location_id"],
+            **derived,
+        }
+    timestamp = when.astimezone(timezone.utc).isoformat()
+    db.execute("SAVEPOINT wespace_founded_settlement")
+    try:
+        local = derived["local_map"]
+        place = derived["place"]
+        db.execute(
+            """INSERT INTO spatial_local_maps(
+               campaign_id,map_id,atlas_id,location_id,width_units,height_units,
+               settlement_json,metadata_json,updated_at) VALUES(?,?,?,?,?,?,?,?,?)""",
+            (campaign_id, local["id"], spec["atlas_id"], spec["location_id"],
+             local["width_units"], local["height_units"],
+             _canonical_json(local["settlement"]),
+             _canonical_json(local["metadata"]), timestamp),
+        )
+        db.execute(
+            """INSERT INTO spatial_places(
+               campaign_id,atlas_id,location_id,x_miles,y_miles,terrain_cell_id,
+               biome,local_map_id,metadata_json,updated_at)
+               VALUES(?,?,?,?,?,?,?,?,?,?)""",
+            (campaign_id, spec["atlas_id"], spec["location_id"],
+             place["x_miles"], place["y_miles"], place["terrain_cell_id"],
+             place["biome"], local["id"], _canonical_json(place["metadata"]),
+             timestamp),
+        )
+        cursor = db.execute(
+            """UPDATE locations SET x=?,y=?,updated_at=?
+               WHERE campaign_id=? AND id=?""",
+            (
+                place["x_miles"], place["y_miles"], timestamp,
+                campaign_id, spec["location_id"],
+            ),
+        )
+        if cursor.rowcount != 1:
+            raise KeyError("new location disappeared during spatial promotion")
+        route_result = upsert_constructed_route_db(
+            db, campaign_id,
+            {"atlas_id": spec["atlas_id"], **derived["route"]},
+            revision=revision, when=when,
+        )
+        db.execute("RELEASE SAVEPOINT wespace_founded_settlement")
+    except Exception:
+        db.execute("ROLLBACK TO SAVEPOINT wespace_founded_settlement")
+        db.execute("RELEASE SAVEPOINT wespace_founded_settlement")
+        raise
+    return {
+        "status": "created", "campaign_id": campaign_id,
+        "atlas_id": spec["atlas_id"], "location_id": spec["location_id"],
+        **derived, "digest": route_result["digest"],
+    }
+
+
+def _actor_visible_scene_exit_ids_db(
+    engine: Any,
+    db: sqlite3.Connection,
+    campaign_id: str,
+    actor_kind: str,
+    actor_id: str,
+    location_id: str,
+    *,
+    limit: int = 24,
+) -> set[str]:
+    """Return the bounded exits the existing player-scene projection permits."""
+
+    if actor_kind != "character":
+        return set()
+    actor = db.execute(
+        """SELECT location,status FROM characters
+           WHERE campaign_id=? AND id=?""",
+        (campaign_id, actor_id),
+    ).fetchone()
+    if (
+        actor is None
+        or str(actor["status"] or "") != "alive"
+        or str(actor["location"] or "") != location_id
+    ):
+        return set()
+    from .public_visibility import public_location, public_road
+    rows = db.execute(
+        """SELECT l.to_id,l.metadata_json,p.state_json FROM location_links l
+           JOIN locations p ON p.campaign_id=l.campaign_id AND p.id=l.to_id
+           WHERE l.campaign_id=? AND l.from_id=?
+           ORDER BY l.travel_hours,l.to_id""",
+        (campaign_id, location_id),
+    )
+    visible = set()
+    for row in rows:
+        if (public_road(engine._loads(row["metadata_json"]))
+                and public_location(engine._loads(row["state_json"]))
+                and engine._actor_can_enter_location_db(db, campaign_id, actor_kind, actor_id, row["to_id"])):
+            visible.add(str(row["to_id"]))
+            if len(visible) >= max(1, min(int(limit), 24)):
+                break
+    return visible
+
+
+def _actor_known_location_ids_db(
+    db: sqlite3.Connection,
+    campaign_id: str,
+    actor_id: str,
+    current_location_id: str,
+    *,
+    visible_location_ids: Collection[str] = (),
+) -> set[str]:
+    """Return canonical actor knowledge plus explicitly visible scene exits."""
+
+    known = {current_location_id}
+    known.update(
+        str(row["location_id"])
+        for row in db.execute(
+            """SELECT location_id FROM spatial_discoveries
+               WHERE campaign_id=? AND viewer_id=?""",
+            (campaign_id, actor_id),
+        )
+    )
+    known.update(
+        str(location_id)
+        for location_id in visible_location_ids
+        if isinstance(location_id, str) and location_id
+    )
+    return known
+
+
+def preview_actor_travel(
+    engine: Any,
+    campaign_id: str,
+    actor_kind: str,
+    actor_id: str,
+    destination: str,
+) -> dict[str, Any]:
+    """Project one actor-scoped location journey without reserving or moving.
+
+    The aggregate route is resolved by the same Dijkstra helper used by
+    ``actor.move`` action-time planning.  Per-leg details come only from the
+    selected ``location_links`` rows, and route metadata is deliberately
+    allowlisted rather than returned wholesale.
+    """
+
+    from datetime import timedelta
+
+    from .action_time import MAX_PLAYER_TIME_ADVANCE_MINUTES
+
+    max_legs = 64
+    campaign_id = engine._clean_id(campaign_id)
+    actor_id = engine._clean_id(actor_id)
+    destination = engine._clean_id(destination)
+    with engine._db() as db:
+        actor = engine._get_actor_db(
+            db, campaign_id, actor_kind, actor_id
+        )
+        origin = str(actor["location"])
+        route = engine._route_locations_db(
+            db,
+            campaign_id,
+            origin,
+            destination,
+            actor_kind=actor_kind,
+            actor_id=actor_id,
+        )
+        campaign = db.execute(
+            "SELECT world_time,revision FROM campaigns WHERE id=?",
+            (campaign_id,),
+        ).fetchone()
+        if campaign is None:
+            raise KeyError(f"unknown campaign: {campaign_id}")
+
+        world_time = str(campaign["world_time"])
+        revision = int(campaign["revision"])
+        if not route.get("reachable"):
+            return {
+                "mode": "travel",
+                "from": origin,
+                "to": destination,
+                "reachable": False,
+                "travel_supported": False,
+                "unavailable_reason": "route_unreachable",
+                "world_time": world_time,
+                "revision": revision,
+                "canonical_route": True,
+                "atomic": True,
+                "interruptible": False,
+                "companion_following": "same_route_subject_to_individual_access",
+            }
+
+        travel_hours = float(route.get("travel_hours", 0.0))
+        if not math.isfinite(travel_hours) or travel_hours < 0:
+            raise ValueError("canonical actor route has invalid travel time")
+        default_minutes = int(math.ceil(travel_hours * 60.0))
+        within_time_limit = default_minutes <= MAX_PLAYER_TIME_ADVANCE_MINUTES
+        path = [str(value) for value in route.get("path") or []]
+        hop_count = int(route.get("hops", max(0, len(path) - 1)))
+        if not path or path[0] != origin or path[-1] != destination:
+            raise ValueError("canonical actor route has invalid endpoints")
+
+        # Location records and graph connectivity are not player knowledge.
+        # Reuse the actor-known relation used by action references and spatial
+        # map projection: current/discovered locations plus the bounded exits
+        # the existing player-scene projection makes directly selectable.
+        # Access remains independently enforced by the canonical actor-scoped
+        # route helper above.
+        visible_exit_ids = _actor_visible_scene_exit_ids_db(
+            engine,
+            db,
+            campaign_id,
+            actor_kind,
+            actor_id,
+            origin,
+        )
+        actor_known = _actor_known_location_ids_db(
+            db,
+            campaign_id,
+            actor_id,
+            origin,
+            visible_location_ids=visible_exit_ids,
+        )
+        route_detail_bounded = len(path) <= max_legs + 1
+        route_detail_known = all(location_id in actor_known for location_id in path)
+        path_complete = route_detail_bounded and route_detail_known
+        disclosed_path = (
+            path
+            if path_complete
+            else ([origin] if origin == destination else [origin, destination])
+        )
+        disclosed_legs: list[dict[str, Any]] = []
+        crossing_budget = 64
+        measured_distance = 0.0
+        distance_complete = route_detail_bounded
+        selected_leg_hours = 0.0
+        selected_path = path[: max_legs + 1]
+        for from_id, to_id in pairwise(selected_path):
+            row = db.execute(
+                """SELECT travel_hours,road_quality,metadata_json
+                   FROM location_links
+                   WHERE campaign_id=? AND from_id=? AND to_id=?""",
+                (campaign_id, from_id, to_id),
+            ).fetchone()
+            if row is None:
+                raise ValueError("canonical actor route lost a selected leg")
+            leg_hours = float(row["travel_hours"])
+            if not math.isfinite(leg_hours) or leg_hours < 0:
+                raise ValueError("canonical actor route leg has invalid travel time")
+            selected_leg_hours += leg_hours
+            road_quality = str(row["road_quality"])[:80]
+            metadata = json.loads(row["metadata_json"] or "{}")
+            leg_distance: float | None = None
+            interior_connection = False
+            if isinstance(metadata, Mapping):
+                distance = metadata.get("distance_miles")
+                if (
+                    isinstance(distance, (int, float))
+                    and not isinstance(distance, bool)
+                    and math.isfinite(float(distance))
+                    and float(distance) >= 0
+                ):
+                    leg_distance = float(distance)
+                construction_interior = metadata.get("construction_interior")
+                if (
+                    leg_distance is None
+                    and leg_hours == 0.0
+                    and road_quality == "interior"
+                    and isinstance(construction_interior, Mapping)
+                    and construction_interior.get("version")
+                    == "WECONSTRUCT-INTERIOR-1.0"
+                    and isinstance(construction_interior.get("receipt_id"), str)
+                    and bool(construction_interior.get("receipt_id"))
+                    and isinstance(construction_interior.get("project_id"), str)
+                    and bool(construction_interior.get("project_id"))
+                    and isinstance(
+                        construction_interior.get("parent_location_id"), str
+                    )
+                    and isinstance(
+                        construction_interior.get("interior_location_id"), str
+                    )
+                    and {
+                        construction_interior.get("parent_location_id"),
+                        construction_interior.get("interior_location_id"),
+                    }
+                    == {from_id, to_id}
+                    and construction_interior.get("parent_location_id")
+                    != construction_interior.get("interior_location_id")
+                ):
+                    leg_distance = 0.0
+                    interior_connection = True
+            if leg_distance is None:
+                distance_complete = False
+            else:
+                measured_distance += leg_distance
+
+            # If either endpoint remains unknown, omit the entire identifying
+            # leg.  In particular, do not leak route ids, crossing counts, or
+            # the existence of a private/undiscovered intermediate location.
+            if from_id not in actor_known or to_id not in actor_known:
+                continue
+            leg: dict[str, Any] = {
+                "from": from_id,
+                "to": to_id,
+                "travel_hours": leg_hours,
+                "road_quality": road_quality,
+            }
+            from .travel_terms import TERRAINS, ROUTE_KINDS
+            if isinstance(metadata, Mapping):
+                for key, known in (("terrain", TERRAINS), ("route_kind", ROUTE_KINDS)):
+                    if isinstance(metadata.get(key), str) and metadata[key] in known:
+                        leg[key] = metadata[key]
+            if leg_distance is not None:
+                leg["distance_miles"] = leg_distance
+            if interior_connection:
+                leg["interior_connection"] = True
+            if isinstance(metadata, Mapping):
+                route_id = metadata.get("spatial_route_id")
+                if isinstance(route_id, str) and _ID_RE.fullmatch(route_id):
+                    leg["spatial_route_id"] = route_id
+                transport_mode = metadata.get("transport_mode")
+                if isinstance(transport_mode, str) and transport_mode in {
+                    "road", "mixed"
+                }:
+                    leg["transport_mode"] = transport_mode
+                raw_crossings = metadata.get("crossings")
+                if isinstance(raw_crossings, list):
+                    crossings: list[dict[str, Any]] = []
+                    for raw in raw_crossings[:crossing_budget]:
+                        if not isinstance(raw, Mapping):
+                            continue
+                        kind = raw.get("kind")
+                        structure = raw.get("structure")
+                        start_index = raw.get("start_index")
+                        end_index = raw.get("end_index")
+                        if (
+                            isinstance(kind, str)
+                            and kind in {"open_water", "lake", "river"}
+                            and isinstance(structure, str)
+                            and structure in {"ferry", "bridge"}
+                            and isinstance(start_index, int)
+                            and not isinstance(start_index, bool)
+                            and isinstance(end_index, int)
+                            and not isinstance(end_index, bool)
+                            and 0 <= start_index <= end_index <= MAX_ROUTE_POINTS
+                        ):
+                            crossings.append(
+                                {
+                                    "kind": kind,
+                                    "structure": structure,
+                                    "start_index": start_index,
+                                    "end_index": end_index,
+                                }
+                            )
+                            crossing_budget -= 1
+                    if crossings:
+                        leg["crossings"] = crossings
+                    if len(raw_crossings) > len(crossings):
+                        leg["crossings_truncated"] = True
+            disclosed_legs.append(leg)
+
+        if route_detail_bounded and not math.isclose(
+            selected_leg_hours, travel_hours, rel_tol=1e-9, abs_tol=1e-9
+        ):
+            raise ValueError("canonical actor route time does not match selected legs")
+
+        from .travel_terms import journey_db
+        quote = journey_db(engine, db, campaign_id, actor_id, route) if actor_kind == "character" else {}
+        result: dict[str, Any] = {
+            **quote,
+            "mode": "travel",
+            "from": origin,
+            "to": destination,
+            "reachable": True,
+            "travel_supported": bool(quote["pace_options"]) if quote else within_time_limit,
+            "travel_hours": travel_hours,
+            "default_minutes": default_minutes,
+            "hops": hop_count,
+            "path": disclosed_path,
+            "path_complete": path_complete,
+            "legs": disclosed_legs,
+            "legs_truncated": not path_complete,
+            "distance_miles": measured_distance if distance_complete else None,
+            "distance_complete": distance_complete,
+            "world_time": world_time,
+            "revision": revision,
+            "canonical_route": True,
+            "atomic": True,
+            "interruptible": False,
+            "companion_following": "same_route_subject_to_individual_access",
+        }
+        if not path_complete:
+            result["route_detail"] = "partially_undiscovered"
+        if not distance_complete:
+            result["distance_unavailable_reason"] = (
+                "route_detail_truncated"
+                if not route_detail_bounded
+                else "selected_route_has_unmeasured_leg"
+            )
+        if quote.get("navigation") == "lost" and not result["travel_supported"]:
+            result["unavailable_reason"] = "scout_to_regain_bearings"
+        elif quote and not quote["access_allowed"]:
+            result["unavailable_reason"] = "route_access_required"
+        elif not within_time_limit and not result["travel_supported"]:
+            result["unavailable_reason"] = "route_exceeds_turn_time_limit"
+        elif quote and not quote["pace_options"]:
+            result["unavailable_reason"] = "no_available_travel_mode"
+        elif quote and not any(o["pace"] == "walk" for o in quote["pace_options"]):
+            result["pace_required"] = True
+        else:
+            try:
+                departure = datetime.fromisoformat(world_time)
+                if departure.tzinfo is not None:
+                    result["projected_arrival_world_time"] = (
+                        departure + timedelta(minutes=default_minutes)
+                    ).isoformat()
+            except (TypeError, ValueError, OverflowError):
+                pass
+        return result
 
 
 def project_spatial_map_db(
