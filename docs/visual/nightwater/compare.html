@@ -1,0 +1,16 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Nightwater • Art review</title>
+<style>
+*{box-sizing:border-box}body{max-width:1500px;margin:auto;background:#060913;color:#f4e4c6;font:16px/1.45 system-ui;padding:2vw}h1{font:normal 32px Georgia;margin:0 0 10px}nav,header{display:flex;gap:8px;align-items:center;justify-content:space-between;flex-wrap:wrap}button{background:#102036;color:#c9dedf;border:1px solid #334a63;padding:10px;border-radius:5px;cursor:pointer;font:inherit}button[aria-pressed=true]{color:#11182b;background:#ffcf8d}a{color:#89d4cf}figure{position:relative;margin:12px 0;background:black}img{display:block;width:100%}#over{position:absolute;top:0;left:0;height:100%}#line{position:absolute;top:0;bottom:0;border-left:1px solid #fafad7;pointer-events:none}label{display:flex;align-items:center;gap:12px}input{flex:1;accent-color:#ffcf8d}footer{color:#a5bace;font-size:14px}[hidden]{display:none!important}
+</style><header><h1>Nightwater · Art review</h1><nav aria-label="Compare references"><button>Prototype</button><button>Crossing</button><button>Rain</button><button>Split</button><button>Ice</button></nav></header>
+<figure><img id="base" alt=""><img id="over" src="targets/A-crossing.png" alt="Dry crossing overlaid at left"><div id="line"></div></figure>
+<label id="range">Clear<input aria-label="Amount of clear view" type="range" value="50">Rain</label>
+<p id="note" aria-live="polite"></p><footer>Art review only · These are separate from gameplay. &nbsp; <a href="prototype/World_Engine_Nightwater.html">Open the interactive prototype</a></footer>
+<script>
+const id=s=>document.getElementById(s), slider=document.querySelector('input'), buttons=Array.from(document.querySelectorAll('button'));
+const files=['prototype/World_Engine_Nightwater.png','targets/A-crossing.png','targets/B-rain.png','targets/B-rain.png','targets/C-ice.png'];
+const notes=['Renderer capture · Existing sandbox with its original composition.','Concept A · Find the crossing, player and open door. Check the silhouettes before adding movement.','Concept B · Compare the sheltered areas and wet street. Keep the player readable.','Concept comparison · Drag to examine the same composition in two weather treatments. Small differences in the posts and leaves are illustration drift. The game should keep landmarks fixed.','Concept C · Read the orange figure, rope tension and impact against the ice. Motion still needs a live test.'];
+function slide(){id('over').style.clipPath='inset(0 '+(100-slider.value)+'% 0 0)';id('line').style.left=slider.value+'%'}
+function show(i){for(const s of ['line','over','range'])id(s).hidden=i!==3;id('base').src=files[i];id('base').alt=notes[i];id('note').textContent=notes[i];buttons.forEach((b,j)=>b.setAttribute('aria-pressed',i===j));slide()}
+buttons.forEach((b,i)=>b.onclick=()=>show(i));slider.oninput=slide;show(3)
+</script></html>

@@ -2,6 +2,8 @@
 
 **Decision, 21 December 2026.** Use procedural 2D artwork, a small amount of depth information and the current world simulation. No Blender pipeline, AI call per frame, or player-facing historical comparison. Keep the town recognizable while it changes. The first milestone is a rainy crossing that works in play, even when its animation is off.
 
+[Open the offline art comparison](compare.html) after downloading the folder, or [see the three images on GitHub](TARGETS.md). The split control compares art approaches only. It is not a feature of the game.
+
 | Open | What it establishes |
 |---|---|
 | [Existing Nightwater capture](prototype/World_Engine_Nightwater.png) · [offline interactive prototype](prototype/World_Engine_Nightwater.html) | Browser art sandbox plus one recorded owner view. Download the HTML to run it locally. |
