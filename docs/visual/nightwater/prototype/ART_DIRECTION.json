@@ -1,0 +1,194 @@
+{
+  "version": 1,
+  "reference": {
+    "path": "docs/visual/RIVERHAVEN_ASCII.png",
+    "sha256": "4ec617f200256d2b4c5ba15115dbaeff541c3987a33375c80b744a6339f6b27c",
+    "size": [
+      1653,
+      952
+    ],
+    "use": "Look only. Never load as a game surface, backdrop, or template for location data."
+  },
+  "design": {
+    "columns": 88,
+    "rows": 36,
+    "world_height_fraction": 0.86,
+    "river_columns": [
+      17,
+      33
+    ],
+    "bridge_row": 21,
+    "player": [
+      44,
+      21
+    ],
+    "stall": [
+      50,
+      19
+    ],
+    "inn": [
+      69,
+      6
+    ],
+    "coordinates": "Zero-based visual cells, restricted to the reference fixture. Place the origin of each motif at its top left. The player anchor is a single cell."
+  },
+  "palette": {
+    "void": "#030408",
+    "stone": "#CBC6E5",
+    "dim": "#595774",
+    "cream": "#F4E6C7",
+    "path": "#E6AD42",
+    "light": "#FFDB55",
+    "fire": "#FF9039",
+    "water": "#00CFCF",
+    "glint": "#81FFFE",
+    "player": "#26FFFF",
+    "canopy": "#12B783",
+    "autumn": "#DD3E52",
+    "roof": "#FF5EA6",
+    "edge": "#844B7B"
+  },
+  "motifs": {
+    "cottage": [
+      [
+        "roof",
+        "   ╭──────╮  "
+      ],
+      [
+        "roof",
+        "  ╱⌒⌒⌒⌒⌒⌒⌒⌒╲ "
+      ],
+      [
+        "roof",
+        " ╱__________╲"
+      ],
+      [
+        "stone",
+        " │          │"
+      ],
+      [
+        "stone",
+        " │   ┌──┐   │"
+      ],
+      [
+        "stone",
+        " └───┘  └───┘"
+      ],
+      [
+        "light",
+        "     +      ",
+        4,
+        1
+      ],
+      [
+        "light",
+        " ▦       ▦  ",
+        4,
+        1
+      ]
+    ],
+    "stall": [
+      [
+        "roof",
+        "  ╱──────╲  "
+      ],
+      [
+        "roof",
+        " ╱________╲ "
+      ],
+      [
+        "fire",
+        " │∪∪∪∪∪∪∪∪│ "
+      ],
+      [
+        "cream",
+        " │   $    │ "
+      ],
+      [
+        "fire",
+        " └═══╧════┘ "
+      ]
+    ],
+    "tree": [
+      [
+        "canopy",
+        "  ♠♣  "
+      ],
+      [
+        "canopy",
+        " ♠♣♠♣ "
+      ],
+      [
+        "canopy",
+        "♣♠♣♠♣♠"
+      ],
+      [
+        "fire",
+        "  ╲│╱ "
+      ],
+      [
+        "fire",
+        "  ╱╨╲ "
+      ]
+    ],
+    "boat": [
+      [
+        "cream",
+        "    │╲  "
+      ],
+      [
+        "cream",
+        "   ╱│ ╲ "
+      ],
+      [
+        "cream",
+        "  ╱_│__╲"
+      ],
+      [
+        "fire",
+        "╲══════╱"
+      ]
+    ],
+    "lamp": [
+      [
+        "light",
+        " ╥ "
+      ],
+      [
+        "light",
+        "[¤]"
+      ],
+      [
+        "fire",
+        " │ "
+      ],
+      [
+        "fire",
+        " ╨ "
+      ]
+    ]
+  },
+  "motif_format": "[palette key, glyphs, optional row override, optional column offset]. Default row equals entry index, offset 0. Space is transparent. Layout by cells, not text width. Reuse and refine these sketches.",
+  "fallback": {
+    "♠": "^",
+    "♣": "*",
+    "╱": "/",
+    "╲": "\\",
+    "▦": "#",
+    "∪": "u",
+    "⌒": "~",
+    "¤": "*",
+    "│": "|",
+    "─": "-",
+    "═": "=",
+    "╥": "+",
+    "╨": "+",
+    "╧": "+",
+    "╭": "+",
+    "╮": "+",
+    "┌": "+",
+    "┐": "+",
+    "└": "+",
+    "┘": "+"
+  }
+}

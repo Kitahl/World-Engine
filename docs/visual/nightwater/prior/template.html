@@ -1,0 +1,195 @@
+<!doctype html><html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none';style-src 'unsafe-inline';script-src 'unsafe-inline'">
+<title>World Engine • Gloam Watch</title>
+<style>
+*{box-sizing:border-box}body{min-height:100vh}
+body{color:#f6e8cb;background:radial-gradient(ellipse at 26% 8%,#162837,transparent 64%),#060a11;font:16px/1.5 "Segoe UI",sans-serif;margin:0}
+main{width:min(1160px,94vw);margin:auto;padding:25px 0}
+.row,nav,section,footer{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+h1,h2{font:normal clamp(38px,4vw,54px)/1.06 Georgia,serif;margin:9px 0}
+h2{font-size:32px}header,small,footer,button,.tag{font:13px/1.4 Consolas,monospace;color:#a8bac6}
+header,.tag{text-transform:uppercase;letter-spacing:2px;color:#87cbbf;font-size:12px}
+.tag{color:#f1c574}p{margin:8px 0 16px;color:#c7d1d4}
+nav{padding:3px;border:1px solid #324355;border-radius:5px;background:#080f17;gap:3px}
+button{cursor:pointer;padding:8px 14px;border:1px solid transparent;background:transparent;border-radius:3px;font-size:14px}
+button:hover{color:white;background:#202b37}
+button[aria-pressed=true]{background:#153331;color:#a8ecda;border-color:#315953}
+button:focus-visible{outline:2px solid white}button:disabled{opacity:.55;cursor:default}
+article{margin-top:13px;border:1px solid #33434f;background:#080d16;border-radius:6px;overflow:hidden}
+#study{display:grid;grid-template-columns:1.14fr 1fr}
+figure{margin:0;display:grid;align-items:center;border-right:1px solid #2b3a46;background:radial-gradient(ellipse,#172634,#070e18 76%)}
+canvas{display:block;width:100%}
+#detail{background:radial-gradient(ellipse at 55% 73%,#251825,#080e18 72%);border:1px solid #233444;border-radius:4px}
+aside{padding:22px clamp(18px,2.4vw,33px);align-self:center}
+.tools{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:13px 0 8px}
+.tools button{border-color:#344753;font-size:13px;padding:5px 10px}
+#facts{display:block;border-top:1px solid #2b3a46;padding-top:12px;margin-top:16px}
+#base{padding:16px;overflow:auto}
+#original{min-width:890px}
+section{padding:13px 19px;border-top:1px solid #2b3a46;background:#0a121b}
+footer{margin-top:13px;font-size:12px;color:#94a4af}
+[hidden]{display:none!important}
+@media(max-width:840px){#study{grid-template-columns:1fr}figure{border:0;border-bottom:1px solid #2b3a46}#map{max-height:61vh;object-fit:contain}aside{padding:18px}header{font-size:10px}section{padding:10px}button{padding:7px 10px}}
+</style></head><body><main>
+<header class="row"><span>✧ &nbsp; World Engine &nbsp; / &nbsp; Atlas</span><span>Field study &nbsp; 01</span></header>
+<div class="row"><h1>Gloam Watch</h1>
+<nav aria-label="Drawing style"><button id="idea">Lamplight concept</button><button id="atlas">Current glyphs</button></nav></div>
+<article>
+<div id="study">
+<figure><canvas id="map" width="1240" height="1168" role="img" aria-label="Gloam Watch. Five street paths converge among nine parcels. A tenth parcel appears southwest of town after construction."></canvas></figure>
+<aside>
+<div class="tag" id="tag"></div><h2 id="heading"></h2><p id="story"></p>
+<canvas id="detail" width="984" height="426" role="img" aria-label="Illustrative ASCII close-up. Try the rain with sound to compare the drops striking a roof and the ground."></canvas>
+<div class="tools"><button id="rain" aria-pressed="false">Try rain</button><button id="sound" aria-pressed="false">Sound off</button><small id="hit"></small></div>
+<small>The house design and rain are illustrative. The save supplies the parcel and building type.</small>
+<small id="facts"></small>
+</aside></div>
+<div id="base" hidden>
+<canvas id="original" width="2640" height="1440" role="img" aria-label="Current 132 by 36 glyph output from the Atlas renderer. Framing changes when the house appears."></canvas>
+<p>When the house appears, automatic framing moves all __MOVED__ earlier parcel markers. Switch between the two observations to see it. The concept keeps the camera fixed.</p>
+<small>Recorded text and colours from World Engine 5.7 · 132 × 36 cells · font metrics approximated in the browser.</small>
+</div>
+<section><nav aria-label="Observation"><button id="then">Before</button><button id="now">After building</button></nav>
+<small id="stamp" aria-live="polite"></small><small>← Before &nbsp; → After &nbsp; · &nbsp; Hold C to compare</small></section>
+</article>
+<footer><span>Two observations from a disposable save. Controls only affect this study.</span><span>World Engine 5.7 &nbsp; / &nbsp; Offline</span></footer>
+</main><script>
+'use strict';
+const obs=__OBS__;
+const el=k=>document.getElementById(k), press=(k,on)=>el(k).setAttribute('aria-pressed',String(on));
+function get(id){let g=el(id).getContext('2d');g.setTransform(2,0,0,2,0,0);return g}
+const ink='#f4deb5',amber='#ffbb62',teal='#87c9ba',silver='#9bafc1',pink='#dd86b0';
+function text(g,s,x,y,c,z=13,align='left',glow=0){
+ g.fillStyle=c;g.font=z+'px Consolas,"Courier New",monospace';g.textAlign=align;g.textBaseline='middle';g.shadowColor=c;g.shadowBlur=glow;
+ g.fillText(s,x,y);g.shadowBlur=0
+}
+function line(g,p,c,size=1,dash=[]){
+ g.beginPath();p.forEach(([x,y],i)=>i?g.lineTo(x,y):g.moveTo(x,y));
+ g.strokeStyle=c;g.lineWidth=size;g.setLineDash(dash);g.stroke();g.setLineDash([])
+}
+function aura(g,x,y,r,c){let f=g.createRadialGradient(x,y,0,x,y,r);f.addColorStop(0,c);f.addColorStop(1,'transparent');g.fillStyle=f;g.fillRect(x-r,y-r,2*r,2*r)}
+const noise=(n)=>{const f=Math.sin(n*74.217+100.7)*8019.71;return f-Math.floor(f)};
+let current=1,base=false,holding=false,rain=false,sound=false,audio=null,frame=0,stamp=0;
+const phase=()=>holding?1-current:current;
+
+function drawTown(o){
+ let g=get('map');g.clearRect(0,0,620,584);
+ const xy=([x,y])=>[302+(x-39.5)*27,288+(y-34)*24];
+ for(let y=23;y<=45;y++)for(let x=29;x<51;x++){let [u,v]=xy([x,y]);text(g,(x%4===0&&y%4===0)?'+':'·',u,v,'#304153',12,'center')}
+ for(let i=0;i<380;i++){let x=12+noise(i)*596,y=13+noise(i+450)*551;text(g,i%7===0?"'":'.',x,y,'#263444',10)}
+ for(let i=0;i<4;i++){let x=i%2?600:20,y=i>1?558:21;line(g,[[x+(i%2?-15:15),y],[x,y],[x,y+(i>1?-15:15)]],'#6c838a')}
+ text(g,'LOCAL SURVEY',36,37,teal,13);text(g,'FIXED SCALE',580,37,silver,12,'right');
+ const loc=o.anchors[0],lots=o.geometry.lots;
+ for(let [i,l] of lots.entries()){
+    let poly=l.map(xy),home=loc&&o.ids[i]===loc.lot;
+    g.save();g.beginPath();poly.forEach(([x,y],j)=>j?g.lineTo(x,y):g.moveTo(x,y));g.closePath();
+    g.fillStyle=home?'#26202a':'#1e303c';g.fill();
+    g.strokeStyle=home?'#edba74':'#698294';g.lineWidth=home?1.4:1;g.stroke();g.clip();
+    for(let k=-600;k<650;k+=7)line(g,[[k,0],[k+600,600]],home?'#362b2d':'#293f4f',1);
+    if(home){
+      let x=poly.reduce((s,r)=>s+r[0],0)/poly.length,y=poly.reduce((s,r)=>s+r[1],0)/poly.length;
+      aura(g,x,y,89,'#a7653266');
+      ['       ▄','    /\\ ║','   /══\\╩═\\','  /____\\__\\','  │ ▪ ╥│▪ │','  └──╨─┴──┘'].forEach((s,j)=>text(g,s,x-9,y-46+j*17,j<4?pink:ink,18,'center',j===4?8:1));
+      text(g,'09',x,y+55,amber,13,'center')
+    }
+    g.restore()
+ }
+ g.lineJoin='round';g.lineCap='round';
+ for(let path of o.geometry.streets)line(g,path.map(xy),'#121a23',10);
+ for(let path of o.geometry.streets){line(g,path.map(xy),'#615647',4);line(g,path.map(xy),'#e8d8ac',2.3,[.2,5])}
+ if(loc){
+   let [x,y]=xy(lots[o.ids.indexOf(loc.lot)][1]);line(g,[[x+1,y+36],[x+39,y+36],[x+51,y+24],[x+66,y+24]],'#dab476');
+   text(g,'HOME  /  09',x+76,y+24,amber,14);
+   text(g,'New parcel',x+76,y+45,ink,14);
+ }else text(g,'9 parcels recorded',302,429,silver,14,'center');
+ text(g,'▧  PARCEL',37,543,silver,13);text(g,'···  STREET',151,543,ink,13);
+ text(g,'5 saved paths',580,543,silver,13,'right');
+}
+function original(o){
+ let g=get('original');g.fillStyle='#060710';g.fillRect(0,0,1320,720);
+ for(let [x,y,s,c] of o.baseline)for(let ch of Array.from(s)){text(g,ch,(x+.5)*10,(y+.5)*20,c,16,'center');x++}
+}
+const roof=[
+'                           ▄▄▄       ',
+'              ╱╲           ║ ║       ',
+'            ╱╱  ╲╲═════════╩═╩══╗    ',
+'          ╱╱  ◇   ╲╲⌒⌒⌒⌒⌒⌒⌒⌒⌒⌒⌒╲╲  ',
+'        ╱╱   ─┴─    ╲╲⌒⌒⌒⌒⌒⌒⌒⌒⌒⌒⌒╲╲',
+'      ╱╱──────────────╲╲═══════════╩╗',
+'      ║  ╔═╦═╗  ╔══╗  ║  ╔═╦═╗    ║',
+'      ║  ╠═╬═╣  ║  ║  ║  ╠═╬═╣    ║',
+'      ║  ╚═╩═╝  ║ ·║  ║  ╚═╩═╝    ║',
+'      ╚═════════╩══╩══╩═══════════╝'];
+const sx=22,sy=31,cw=11.25,ch=15.7,ground=187;
+function roofY(x){
+ let i=Math.round((x-sx)/cw);
+ let row=roof.findIndex(s=>s[i]&&s[i]!==' ');return row<0?ground:sy+ch*row-5;
+}
+function house(o,t){
+ let g=get('detail');g.clearRect(0,0,492,213);
+ let built=!!o.anchors.length;
+ for(let i=0;i<105;i++)text(g,i%4?'·':'.',10+noise(i)*470,9+noise(i+48)*164,'#293847',12);
+ for(let i=0;i<51;i++)text(g,i%5?'·':'─',5+i*9.5,ground+noise(i)*9,'#705844',14);
+ if(built){
+    aura(g,244,139,125,'#b159272e');for(let i of [11,27])aura(g,sx+cw*i,sy+ch*7,61,'#ff8e2a55');
+    roof.forEach((s,j)=>Array.from(s).forEach((c,i)=>{
+      if(c===' ')return;
+      let lit=j>5&&j<9&&((i>=9&&i<=13)||(i>=25&&i<=29));
+      text(g,c,sx+i*cw,sy+j*ch,lit?'#ffce6b':j<6?(c==='⌒'?'#b95d91':'#ed9abc'):ink,17,'center',lit?11:0)
+    }));
+ }else {text(g,'No home recorded',246,98,silver,15,'center');text(g,'·   ·   ·',246,126,teal,13,'center')}
+ if(rain)for(let i=0;i<38;i++){
+    const x=13+noise(i+18)*459, end=built?roofY(x):ground,period=860+noise(i)*875;
+    let run=(t+noise(i+17)*period)%period,dy=(run-560)*.37;
+    if(dy<0&&end+dy>5)text(g,'╱',x,end+dy,i%3?'#78a8bb':'#b2e0dd',12,'center');
+    if(dy>=0&&dy<46){
+       const onRoof=end<ground;
+       text(g,dy<19?'*':'· ˙',x,end-2,onRoof?'#ffe6a5':'#80c9d9',12,'center',5);
+       if(sound&&run-560<t-stamp&&i%5===0)tap(onRoof,x)
+    }
+ }
+}
+function tap(hard,x){
+ if(!audio||audio.state!=='running')return;
+ const n=audio.createOscillator(),v=audio.createGain(),t=audio.currentTime;
+ n.type=hard?'triangle':'sine';n.frequency.value=(hard?980:300)+x*.4;v.gain.setValueAtTime(.018,t);v.gain.exponentialRampToValueAtTime(.0001,t+.054);
+ n.connect(v);v.connect(audio.destination);n.start();n.stop(t+.06)
+}
+function animate(t){if(!rain||base||document.hidden){frame=0;return}
+ if(t-stamp>40){house(obs[phase()],t);stamp=t}
+ frame=requestAnimationFrame(animate)
+}
+
+function draw(){
+ const n=phase(),o=obs[n];press('then',!n);press('now',n===1);press('atlas',base);press('idea',!base);
+ el('study').hidden=base;el('base').hidden=!base;el('stamp').textContent=(n?'Day 2 · 00:40':'Day 1 · 08:00')+' UTC  /  '+o.lots+' parcels';
+ if(frame)cancelAnimationFrame(frame);frame=0;
+ if(base){original(o);return}
+ el('tag').textContent=n?'Lot 09   /   Housing':'First observation';
+ el('heading').textContent=n?'Modest Home':'Before construction';
+ el('story').textContent=n?'Four timber purchases and four work shifts later, a home stands southwest of town. The original nine parcels stayed put.':'The market, lodging and freight office appear in town. Their exact addresses are unknown. The street plan leaves the question open.';
+ el('facts').textContent='Known in town · '+o.serviceNames.filter(x=>x!==o.anchors[0]?.name).map(x=>x.replace(o.place+' ','')).join(' / ')+' · No verified parcel for these services.';
+ el('hit').textContent=rain?(n?'Roof + ground':'Ground only'):'Illustrative close-up';
+ drawTown(o);stamp=performance.now();house(o,stamp);if(rain&&!document.hidden)frame=requestAnimationFrame(animate)
+}
+function setPhase(n){holding=false;current=n;draw()}
+el('then').onclick=()=>setPhase(0);el('now').onclick=()=>setPhase(1);
+el('atlas').onclick=()=>{base=true;draw()};el('idea').onclick=()=>{base=false;draw()};
+el('rain').onclick=()=>{rain=!rain;press('rain',rain);el('rain').textContent=rain?'Stop rain':'Try rain';draw()};
+el('sound').onclick=async()=>{
+ try{
+ if(!audio)audio=new AudioContext();if(audio.state==='suspended')await audio.resume();
+ sound=!sound;if(sound&&!rain)el('rain').click();
+ press('sound',sound);el('sound').textContent=sound?'Sound on':'Sound off'
+ }catch{el('sound').disabled=true;el('sound').textContent='Audio unavailable'}
+};
+addEventListener('keydown',e=>{
+ if(e.ctrlKey||e.altKey||e.metaKey)return;
+ if(e.code==='ArrowRight')setPhase(1);else if(e.code==='ArrowLeft')setPhase(0);
+ else if(e.code==='KeyC'){e.preventDefault();if(!holding){holding=true;draw()}}
+});
+function release(){if(holding){holding=false;draw()}}
+addEventListener('keyup',e=>{if(e.code==='KeyC')release()});addEventListener('blur',release);
+document.addEventListener('visibilitychange',draw);draw()
+</script></body></html>

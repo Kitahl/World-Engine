@@ -1,0 +1,27 @@
+# Nightwater • World Engine glyph art study
+
+Open **World_Engine_Nightwater.html** locally. It needs no server, engine installation, Blender, downloads, accounts or API keys. The embedded scene is the whole interactive study. The PNG shows a capture of the initial composition.
+
+## What to try
+
+Select the mill wheel, market, guard or bridge. Click the selected object again to zoom. Arrow keys cycle targets, Enter toggles zoom when the scene has focus and Escape returns. Use the controls to change season, weather and lamps. Try New design to vary width of the river, housing height and roof palettes. Build workshop replaces the growing beds once per page load. Reloading starts a new sandbox. Pause stops decorative animation. No history comparison is present.
+
+**Nightwater** is a staged river town with procedural parts. Buildings have planned sites. The bridge derives its length from the river. **Gloam Watch** is a read-only export from a disposable World Engine 5.7 owner session, at the end of a home construction journey. It uses the saved polygons and paths. The house is registered to the only verified building site, lot 9. Its look is illustrative. Market, freight and lodging are listed separately because they lacked exact addresses. Weather and seasons are art controls. No control writes a game event, advances a save or opens a live profile.
+
+## Technique
+
+A 256 × 108 field supplies 27,648 small texture positions and 24-bit colour. The renderer combines Unicode text, cell backgrounds, lighting gradients and map paths. It stores the static drawing in memory. A separate visual tick adds water glints, surface highlights, particles, the wheel and smoke. A roof height lookup stops precipitation. Window geometry, timber, roof texture, shutters, doorway and sign share building dimensions. The focus outline is drawn last. Large characters preserve the important targets at a distance. At two-times zoom this experiment magnifies the existing art. A production close-up should generate finer glyphs for the same object.
+
+The sample draws from the terrain connections in [Tiled](https://docs.mapeditor.org/en/stable/manual/terrain/), the scripted motion in [Cogmind](https://www.gridsagegames.com/blog/2014/03/particle-effects/), and the principle of preserving contours in [Xu et al.](https://ttwong12.github.io/papers/asciiart/asciiart.html). No outside graphics or game code are embedded. The design still needs a recognition test against the existing desktop view. Visual ambition is a goal, and no industry-first claim is made.
+
+## Integration order
+
+1. Use the existing desktop session at one revision. Preserve the active local map ID and each lot ID in standalone_spatial.py. Pass only actor-visible buildings from world_engine/engine.py through standalone_player.py. Join only unique addresses. Keep the desktop service display cap separate from map identity. Never bind by array order, similar names or a guessed address. Keep unknown sites in the action list. If world generation has no trusted placement, add compatible sites there at creation time.
+2. Reuse the desktop renderer and option review in standalone_glyphs.py and standalone_map.py. Translate the drawing recipes into cached layers for the current Python UI. Keep the existing action IDs, keyboard selection, confirmation and stale-state checks. In this study clicks inspect artwork. In play a click can only offer the actor's current legal choices. An artist's crossing never adds an actual route.
+3. For each world object choose a stable silhouette, material family, activity layer and optional decoration from permitted facts. Use a public identity and cosmetic seed. A home, forge, shop and guild can share footprint fitting and doors. Flora and creatures can share body plans, growth and pose variants. Equipment attaches only at known slots. If the view lacks space keep a readable single-cell symbol and offer an enlarged inspection. Keep decoration away from labels and actor cells.
+4. Give the simulation sole control of change. Advance buildings by observed construction stages, crops by growth stage, trade by actual stock, and wheel motion by operating state if known. If the world is running, consume current snapshots as revisions arrive. When it is paused only decorative effects may move. Drop stale frames and update affected cells plus shared borders. Never calculate private facts or reroll art on repaint.
+5. In a disposable town test real movement, market trade, one work shift, completion, an occupied crossing and reopen. Confirm an executed action produces one receipt, a closed route stays closed, location, money and time match the simulation, and a private home stays private. Benchmark redraw cost and keyboard response on the target PC. These production checks are outstanding.
+
+## Rebuild and inspect
+
+The standalone HTML includes all source needed to view the study. In the extracted kit, run `python night.py` to rebuild it from the template, the public sample and project art configuration. Run `node night_test.cjs` for isolated logic checks with a stub drawing context. The checks exercise 12 variations, both banks across 144 sampled rows, 14 landmark centres at two scales, clipping of moving water glints, seasonal and weather controls, workshop placement and record immutability. They do not measure visual quality, whole-world art coverage, live play, or every cell of each hit area. The still is a design capture. The standalone study is separate from the Windows release.
